@@ -1,4 +1,5 @@
 import { isLatexListCompared } from "./latexListAttributes";
+import { liveEnabled, traceLive } from "./scientTeXSchedule";
 import type { JSONContent } from "@tiptap/core";
 import { latexWrappingPatches } from "./latexWrappingPatches";
 import { latexApostropheSeparated, latexWrittenApostrophes } from "./latexApostropheText";
@@ -1904,6 +1905,60 @@ function definitionContext(doc: LatexVisualDocument, setup: LatexVisualSetup) {
   };
   definitionContexts.set(doc, context);
   return context;
+}
+
+function carryDefinitionContext(
+  before: LatexVisualDocument,
+  change: LatexVisualDocumentChange,
+  context: DefinitionContext,
+) {
+  const { projection: after, edit } = change;
+  if (
+    change.structural ||
+    edit.root ||
+    edit.physical?.length ||
+    edit.patches.length !== 1 ||
+    after.setup !== context.setup ||
+    after.blocks.length !== before.blocks.length ||
+    after.source !== change.source ||
+    edit.source !== before.source
+  )
+    return;
+  const patch = edit.patches[0]!;
+  const start = patch.start - context.bodyFrom,
+    end = patch.end - context.bodyFrom;
+  const body = context.names.body;
+  if (context.names.hasLocalSites || context.setup.opaque || !latexDocumentBoundary(before.source))
+    return;
+  // Only reuse definitions if no control sequence or group can have moved.
+  if (start < 0 || end < start || end > body.length || body.length - start > 32768) return;
+  const tail = body.slice(Math.max(0, body.length - 32768), start);
+  let i = tail.length;
+  while (i && /[A-Za-z0-9 .,!?\r\n\t]/u.test(tail[i - 1]!)) i--;
+  if (
+    !/\r?\n[ \t]*\r?\n/u.test(tail.slice(i)) ||
+    !/^[A-Za-z0-9 .,!?\r\n\t]*$/u.test(body.slice(end))
+  )
+    return;
+  if (
+    patch.expected === undefined ||
+    !/^[A-Za-z0-9 ]*$/u.test(patch.replacement) ||
+    !/^[A-Za-z0-9 ]*$/u.test(patch.expected) ||
+    body.slice(start, end) !== patch.expected
+  )
+    return;
+  traceLive("definition-reuse", [after.blocks.length, context.names.names.size]);
+  definitionContexts.set(after, {
+    setup: context.setup,
+    bodyFrom: context.bodyFrom,
+    names: { ...context.names, body: body.slice(0, start) + patch.replacement + body.slice(end) },
+  });
+}
+
+export function visualDefinitionReading(doc: LatexVisualDocument) {
+  if (!doc.setup || doc.generated || doc.setup.standaloneFragment || doc.setup.opaque) return null;
+  const { names, bodyFrom } = definitionContext(doc, doc.setup);
+  return { names, bodyFrom };
 }
 
 /** Exact assembled UTF-16 position, read-only. Unknown effects stop lookup. */
@@ -14991,22 +15046,39 @@ function blockCopySpans(
  * only through an explicit source edit. Where a block's atoms cannot be located, every
  * copy of their bytes is locked, and the whole block when even a copy is missing.
  */
-function lockedSourceSpans(projection: LatexVisualDocument): LatexLockedSpan[] {
+function lockedSourceSpans(
+  projection: LatexVisualDocument,
+  incremental = false,
+): LatexLockedSpan[] {
   const setups = blockReadingSetups(projection);
   let definitions = "";
-  return projection.blocks.flatMap((block, index): LatexLockedSpan[] => {
-    const whole = { from: block.from, to: block.to, raw: block.source, word: false, open: [] };
+  let reused = 0;
+  const spans = projection.blocks.flatMap((block, index): LatexLockedSpan[] => {
     if (isLatexBodyDefinition(block.node)) {
       definitions += `${block.source}\u0000`;
-      return [whole];
+      return [{ from: block.from, to: block.to, raw: block.source, word: false, open: [] }];
     }
-    return [
+    const original = block.sourceNode ?? block.node;
+    if (incremental && unlockedNodes.get(block.node) === original) {
+      reused++;
+      return [];
+    }
+    const whole = { from: block.from, to: block.to, raw: block.source, word: false, open: [] };
+    const found = [
       ...(blockLockedSpans(block, setups[index]!, definitions) ??
         blockCopySpans(block, lockedAtoms) ?? [whole]),
       ...lockedCaptionSpans(block),
     ];
+    if (incremental && !found.length) unlockedNodes.set(block.node, original);
+    return found;
   });
+  if (incremental) traceLive("validation", [projection.blocks.length, reused]);
+  return spans;
 }
+
+// Only the absence of locked nodes is independent of offsets and definitions.
+// Both immutable JSON trees must match. Never cache a range or write permission.
+const unlockedNodes = new WeakMap<JSONContent, JSONContent>();
 
 /**
  * A figure caption shown read-only is locked for every edit route, label renames included,
@@ -15206,7 +15278,7 @@ export function applyLatexVisualDocumentChange(
     ? visualSetup(declarations)
     : (projection.setup ?? visualSetup(source));
   // Inline readers do not carry the document setup: the deck and code settings are set for this run.
-  return withLatexBeamerSetup(setup.beamer, () =>
+  const result = withLatexBeamerSetup(setup.beamer, () =>
     withDocumentDefinitions(source, setup, (boundary) =>
       withLatexLiteralSettings(
         setup.math.packages.preamble,
@@ -15234,7 +15306,13 @@ export function applyLatexVisualDocumentChange(
               ? splitAroundLockedCaptions(projection, change.edit.patches)
               : change.edit.patches;
           if (
-            !keepsLockedSpans(lockedSourceSpans(projection), patches, source, change.source, true)
+            !keepsLockedSpans(
+              lockedSourceSpans(projection, import.meta.env.DEV && context?.incremental === true),
+              patches,
+              source,
+              change.source,
+              true,
+            )
           )
             return null;
           // A referenced label that stays keeps what numbers it, and no key is defined twice.
@@ -15259,6 +15337,10 @@ export function applyLatexVisualDocumentChange(
       ),
     ),
   );
+  const prior = definitionContexts.get(projection);
+  if (result && prior && import.meta.env.DEV && (context?.incremental || liveEnabled()))
+    carryDefinitionContext(projection, result, prior);
+  return result;
 }
 
 /**
@@ -15325,6 +15407,7 @@ function planLatexVisualDocumentChange(
     rootSource?: string | null;
     setupSource?: string | null;
     allowRootUpdates?: boolean;
+    incremental?: boolean;
     onMissingRequirement?: (message: string) => void;
     /** A paste or drop: the locked pieces it brings may be new here. */
     pasted?: boolean;
@@ -16154,6 +16237,7 @@ function planLatexVisualDocumentChange(
       !isLatexBodyDefinition(parsed.blocks[0]!.node) &&
       roundTripSignature(parsed.blocks[0]!.node) === roundTripSignature(newChanged[0]!)
     ) {
+      if (context?.incremental) traceLive("block", [prefix, replacement.length]);
       const parsedBlock = parsed.blocks[0]!;
       const live = adoptLatexNode(newChanged[0]!, parsedBlock.node, false);
       const blocks = replaceBlock({

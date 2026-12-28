@@ -38,6 +38,7 @@ self.addEventListener("message", (event: MessageEvent<VisualProcessingRequest>) 
         rootSource: input.rootSource,
         setupSource: input.setupSource,
         allowRootUpdates: input.allowRootUpdates,
+        incremental: input.incremental === true,
         origins: input.origins ?? null,
         onMissingRequirement: (notice) => notices.push(notice),
       });

@@ -970,7 +970,13 @@ export function LatexProjectVisualEditor(props: Props) {
       )
         return refuse(m(msg("The source changed while this edit was being prepared.")));
     }
-    const plan = planVisualProjectEdit(current.document, request.edit, current.files, root);
+    const plan = planVisualProjectEdit(
+      current.document,
+      request.edit,
+      current.files,
+      root,
+      request.expectedTarget,
+    );
     if (plan.error) return refuse(plan.error);
     if (!plan.edits.size) {
       setEditError(null);

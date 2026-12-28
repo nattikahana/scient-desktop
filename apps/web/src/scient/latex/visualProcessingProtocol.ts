@@ -16,6 +16,7 @@ export type VisualProcessingInput =
       origins?: LatexBlockOrigins | null;
       rootSource: string | null;
       allowRootUpdates: boolean;
+      incremental?: boolean;
     }
   | { kind: "references"; source: string }
   | { kind: "bibliography"; source: string; path: string };

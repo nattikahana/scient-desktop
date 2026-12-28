@@ -214,6 +214,8 @@ import type {
   LatexVisualEditOutcome,
 } from "./latexSourceEditPlan";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
+import { LiveIndex } from "./scientTeXLive";
+import { liveEnabled } from "./scientTeXSchedule";
 import { Dialog, DialogPopup, DialogTitle, DialogDescription } from "~/components/ui/dialog";
 import { Button } from "~/components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
@@ -7707,6 +7709,32 @@ function LatexVisualEditorReady(
   );
   const currentSource = useRef(initial.source);
   const currentSnapshot = useRef(props.sourceSnapshot);
+  const [compiler] = useState(() =>
+    import.meta.env.DEV && liveEnabled() ? new LiveIndex() : null,
+  );
+  const readProject = useStableCallback(() => props.readLiveProject?.());
+  const incrementalBase = useStableCallback((document: LatexVisualDocument) => {
+    if (!compiler || document !== projection.current) return false;
+    return compiler.canCompile(document, readProject(), currentSnapshot.current);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Schedule idle indexing of a committed source revision and cancel the browser callback on replacement.
+  useEffect(() => {
+    if (!compiler || props.projectIncomplete || !window.requestIdleCallback) return;
+    const id = props.sourceSnapshot.id;
+    const task = window.requestIdleCallback((deadline) => {
+      const project = readProject();
+      if (!project || currentSnapshot.current.id !== id || project.editorSnapshot.id !== id) return;
+      compiler.install(projection.current, project);
+      if (
+        compiler.revision === id &&
+        compiler.needsDiscovery &&
+        compiler.entries.length <= 256 &&
+        deadline.timeRemaining() >= 8
+      )
+        compiler.prepareDependencies(id);
+    });
+    return () => window.cancelIdleCallback(task);
+  }, [compiler, props.sourceSnapshot.id, props.projectIncomplete, readProject]);
   const ownedSnapshots = useRef(new Set([props.sourceSnapshot.id]));
   const sourceHistory = useRef(new WeakMap<ProseMirrorNode, LatexSourceHistory>());
   const acceptedProjectionRepair = useRef<{
@@ -7998,6 +8026,7 @@ function LatexVisualEditorReady(
           rootSource: currentSnapshot.current.rootSource ?? null,
           setupSource: currentSetupSource.current,
           allowRootUpdates: canEditRoot,
+          incremental: incrementalBase(document),
           onMissingRequirement: (message) => setNotice(message),
           ...(hint?.pasted ? { pasted: true } : {}),
           ...(hint?.items ? { items: hint.items } : {}),
@@ -8245,12 +8274,29 @@ function LatexVisualEditorReady(
           accepted: false,
           reason: gt`The source snapshot is no longer current.`,
         };
+      const project = compiler && readProject();
+      const target = project && compiler?.target(project, edit);
+      const physicalTarget = target?.origin.physical;
       const outcome = onEdit.current({
         snapshot,
         edit,
+        ...(target && physicalTarget?.owner && physicalTarget.occurrence !== undefined
+          ? {
+              expectedTarget: {
+                path: physicalTarget.path,
+                revision: physicalTarget.revision,
+                documentId: physicalTarget.owner.documentId,
+                editVersion: physicalTarget.owner.editVersion,
+                occurrence: physicalTarget.occurrence,
+                start: target.start,
+                end: target.end,
+              },
+            }
+          : {}),
         ...(quietAdmission.current ? { quiet: true } : {}),
       });
       if (outcome.accepted) {
+        compiler?.accepted(snapshot.id, outcome.snapshot.id, edit);
         ownedSnapshots.current.add(outcome.snapshot.id);
         const physical = outcome.inverseEdit.physical;
         latestWrite.current =
@@ -8751,6 +8797,7 @@ function LatexVisualEditorReady(
             source: expected,
             snapshotId: snapshot.id,
             projection: document,
+            incremental: incrementalBase(document),
             content: latexEditedContent(editRanges.current, doc, content),
             origins: latexBlockOrigins(editRanges.current, doc, document.blocks.length),
             ...context,

@@ -152,8 +152,14 @@ describe("page and column flow", () => {
     expect(result.placements[1]?.height).toBe(50);
     expect(result.placements[2]?.top).toBe(80);
   });
-  it("makes progress past oversized atomic objects", () => {
-    const result = plan([unit(250), unit(10)]);
-    expect(result.placements[1]!.top).toBeGreaterThanOrEqual(result.placements[0]!.top + 250);
+  it.each([115, 120, 121, 240, 250])("uses the first clear content start after %i", (height) => {
+    const expected = height <= 120 ? 130 : height <= 240 ? 250 : 370;
+    for (const units of [
+      [unit(height), unit(10)],
+      [unit(height), unit(0, { break: "page" }), unit(10)],
+      [unit(height), unit(10, { breakBefore: true })],
+    ]) {
+      expect(plan(units).placements.at(-1)?.top).toBe(expected);
+    }
   });
 });

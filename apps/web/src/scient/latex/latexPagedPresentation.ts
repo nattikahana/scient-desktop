@@ -79,6 +79,9 @@ function readsInPlace(node: DocumentNode, view: EditorView) {
   return (
     node.type.name === "paragraph" ||
     node.type.name === "latexDisplayMath" ||
+    // Initially the raw source has no page decorations. Read its actual
+    // border box in the same reveal batch as its neighbors.
+    (node.type.name === "latexRawBlock" && !latexPagedKey.getState(view.state)?.plan) ||
     // A page break always measures as empty. Until the first plan, keep it in the
     // same measurement batch as the paragraphs on either side of it.
     (node.type.name === "latexRichPreview" &&

@@ -26,14 +26,15 @@ it("yields to adjacent input but completes once before editing and releases its 
     expect(signal?.aborted).toBe(false);
     const adjacent = () =>
       document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "x" }));
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 3; i++) {
       adjacent();
       vi.advanceTimersByTime(80);
       expect(editor.state.doc.childCount).toBe(plan.end);
     }
     adjacent();
     vi.advanceTimersByTime(60);
-    expect(editor.state.doc.childCount).toBe(plan.end + 1);
+    // One bounded batch of inexpensive paragraphs, even as typing continues.
+    expect(editor.state.doc.childCount).toBe(plan.end + 8);
     expect(loader.complete()).not.toBeNull();
     expect(signal?.aborted).toBe(true);
     expect(editor.state.doc.eq(editor.schema.nodeFromJSON(plan.document))).toBe(true);

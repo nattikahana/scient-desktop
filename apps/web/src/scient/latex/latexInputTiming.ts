@@ -13,27 +13,30 @@ function pendingInput() {
 export const COMPOSER_QUIET_MS = 150;
 export const COMPOSER_PROGRESS_MS = 250;
 
-// An adjacent writer gets the next frame. During a continuous burst, still
-// admit one block per second, without the regular growing minimum slice.
-// An insertion can mount nested editors and take several hundred ms itself.
+// Give adjacent input a frame first. Keep the slower cadence for expensive
+// mounts, which can include nested editors. Repeated input cannot move the
+// progress deadline forward.
 export function openingBudget(pending = pendingInput) {
   let deferred = false;
   let last = -Infinity;
-  let deadline = Infinity;
+  let burstStart = Infinity;
   return {
     notify(now: number) {
       last = now;
-      deadline = Math.min(deadline, now + 1_000);
+      burstStart = Math.min(burstStart, now);
     },
-    next(now: number) {
+    next(now: number, previousMs: number) {
+      const cheap = previousMs < 16;
+      const deadline = burstStart + (cheap ? COMPOSER_PROGRESS_MS : 1_000);
       if (now - last < 200 && now < deadline) return "yield";
-      if (deadline === Infinity && !deferred && pending()) {
+      if (!deferred && pending()) {
         deferred = true;
         return "yield";
       }
       deferred = false;
-      deadline = Infinity;
-      return now - last < 400 ? "single" : "normal";
+      burstStart = Infinity;
+      if (now - last >= 400) return "normal";
+      return cheap ? "small" : "single";
     },
   };
 }

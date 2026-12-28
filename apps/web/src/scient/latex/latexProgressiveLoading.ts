@@ -130,7 +130,7 @@ export function loadLatexVisualDocument(
       finish(false);
       return;
     }
-    const slice = budget?.next(performance.now());
+    const slice = budget?.next(performance.now(), previousMs);
     if (slice === "yield") {
       schedule();
       return;
@@ -139,9 +139,15 @@ export function loadLatexVisualDocument(
     else if (before <= 0) forward = true;
     const started = performance.now();
     let characters = 0;
-    const canGrow = (block: JSONContent) => slice !== "single" && fits(characters + sizeOf(block));
     let first = forward ? after : before;
     let last = first;
+    const canGrow = (block: JSONContent) => {
+      if (slice === "single") return false;
+      const total = characters + sizeOf(block);
+      // Don't apply the growing minimum while typing outside the document.
+      if (slice === "small") return last - first < 8 && total * costPerCharacter < 4;
+      return fits(total);
+    };
     // A block joins the slice only if the slice still fits with it.
     if (forward)
       while (last < blocks.length && (last === first || canGrow(blocks[last]!)))

@@ -219,6 +219,16 @@ export function* planPagedFlow(
       notes = 0;
       continued = true;
     };
+    // Cursor is relative to the content start. The next content start is one
+    // stride away, including when an explicit break follows the oversized unit.
+    if (cursor > capacity + 0.5) {
+      page += Math.ceil(cursor / stride);
+      column = 0;
+      origin = 0;
+      cursor = 0;
+      notes = 0;
+      continued = true;
+    }
     if (unit.columns !== undefined && unit.columns !== columns) {
       if (unit.columns === 1 && column === 1) {
         advance(true);
@@ -232,15 +242,7 @@ export function* planPagedFlow(
       if (cursor > origin + 0.01 || column > 0) advance(unit.break === "page");
     } else {
       if (unit.breakBefore && (cursor > origin + 0.01 || column > 0)) advance(true);
-      // Oversized atomic content still makes progress; following content starts below it.
-      if (cursor > capacity + 0.5) {
-        page += Math.max(1, Math.ceil((cursor + dimensions.top) / stride));
-        column = 0;
-        origin = 0;
-        cursor = 0;
-        notes = 0;
-        continued = true;
-      } else if (cursor >= capacity - notes - 0.01) advance();
+      if (cursor >= capacity - notes - 0.01) advance();
       let groupHeight = unit.height;
       let groupNotes = unit.noteHeight ?? 0;
       let group = index;

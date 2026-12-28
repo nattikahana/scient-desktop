@@ -1,4 +1,5 @@
-import { render } from "../../../../test/render";
+import { createWorkspaceFocusController } from "~/lib/workspaceFocus";
+import { render, stubGlobal } from "../../../../test/render";
 import "../../../index.css";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -6,9 +7,13 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 
-import { MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
-import { MarkdownPersistenceRegistry } from "./markdownPersistenceRegistry";
+import { ScientMarkdownPersistenceNotice } from "../ui/ScientMarkdownPersistenceNotice";
+import { focusSourceCaret } from "../../fileSurfaces/scientFileEditorBindings";
+import { type FileEditor, MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
+import { keepBothVersions, MarkdownPersistenceRegistry } from "./markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "./markdownDraftCheckpointTestkit";
+import { holdLock } from "../../multiWindow/windowLocks";
+import { createBlockedDraft, readBlockedDrafts } from "../../latex/blockedSourceDraft";
 import { editorCompositions } from "../../editorFlush/editorComposition";
 
 it("types at the end after replacing a multiline source and acknowledging its save", async () => {
@@ -136,3 +141,258 @@ it("tells a folder flush while an input method composes in the source editor", a
   }
   expect(editorCompositions.targets()).not.toContainEqual(target);
 });
+
+it("returns to the bibliography caret through the review popover", async () => {
+  const target = {
+    environmentId: EnvironmentId.make("bib-caret"),
+    cwd: "/bib-caret",
+    relativePath: "refs.bib",
+  };
+  const original = "@article{one,\r\n title={Paper},\r\n}";
+  let disk = { source: original, revision: "initial" };
+  let reading: Promise<void> | undefined;
+  const registry = new MarkdownPersistenceRegistry({
+    checkpointStore: createTestCheckpointStore(),
+    reconcile: () => keepBothVersions,
+    debounceMs: 5000,
+    createTransport: () => ({
+      write: async (intent) => {
+        expect(intent.expectedRevision).toBe(disk.revision);
+        disk = { source: intent.source, revision: disk.revision + "!" };
+        return { revision: disk.revision };
+      },
+      read: async () => {
+        await reading;
+        return disk;
+      },
+      classifyFailure: () => "conflict",
+      subscribe: () => () => {},
+      project: () => {},
+    }),
+  });
+  const lease = registry.acquire(target, {
+    relativePath: target.relativePath,
+    contents: original,
+    revision: disk.revision,
+    byteLength: original.length,
+    truncated: false,
+  })!;
+  using _lease = { [Symbol.dispose]: () => lease.release() };
+  const controller = createWorkspaceFocusController(document);
+  using _focus = { [Symbol.dispose]: () => controller.dispose() };
+  let editor: FileEditor | null = null;
+  let hasCaret = true;
+  await using _screen = await render(
+    <div
+      data-workspace-area="panel"
+      tabIndex={-1}
+      style={{ display: "flex", flexDirection: "column", width: 800, height: 500 }}
+    >
+      <div contentEditable suppressContentEditableWarning>
+        Title
+      </div>
+      <ScientMarkdownPersistenceNotice
+        persistence={{ ...lease, getRecoveryCopyStatus: () => (hasCaret ? null : "owned") }}
+        returnToSource={() => hasCaret && focusSourceCaret(editor)}
+      />
+      <MarkdownSourceSurface
+        persistence={lease}
+        {...target}
+        composerDraftTarget={{
+          environmentId: target.environmentId,
+          threadId: ThreadId.make("bib-caret"),
+        }}
+        resolvedTheme="light"
+        revealRequestId={0}
+        wordWrap={false}
+        onEditorChange={(current) => {
+          editor = current;
+        }}
+        onPostRender={() => {}}
+      />
+    </div>,
+    { router: false },
+  );
+  const source = page.getByRole("textbox");
+  await expect.element(source).toHaveAttribute("contenteditable", "true");
+  await userEvent.click(source, { position: { x: 300, y: 5 } });
+  await userEvent.keyboard(" mine");
+  disk = { source: original.replace("Paper", "Other"), revision: "outside" };
+  await lease.refresh();
+  const choose = async (name: string) => {
+    await userEvent.click(page.getByRole("button", { name: "Review changes" }));
+    // Hold the disk read past the workspace's next-frame focus recovery.
+    const gate = Promise.withResolvers<void>();
+    reading = gate.promise;
+    try {
+      await userEvent.click(page.getByRole("button", { name }));
+      // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- the workspace can steal focus on the next frame without emitting a completion event.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      if (hasCaret) expect(document.activeElement?.tagName).toBe("DIFFS-CONTAINER");
+    } finally {
+      gate.resolve();
+    }
+    await expect.poll(() => lease.getSnapshot().conflict).toBeNull();
+  };
+  await choose("Keep my draft");
+  await userEvent.keyboard(" next");
+  expect(await lease.flushNow()).toBe(true);
+  expect(disk.source).toBe(original.replace("one,", "one, mine next"));
+  await userEvent.keyboard(" discard");
+  const theirs = disk.source.replace("Paper", "Other");
+  disk = { source: theirs, revision: "next" };
+  await lease.refresh();
+  await choose("Use the file");
+  await userEvent.keyboard(" kept");
+  expect(await lease.flushNow()).toBe(true);
+  expect(disk.source).toBe(theirs.replace("next", "next kept"));
+
+  // A linked bibliography can be reviewed before the user puts a caret in it.
+  hasCaret = false;
+  lease.change(disk.source + "% draft", lease.getSnapshot().editVersion);
+  disk = { source: original, revision: "outside-again" };
+  await lease.refresh();
+  await expect.element(page.getByText(/Changes aren’t backed up/)).toBeVisible();
+  await choose("Keep my draft");
+  // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- a completed disk read removes the trigger, then the workspace recovers focus.
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  await userEvent.keyboard("ZZ");
+  expect(document.querySelector("[contenteditable=true]")?.textContent).toBe("Title");
+  expect(document.activeElement?.getAttribute("data-workspace-area")).toBe("panel");
+  expect(await lease.flushNow()).toBe(true);
+});
+
+it.each(["paper.tex", "refs.bib"])(
+  "keeps the blocked window's latest %s source apart from the contested journal",
+  async (relativePath) => {
+    const target = {
+      environmentId: EnvironmentId.make("contested-journal"),
+      cwd: "/synthetic",
+      relativePath,
+    };
+    const store = createTestCheckpointStore();
+    let taken = true;
+    let disk = { source: "Original", revision: "initial" };
+    const write = vi.fn(async ({ source }: { source: string }) => {
+      disk = { source, revision: disk.revision + "!" };
+      return { revision: disk.revision };
+    });
+    const registry = new MarkdownPersistenceRegistry({
+      keepsCheckpoint: () => false,
+      checkpointStore: {
+        read: store.read,
+        replace: (...args) => (taken ? Promise.resolve(false) : store.replace(...args)),
+      },
+      createTransport: () => ({
+        write,
+        read: async () => disk,
+        classifyFailure: () => "terminal",
+        subscribe: () => () => {},
+        project: () => {},
+      }),
+    });
+    const lease = registry.acquire(target, {
+      relativePath,
+      contents: "Original",
+      revision: "initial",
+      byteLength: 8,
+      truncated: false,
+    })!;
+    using _lease = { [Symbol.dispose]: () => lease.release() };
+    const keys = () =>
+      Object.keys(localStorage).filter(
+        (k) =>
+          k.startsWith("scient:latex-blocked:") &&
+          k.includes("contested-journal") &&
+          k.includes(relativePath),
+      );
+    try {
+      lease.change("First draft", lease.getSnapshot().editVersion);
+      expect(await lease.flushNow()).toBe(false);
+      expect(write).not.toHaveBeenCalled();
+      expect(lease.hasBlockedDraft?.()).toBe(true);
+      lease.change("Latest unsaved text", lease.getSnapshot().editVersion);
+      expect(keys()).toHaveLength(1);
+      const key = keys()[0]!;
+      const saved = localStorage.getItem(key);
+      expect(saved).toBe("Latest unsaved text");
+      expect(await readBlockedDrafts(target)).toEqual([]);
+      {
+        using _full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+          throw new DOMException("Full", "QuotaExceededError");
+        });
+        lease.change("More typing", lease.getSnapshot().editVersion);
+        expect(lease.hasBlockedDraft?.()).toBe(false);
+        expect(localStorage.getItem(key)).toBe(saved);
+      }
+      taken = false;
+      expect(await lease.flushNow()).toBe(true);
+      expect(keys()).toEqual([]);
+      // Replay the stored bytes after this writer has gone, as on a crash.
+      const writer = holdLock(navigator.locks, key, "exclusive");
+      await writer.granted;
+      try {
+        localStorage.setItem(key, saved!);
+        expect(await readBlockedDrafts(target)).toEqual([]);
+      } finally {
+        await writer.release();
+      }
+      lease.change("Current text", lease.getSnapshot().editVersion);
+      expect(await lease.flushNow()).toBe(true);
+      const controller = createWorkspaceFocusController(document);
+      using _focus = { [Symbol.dispose]: () => controller.dispose() };
+      const hasCaret = relativePath === "refs.bib";
+      await using _screen = await render(
+        <div data-workspace-area="panel" tabIndex={-1}>
+          <div contentEditable suppressContentEditableWarning>
+            Title
+          </div>
+          <ScientMarkdownPersistenceNotice
+            persistence={lease}
+            returnToSource={() => {
+              if (hasCaret) document.querySelector("textarea")!.focus();
+              return hasCaret;
+            }}
+          />
+          <textarea aria-label="Source" />
+        </div>,
+        { router: false },
+      );
+      await expect.element(page.getByText("Earlier edits available")).toBeVisible();
+      await userEvent.click(page.getByRole("button", { name: "Review changes" }));
+      await expect.element(page.getByText("Latest unsaved text")).toBeVisible();
+      await expect.element(page.getByText("Current text")).toBeVisible();
+      using click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      using copied = vi.spyOn(URL, "createObjectURL");
+      await userEvent.click(page.getByRole("button", { name: "Save a copy" }));
+      expect(click).toHaveBeenCalledOnce();
+      expect(await (copied.mock.calls[0]![0] as Blob).text()).toBe(saved);
+      expect(localStorage.getItem(key)).toBe(saved);
+      await userEvent.click(page.getByRole("button", { name: "Discard" }));
+      expect(keys()).toEqual([]);
+      // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- workspace focus recovery runs on removal in the next frame.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await userEvent.keyboard("ZZ");
+      expect(document.querySelector("[contenteditable=true]")?.textContent).toBe("Title");
+      expect(document.querySelector("textarea")!.value).toBe(hasCaret ? "ZZ" : "");
+      if (!hasCaret)
+        expect(document.activeElement?.getAttribute("data-workspace-area")).toBe("panel");
+      expect(lease.getSnapshot().draftSource).toBe("Current text");
+      expect(write).toHaveBeenCalledTimes(2);
+      // Without Web Locks another tab could discard even a live copy.
+      if (relativePath === "refs.bib") {
+        using _navigator = stubGlobal("navigator", {});
+        const unguarded = createBlockedDraft(target);
+        try {
+          unguarded.update("Local only");
+          expect(localStorage.getItem(keys()[0]!)).toBe("Local only");
+          expect(unguarded.protects("Local only")).toBe(false);
+        } finally {
+          unguarded.retire();
+        }
+      }
+    } finally {
+      for (const key of keys()) localStorage.removeItem(key);
+    }
+  },
+);

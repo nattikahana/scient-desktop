@@ -189,6 +189,45 @@ describe("LaTeX document object selection", () => {
     return selection;
   }
 
+  it("keeps a still click clear of a stale native anchor, and a deliberate drag after reversing", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const { element, position } = mount(_fixture, "latexRawBlock");
+    const { view } = _fixture;
+    const doc = view.state.doc;
+    const end = view.dom.lastElementChild!;
+    view.focus();
+    const caret = doc.content.size - 4;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, caret)));
+    // The browser still reports the caret from before the object.
+    const native = document.getSelection()!;
+    native.collapse(view.dom.firstElementChild!.firstChild!, 3);
+    expect(view.posAtDOM(native.anchorNode!, native.anchorOffset)).toBe(4);
+    pointer(end, "pointerdown", end);
+    pointer(window, "pointermove", end);
+    pointer(window, "pointerup", end);
+    expect(view.state.selection.toJSON()).toEqual({ type: "text", anchor: caret, head: caret });
+    expect(view.state.doc).toBe(doc);
+    const box = element.getBoundingClientRect();
+    const press = {
+      pointerId: 7,
+      button: 0,
+      buttons: 1,
+      bubbles: true,
+      clientX: box.left + 5,
+      clientY: box.bottom - 1,
+    };
+    element.dispatchEvent(new PointerEvent("pointerdown", press));
+    window.dispatchEvent(new PointerEvent("pointermove", { ...press, clientY: box.bottom + 1 }));
+    expect(view.state.selection.empty).toBe(true);
+    pointer(window, "pointermove", view.dom.lastElementChild!);
+    expect(view.state.selection.from).toBeLessThanOrEqual(position);
+    expect(view.state.selection.to).toBeGreaterThan(position);
+    pointer(window, "pointerup", view.dom.firstElementChild!);
+    expect(view.state.selection.head).toBeLessThan(position);
+    expect(view.state.selection.anchor).toBeGreaterThan(position);
+  });
+
   it.each(["latexRichPreview"])(
     "%s handoff survives native mouse release and its trailing click",
     async (name) => {

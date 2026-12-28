@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { planPagedFlow, type PagedPlan, type PagedUnit } from "./latexPagedFlow";
+import { openingFlowCache, planPagedFlow, type PagedPlan, type PagedUnit } from "./latexPagedFlow";
 
 const dimensions = { height: 100, top: 10, bottom: 10, gap: 20 };
 const unit = (height: number, rest: Partial<PagedUnit> = {}): PagedUnit => ({
@@ -14,6 +14,41 @@ function plan(units: readonly PagedUnit[], previous?: PagedPlan) {
   while (!result.done) result = iterator.next();
   return result.value;
 }
+
+it("reuses only fully matched opening placements and binds fresh owners", () => {
+  const open = openingFlowCache();
+  const run = (lines: PagedUnit[], page = dimensions) => {
+    const iterator = open(lines, page);
+    let result = iterator.next();
+    while (!result.done) result = iterator.next();
+    return result.value;
+  };
+  const lines = Array.from({ length: 180 }, (_, i) =>
+    unit(10 + (i % 3), {
+      gap: 4,
+      gapShrink: i % 3,
+      noteHeight: i % 7,
+    }),
+  );
+  const first = run(lines);
+  expect(first.visited).toBe(lines.length);
+  const fresh = lines.map((line) => ({ ...line, key: {} }));
+  const second = run(fresh);
+  expect(second.visited).toBe(0);
+  expect(second.placements).toBe(first.placements);
+  expect(second.units).toBe(fresh);
+  for (const change of [
+    { depth: 1 },
+    { breakBefore: true },
+    { gapShrink: 9 },
+    { columns: 2 as const },
+  ]) {
+    const changed = fresh.with(89, { ...fresh[89]!, ...change });
+    expect(run(changed)).toEqual(plan(changed));
+    expect(run(fresh)).toEqual(first);
+  }
+  expect(run(fresh, { ...dimensions, gap: 21 }).visited).toBe(lines.length);
+});
 
 describe("page and column flow", () => {
   it("shrinks elastic display skips before adding a page and replans the same result after an edit", () => {

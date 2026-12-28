@@ -1,5 +1,8 @@
+import { heldKeys, retireHeldKey, type HeldKey } from "./equationCheckpoint";
+import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import {
+  assembledRevision,
   adoptPersistedVisualDraft,
   checkpointVisualDraft,
   flushVisualDraft,
@@ -14,7 +17,6 @@ import {
   removePersistedVisualDraft,
   storeVisualDraftInFreeSlot,
   visualDraftMatchesSource,
-  visualDraftProjectPaths,
 } from "./visualDrafts";
 import {
   discardTypingDraft,
@@ -225,9 +227,7 @@ function offered(
     baseRevision: entry.baseRevision,
     parked,
     identity,
-    ...(entry.project || visualDraftProjectPaths(entry.baseRevision).length > 1
-      ? { project: true }
-      : {}),
+    ...(entry.project || assembledRevision(entry.baseRevision) ? { project: true } : {}),
   };
 }
 
@@ -545,11 +545,12 @@ export function parkUnappliedInput(
   text: string,
   interactionId: string,
   previous: LatexVisualRecovery | null,
+  sequence?: number,
 ): LatexVisualRecovery {
   return parkUnconvertedInput(
     key,
     text,
-    JSON.stringify({ kind: "raw-input", interactionId }),
+    JSON.stringify({ kind: "raw-input", interactionId, sequence }),
     previous,
   );
 }
@@ -735,4 +736,61 @@ export function compareRecoveredSource(current: string, recovered: string): Reco
   }
   if (open) differences.push(open);
   return differences;
+}
+
+export function heldIdentity(key: string, offer: LatexVisualRecovery): HeldKey | undefined {
+  if (offer.source !== null) return;
+  try {
+    const entry = JSON.parse(
+      offer.identity.startsWith(UNSTORED) ? offer.identity.slice(UNSTORED.length) : offer.identity,
+    );
+    if (!isParkedEntry(entry) || !entry.snapshot || entry.text !== offer.text) return;
+    const { kind, interactionId, sequence } = JSON.parse(entry.snapshot);
+    if (kind === "raw-input" && typeof interactionId === "string" && Number.isSafeInteger(sequence))
+      return { key, id: interactionId, sequence, text: entry.text };
+  } catch {
+    /* Legacy offers have no durable gesture identity. */
+  }
+}
+
+export async function restoreHeldKeys(key: string, leases?: readonly MarkdownPersistenceLease[]) {
+  if (typeof indexedDB === "undefined") return;
+  for (const row of await heldKeys(key)) {
+    const { accepted } = row;
+    const prior = readParked(key).find(
+      ({ entry, identity }) => heldIdentity(key, offered(entry, identity, true))?.id === row.id,
+    );
+    const previous = prior && offered(prior.entry, prior.identity, true);
+    const owner = accepted && leases?.find((lease) => lease.target.relativePath === accepted.path);
+    const state = owner?.getSnapshot();
+    if (
+      accepted &&
+      state &&
+      !state.conflict &&
+      !state.currentMissing &&
+      state.baselineSource === accepted.source
+    ) {
+      if (previous && !removeRecovery(key, previous)) throw new Error("Held input changed");
+      if (!(await retireHeldKey(row))) throw new Error("Equation checkpoint changed");
+      continue;
+    }
+    if (previous) {
+      const old = heldIdentity(key, previous);
+      if (old && old.sequence >= row.sequence) continue;
+    }
+    const held = parkUnappliedInput(key, row.text, row.id, previous ?? null, row.sequence);
+    if (!held.parked) throw new Error("Equation checkpoint could not be shown");
+  }
+}
+
+// A stale bar must not dismiss newer committed text for the same gesture.
+export async function discardHeldKey(key: string, shown: LatexVisualRecovery) {
+  const row = heldIdentity(key, shown);
+  if (!row) return false;
+  const stored = (await heldKeys(key)).find((item) => item.id === row.id);
+  if (stored && (stored.sequence !== row.sequence || stored.text !== row.text)) return false;
+  if (!removeRecovery(key, shown)) return false;
+  if (!stored || (await retireHeldKey(row))) return true;
+  await restoreHeldKeys(key);
+  return false;
 }

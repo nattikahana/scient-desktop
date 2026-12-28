@@ -22,6 +22,27 @@
   min-width: 0;
   max-width: 60%;
 }
+/* Fields shown in the footer itself keep their width. Where the caret is gives way first; a count
+   that no longer fits whole wraps out of the one line shown. */
+.scient-latex-reader-footer:has(.scient-latex-context-tools[data-inline]) {
+  .scient-document-footer-options {
+    flex: 1 1 auto;
+  }
+  .scient-document-footer-status {
+    flex: 0 1000 auto;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    justify-content: flex-end;
+    min-width: 0;
+    height: 1lh;
+    overflow: hidden;
+    line-height: 1.4;
+  }
+  .scient-document-footer-position {
+    flex: 1 1 0;
+    max-width: max-content;
+  }
+}
 .scient-latex-context-inspector {
   position: absolute;
   z-index: 60;
@@ -175,6 +196,12 @@
   white-space: nowrap;
   font: var(--scient-document-footer-font-size, 11px)/16px var(--font-sans);
 }
+@container scient-document-footer (max-width: 500px) {
+  .scient-latex-context-tools[data-inspector][data-inline]
+    .scient-latex-context-toolbar[data-context-presentation="inline"]:not([hidden]) {
+    gap: 2px;
+  }
+}
 .scient-latex-context-tools[data-inspector][data-inline]
   .scient-latex-context-toolbar[data-context-presentation="inline"]
   > button:not([data-slot]) {
@@ -207,35 +234,6 @@
   background: var(--background);
   font: 12px/1.5 var(--font-mono);
   resize: none;
-}
-.scient-latex-source-resize-handle {
-  position: absolute;
-  z-index: 1;
-  top: 0;
-  right: 0;
-  width: 16px;
-  height: 16px;
-  cursor: ns-resize;
-  touch-action: none;
-  user-select: none;
-}
-.scient-latex-source-resize-handle::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 9px;
-  height: 9px;
-  color: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
-  background: repeating-linear-gradient(45deg, transparent 0 2px, currentColor 2px 3px);
-  clip-path: polygon(0 0, 100% 0, 100% 100%);
-}
-.scient-latex-source-resize-handle:is(:hover, :focus-visible)::after {
-  color: var(--muted-foreground);
-}
-.scient-latex-source-resize-handle:focus-visible {
-  outline: 1px solid var(--ring);
-  outline-offset: -1px;
 }
 .scient-latex-context-tools[data-inspector]
   .scient-latex-context-toolbar

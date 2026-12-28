@@ -187,10 +187,20 @@ export interface DocumentPersistenceOptions<
   readonly reconcile: ReconcileDocument<R>;
   /** When a change elsewhere can't be merged, save this text and offer the other one back. */
   readonly keepLocalOverConflicts?: boolean;
+  /**
+   * A save from an earlier session that is refused goes to the person whenever their text and the
+   * file differ, even if the file is back to what that save started from.
+   */
+  readonly reviewsReplayedSave?: boolean;
   readonly debounceMs?: number;
   readonly maxWaitMs?: number;
   readonly retryDelaysMs?: readonly number[];
   readonly prepareExternalUpdate?: PrepareDocumentExternalUpdate<R>;
+  /**
+   * A view holds input it has not handed over. A change elsewhere then waits
+   * for `resumeExternalUpdates` instead of replacing the document under it.
+   */
+  readonly holdsUnpublishedInput?: () => boolean;
   /**
    * Keep the change log, undo history and draft text index (default true).
    * Formats whose editors own their history turn this off: edits then pay for
@@ -259,8 +269,17 @@ export interface DocumentPersistenceSnapshot extends DocumentSession {
 type ReadPurpose =
   | { readonly type: "freshness" }
   | { readonly type: "verify" }
-  | { readonly type: "local"; readonly expectedRevision: string }
-  | { readonly type: "disk"; readonly editVersion: number }
+  | {
+      readonly type: "local";
+      /** Set for a person's choice, which stands only for the text they chose it over. */
+      readonly editVersion?: number | undefined;
+      readonly expectedRevision: string;
+    }
+  | {
+      readonly type: "disk";
+      readonly editVersion: number;
+      readonly expectedRevision?: string | undefined;
+    }
   | {
       readonly type: "retained";
       readonly recoveryId: string;
@@ -363,6 +382,8 @@ export class DocumentPersistenceCoordinator<
   private mayHaveLanded: DocumentSaveIntent | null = null;
   private reconciliationCount = 0;
   private reconciliationDeferred = false;
+  /** The newer file that waits for input a view holds. */
+  private readBehindInput: DocumentPersistenceReadResult | null = null;
   private missingCreationHold = false;
   /** What the last failed read threw. Only another read can clear this failure. */
   private readFailure: unknown = null;
@@ -423,6 +444,12 @@ export class DocumentPersistenceCoordinator<
   resumeExternalUpdates(): void {
     if (!this.reconciliationDeferred || this.disposed) return;
     this.reconciliationDeferred = false;
+    const disk = this.readBehindInput;
+    this.readBehindInput = null;
+    // Someone who goes on typing holds input again before another read is back, so what waited is
+    // looked at now. The file is still read again before the next save.
+    if (disk !== null && this.externalUpdateHolds.size === 0 && this.renameHold === null)
+      this.acceptRead(disk, { type: "verify" });
     this.verificationNeeded = true;
     this.drive();
   }
@@ -476,7 +503,8 @@ export class DocumentPersistenceCoordinator<
       recoverySource: null,
       recoveryFromElsewhere: false,
       restoredDraft:
-        options.keepLocalOverConflicts === true && options.initialConflict !== undefined,
+        (options.keepLocalOverConflicts === true || options.reviewsReplayedSave === true) &&
+        options.initialConflict !== undefined,
       editingBlocked: false,
       canUndo: false,
       canRedo: false,
@@ -912,6 +940,7 @@ export class DocumentPersistenceCoordinator<
   }
 
   async resolveWithLocal(expectedPresentedRevision: string): Promise<boolean> {
+    const editVersion = this.snapshot.editVersion;
     if (
       this.disposed ||
       this.snapshot.attention !== null ||
@@ -923,15 +952,25 @@ export class DocumentPersistenceCoordinator<
     this.waited = false;
     const accepted = await this.requestRead({
       type: "local",
+      editVersion,
       expectedRevision: expectedPresentedRevision,
     });
     return accepted ? this.flushNow() : false;
   }
 
-  resolveWithDisk(): Promise<boolean> {
+  resolveWithDisk(expectedRevision?: string): Promise<boolean> {
     if (this.disposed || this.snapshot.attention !== null || this.snapshot.conflict === null)
       return Promise.resolve(false);
-    return this.requestRead({ type: "disk", editVersion: this.snapshot.editVersion });
+    if (
+      expectedRevision !== undefined &&
+      this.snapshot.conflict.externalRevision !== expectedRevision
+    )
+      return Promise.resolve(false);
+    return this.requestRead({
+      type: "disk",
+      editVersion: this.snapshot.editVersion,
+      expectedRevision,
+    });
   }
 
   restoreRecovery(): boolean {
@@ -964,6 +1003,11 @@ export class DocumentPersistenceCoordinator<
   /** Settles a restored draft: on with it, or back to the file with it offered for now. */
   resolveRestoredDraft(choice: "keep" | "file"): Promise<boolean> {
     if (!this.snapshot.restoredDraft) return Promise.resolve(false);
+    if (!this.options.keepLocalOverConflicts) {
+      const revision = this.snapshot.conflict?.externalRevision;
+      if (revision === undefined) return Promise.resolve(false);
+      return choice === "keep" ? this.resolveWithLocal(revision) : this.resolveWithDisk(revision);
+    }
     if (choice === "keep") {
       this.restored = null;
       // The choice is about the version shown; any other is asked about again.
@@ -985,7 +1029,7 @@ export class DocumentPersistenceCoordinator<
   private keepLocalOverConflict(): void {
     const conflict = this.snapshot.conflict;
     if (
-      !this.options.keepLocalOverConflicts ||
+      (!this.options.keepLocalOverConflicts && !this.options.reviewsReplayedSave) ||
       conflict === null ||
       this.snapshot.restoredDraft ||
       this.keepingLocal
@@ -1001,6 +1045,7 @@ export class DocumentPersistenceCoordinator<
       this.update({ restoredDraft: true, error: null });
       return;
     }
+    if (!this.options.keepLocalOverConflicts) return;
     if (this.conflictStops > 0 || this.stopped !== null || this.keepLocalRetry !== null) return;
     this.keepingLocal = true;
     const read = this.requestRead({ type: "local", expectedRevision: conflict.externalRevision });
@@ -1567,9 +1612,12 @@ export class DocumentPersistenceCoordinator<
       }
       const purpose = operation.request.purpose;
       const protectedEditVersion =
-        purpose.type === "disk" ? purpose.editVersion : operation.editVersion;
+        purpose.type === "disk" || purpose.type === "local"
+          ? purpose.editVersion
+          : operation.editVersion;
       if (
-        (purpose.type === "freshness" || purpose.type === "disk") &&
+        (purpose.type === "freshness" || purpose.type === "disk" || purpose.type === "local") &&
+        protectedEditVersion !== undefined &&
         protectedEditVersion !== this.snapshot.editVersion
       ) {
         // A disk choice protects edits made after the click, including while
@@ -1830,7 +1878,11 @@ export class DocumentPersistenceCoordinator<
       });
       return false;
     }
-    if (purpose.type === "local" && disk.revision !== purpose.expectedRevision) {
+    if (
+      (purpose.type === "local" || purpose.type === "disk") &&
+      purpose.expectedRevision !== undefined &&
+      disk.revision !== purpose.expectedRevision
+    ) {
       this.ambiguousIntent = null;
       this.verificationNeeded = false;
       this.missingCreationHold = false;
@@ -1839,6 +1891,15 @@ export class DocumentPersistenceCoordinator<
         currentMissing: false,
         error: null,
       });
+      return false;
+    }
+    if (
+      (purpose.type === "disk" ||
+        (purpose.type === "local" && purpose.editVersion !== undefined)) &&
+      this.options.holdsUnpublishedInput?.()
+    ) {
+      // Typed since the choice: it was made about an older text.
+      this.publish();
       return false;
     }
     if (purpose.type === "disk") {
@@ -1855,6 +1916,7 @@ export class DocumentPersistenceCoordinator<
         editVersion: current.editVersion + 1,
         confirmedEditVersion: current.editVersion + 1,
         conflict: null,
+        restoredDraft: false,
         error: null,
       });
       return true;
@@ -1868,6 +1930,7 @@ export class DocumentPersistenceCoordinator<
         baselineRevision: disk.revision,
         currentMissing: false,
         conflict: null,
+        restoredDraft: false,
         error: null,
       });
       return true;
@@ -1896,6 +1959,20 @@ export class DocumentPersistenceCoordinator<
       return disk.source === current.draftSource;
     }
     const matchesDraft = disk.source === current.draftSource;
+    if (
+      this.options.reviewsReplayedSave &&
+      attempted !== null &&
+      attempted === this.options.initialPublication &&
+      !matchesDraft
+    ) {
+      this.ambiguousIntent = null;
+      this.verificationNeeded = false;
+      this.update({
+        conflict: { externalSource: disk.source, externalRevision: disk.revision },
+        error: null,
+      });
+      return false;
+    }
     // A refused save wrote nothing: the same text on disk is someone else's, and an undo of it
     // leaves nothing unsaved, unless an earlier save may have landed.
     const refused = attempted !== null && attempted !== this.mayHaveLanded;
@@ -1975,6 +2052,7 @@ export class DocumentPersistenceCoordinator<
             return false;
           }
           if (prepared === "defer") {
+            if (this.options.holdsUnpublishedInput?.()) this.readBehindInput = disk;
             this.reconciliationDeferred = true;
             this.verificationNeeded = true;
             this.publish();
@@ -2026,6 +2104,13 @@ export class DocumentPersistenceCoordinator<
     }
     if (this.externalUpdateHolds.size > 0) {
       this.verificationNeeded = true;
+      return false;
+    }
+    if (clean && this.options.holdsUnpublishedInput?.()) {
+      this.readBehindInput = disk;
+      this.reconciliationDeferred = true;
+      this.verificationNeeded = true;
+      this.publish();
       return false;
     }
     settle();

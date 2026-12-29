@@ -18,6 +18,7 @@ import {
 } from "./latexVisualLayout";
 import { appendLatexProsePreview } from "./LatexProsePreview";
 import { latexRunningPageFields, latexRunningPageStyle } from "./latexPageLayouts";
+import { createPageWindow, pageWindowEnabled } from "./latexPageWindow";
 import { latexBlockFootnotes, latexEquationReferencesKey } from "./latexEquationReferences";
 import { documentLayoutSettings } from "./latexDocumentLayoutSettings";
 import { latexPreambleEnd } from "./latexSourceSyntax";
@@ -695,6 +696,8 @@ export const LatexPagedPresentation = Extension.create<{
           const transitions = new WeakMap<HTMLElement, { start: PagedUnit; end: PagedUnit }>();
           const layer = document.createElement("div");
           const sheetsByPage = new Map<number, { element: HTMLElement; signature: string }>();
+          const windowed = pageWindowEnabled();
+          let pageWindow: ReturnType<typeof createPageWindow> | undefined;
           layer.className = "scient-latex-page-sheets";
           layer.setAttribute("aria-hidden", "true");
           const dirty = new WeakSet<DocumentNode>();
@@ -1767,20 +1770,27 @@ export const LatexPagedPresentation = Extension.create<{
             let headingIndex = 0,
               left = "",
               right = "";
-            const sheets: HTMLElement[] = [];
+            // A distant jump needs the running marks, even for pages never visited.
+            const pageMarks: { left: string; right: string }[] = [];
             for (let page = 0; page < plan.pages; page++) {
               while (headingIndex < headings.length && headings[headingIndex]!.page <= page) {
                 const heading = headings[headingIndex++]!;
                 if (heading.level === 0) left = heading.title;
                 if (heading.level === 1) right = heading.title;
               }
+              pageMarks.push({ left, right });
+            }
+            const titlePages = new Set<number>();
+            owners.forEach((owner, index) => {
+              const page = plan.placements[index]?.page;
+              if (page !== undefined && owner?.entry.node.attrs.layout?.kind === "titlepage")
+                titlePages.add(page);
+            });
+            const drawSheet = (page: number) => {
+              const { left, right } = pageMarks[page]!;
               const firstStyle =
                 settings.firstPageStyle === "same" ? running.style : settings.firstPageStyle;
-              const titlePage = owners.some(
-                (owner, index) =>
-                  owner?.entry.node.attrs.layout?.kind === "titlepage" &&
-                  plan.placements[index]?.page === page,
-              );
+              const titlePage = titlePages.has(page);
               const style =
                 numbering.styles.get(page) ??
                 (titlePage
@@ -1829,10 +1839,7 @@ export const LatexPagedPresentation = Extension.create<{
                 profile.marginRightIn,
               ]);
               const cached = sheetsByPage.get(page);
-              if (cached?.signature === signature) {
-                sheets.push(cached.element);
-                continue;
-              }
+              if (cached?.signature === signature) return cached.element;
               const sheet = document.createElement("div");
               sheet.className = "scient-latex-page-sheet";
               sheet.style.top = `${physicalPage.top}px`;
@@ -1901,16 +1908,25 @@ export const LatexPagedPresentation = Extension.create<{
                 }
                 sheet.append(band);
               }
-              sheets.push(sheet);
               sheetsByPage.set(page, { element: sheet, signature });
+              return sheet;
+            };
+            if (windowed && !pageWindow) {
+              const scroll = paper.closest<HTMLElement>(".scient-latex-visual-scroll");
+              if (scroll) pageWindow = createPageWindow(layer, scroll, sheetsByPage);
             }
-            for (const page of sheetsByPage.keys())
-              if (page >= plan.pages) sheetsByPage.delete(page);
-            if (
-              sheets.length !== layer.children.length ||
-              sheets.some((sheet, index) => layer.children[index] !== sheet)
-            )
-              layer.replaceChildren(...sheets);
+            if (pageWindow) {
+              pageWindow.publish(plan.sheets!, drawSheet);
+            } else {
+              const sheets = pageMarks.map((_, page) => drawSheet(page));
+              for (const page of sheetsByPage.keys())
+                if (page >= plan.pages) sheetsByPage.delete(page);
+              if (
+                sheets.length !== layer.children.length ||
+                sheets.some((sheet, index) => layer.children[index] !== sheet)
+              )
+                layer.replaceChildren(...sheets);
+            }
             if (generation === epoch && visibilityAtStart === visibilityRevision)
               visibilityChangedFrom = Infinity;
             if (generation === epoch) progress.laidOutReveals = visibilityAtStart;
@@ -2064,6 +2080,7 @@ export const LatexPagedPresentation = Extension.create<{
               for (const stop of sized.values()) stop();
               sized.clear();
               stopWidth();
+              pageWindow?.destroy();
               layer.remove();
               resetNaturalMeasurement(view);
               listeners.abort();

@@ -348,17 +348,9 @@ export function* planPagedFlow(
   let pages = 1;
   placements.forEach((part, index) => {
     if (units[index]!.columns !== undefined || units[index]!.break) return;
-    pages = Math.max(
-      pages,
-      part.page +
-        Math.max(
-          1,
-          Math.ceil(
-            (part.bottom - (units[index]!.depth ?? 0) + dimensions.top + dimensions.bottom) /
-              dimensions.height,
-          ),
-        ),
-    );
+    // Each additional sheet moves the content boundary by a full stride.
+    const overflow = part.bottom - (units[index]!.depth ?? 0) - capacity;
+    pages = Math.max(pages, part.page + 1 + Math.max(0, Math.ceil(overflow / stride)));
   });
   return { dimensions, units, placements, pages, visited };
 }

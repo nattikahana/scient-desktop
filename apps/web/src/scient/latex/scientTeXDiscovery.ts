@@ -27,7 +27,7 @@ type Row = {
 };
 type Site = { index: number; offset: number; length: number };
 const effects =
-  /^(?:.*(?:ref|cite|counter|label).*|if.*|else|fi|begin|end|input|include|global|csname|expandafter|catcode|let|[gex]?def|newcommand|renewcommand|providecommand|(?:sub)*section|chapter|caption|item|numberwithin|tag|the(?:page|equation|figure|section|table|chapter|subsection|footnote|theorem)|number|alph|arabic|roman|value|write|read|includeonly|endinput|directlua|scantokens|globaldefs|bibliography|bibitem|appendix|.*commandcopy)$/iu;
+  /^(?:.*(?:ref|cite|counter|label).*|if.*|else|fi|begin|end|input|include|global|csname|expandafter|catcode|let|[gex]?def|newcommand|renewcommand|providecommand|(?:sub)*section|chapter|caption|footnote(?:mark|text)?|item|numberwithin|tag|the(?:page|equation|figure|section|table|chapter|subsection|footnote|theorem)|number|alph|arabic|roman|value|write|read|includeonly|endinput|directlua|scantokens|globaldefs|bibliography|bibitem|appendix|.*commandcopy)$/iu;
 
 type Reading = NonNullable<ReturnType<typeof visualDefinitionReading>>;
 type Declaration = Reading["names"]["sites"][number];

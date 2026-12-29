@@ -226,6 +226,14 @@ it("covers unopened uses, duplicate formulas and references without opening any 
   expect(live.entries.every((e) => !e.materialized)).toBe(true);
 });
 
+it("widens file edits when an included footnote can renumber a later note", () => {
+  const { live } = start(
+    wrap("Lead.\n\n\\input{p}\n\nSecond\\footnote{b}."),
+    "First\\footnote{a}.",
+  );
+  expect(live.affectedBy(live.revision, { kind: "file", path: "p.tex" }).kind).toBe("wide");
+});
+
 it("binds each included appearance but widens a repeated physical input", () => {
   const src = wrap("Intro.\n\n\\input{p}\n\n\\renewcommand{\\animal}{dog}\n\n\\input{p}", globals);
   const { live, p } = start(src, "Use $\\animal$.");
@@ -306,6 +314,15 @@ it("does not infer independence from an unprepared graph, altered setup, unknown
   }
   const unknown = start(wrap("Bad \\verb|open")).live;
   expect(unknown.affectedBy(unknown.revision, { kind: "name", name: "animal" }).kind).toBe("wide");
+});
+
+it("discards block identities when the installed file map changes owners in place", () => {
+  const { live, p } = start(sample);
+  const file = p.files.get("main.tex")!;
+  p.files.set("main.tex", { ...file, owner: { ...file.owner, documentId: "new" } });
+  const { delta } = update(live, sample, sample.indexOf("Lead") + 2, 0, "x", "new");
+  expect(delta.reused).toBe(0);
+  expect(delta.local).toBe(false);
 });
 
 it("rejects changed owners, missing graph and replaced file revisions", () => {

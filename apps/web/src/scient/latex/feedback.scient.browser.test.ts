@@ -16,8 +16,6 @@ it("yields to adjacent input but completes once before editing and releases its 
   const done = vi.fn();
   try {
     editor.view.dom.setAttribute("data-stable-opening", "");
-    // Without scheduler.yield the opening waits for frames, which the fake timers drive.
-    vi.stubGlobal("scheduler", undefined);
     using _timers = fakeTimers();
     using listen = vi.spyOn(document, "addEventListener");
     const loader = loadLatexVisualDocument(editor, plan, { onDone: done });
@@ -26,15 +24,21 @@ it("yields to adjacent input but completes once before editing and releases its 
     expect(signal?.aborted).toBe(false);
     const adjacent = () =>
       document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "x" }));
-    for (let i = 0; i < 3; i++) {
+    const typeFor = (bursts: number, loaded: number) => {
+      for (let i = 0; i < bursts; i++) {
+        adjacent();
+        vi.advanceTimersByTime(80);
+        expect(editor.state.doc.childCount).toBe(plan.end + loaded);
+      }
       adjacent();
-      vi.advanceTimersByTime(80);
-      expect(editor.state.doc.childCount).toBe(plan.end);
-    }
-    adjacent();
-    vi.advanceTimersByTime(60);
-    // One bounded batch of inexpensive paragraphs, even as typing continues.
-    expect(editor.state.doc.childCount).toBe(plan.end + 8);
+      vi.advanceTimersByTime(60);
+    };
+    // The first mount has no cost estimate. Admit one block after a second.
+    typeFor(12, 0);
+    expect(editor.state.doc.childCount).toBe(plan.end + 1);
+    // Once measured cheap, load at most eight plain paragraphs per typing burst.
+    typeFor(3, 1);
+    expect(editor.state.doc.childCount).toBe(plan.end + 9);
     expect(loader.complete()).not.toBeNull();
     expect(signal?.aborted).toBe(true);
     expect(editor.state.doc.eq(editor.schema.nodeFromJSON(plan.document))).toBe(true);
@@ -42,7 +46,6 @@ it("yields to adjacent input but completes once before editing and releases its 
     vi.advanceTimersByTime(500);
     expect(done).toHaveBeenCalledExactlyOnceWith(true);
   } finally {
-    vi.unstubAllGlobals();
     editor.destroy();
   }
 });

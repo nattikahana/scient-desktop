@@ -158,7 +158,6 @@ export class LiveIndex {
     update: BlockUpdate,
   ) {
     const revision = project.editorSnapshot.id;
-    if (this.graph && !this.currentReading(this.revision)) this.graph = undefined;
     if (!this.graph) return { ...wide(revision, "not indexed"), scanned: 0 };
     const impact = this.graph.advance({
       base: this.revision,
@@ -184,6 +183,12 @@ export class LiveIndex {
       this.revision === snapshot.id
     )
       return null;
+    // The installed file map can change in place. Both identities and graph edges
+    // depend on the original owners and revisions.
+    if ((this.pending || this.graph) && !this.currentReading(base)) {
+      this.pending = undefined;
+      this.graph = undefined;
+    }
     const edit = this.pending?.next === snapshot.id ? this.pending.edit : undefined;
     this.pending = undefined;
 

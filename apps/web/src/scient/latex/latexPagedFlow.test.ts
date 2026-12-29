@@ -52,6 +52,12 @@ it("reuses only fully matched opening placements and binds fresh owners", () => 
 });
 
 describe("page and column flow", () => {
+  it("counts the gap between sheets crossed by a final oversized block", () => {
+    expect(plan([unit(181)]).pages).toBe(2);
+    expect(plan([unit(200)]).pages).toBe(2);
+    expect(plan([unit(201)]).pages).toBe(3);
+  });
+
   it("keeps a terminal break after oversized content off the physical sheet stack", () => {
     const result = plan([unit(20), unit(121, { breakBefore: true }), unit(0, { break: "page" })]);
     const physical = presentPagedSheets(result, 70, new Set([0]));

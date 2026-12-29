@@ -156,8 +156,12 @@ function pump(warm = false) {
     return;
   }
   if (!ready) return;
-  const priority = (job: Job) =>
-    job.input.kind === "change" ? 0 : job.input.kind === "project" ? 1 : 2;
+  const priority = ({ input }: Job) => {
+    if (input.kind === "change") return 0;
+    if (input.kind !== "project") return 2;
+    if (input.fragment === "preview") return 3;
+    return input.fragment === "edit" ? 0 : 1;
+  };
   active = [...pending.values()].reduce((first, job) =>
     priority(job) < priority(first) ? job : first,
   );

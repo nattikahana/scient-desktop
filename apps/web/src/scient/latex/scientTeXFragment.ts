@@ -3,7 +3,11 @@ import {
   validateDocumentSourcePatches,
 } from "@scientfactory/scient-document";
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
-import { latexSourceEditKeepsLocks, projectLatexVisualDocument } from "./latexVisualDocument";
+import {
+  latexSourceEditKeepsLocks,
+  projectLatexVisualDocument,
+  type LatexVisualDocument,
+} from "./latexVisualDocument";
 import { Entry } from "./scientTeXIdentity";
 import type { LivePart } from "./scientTeXParts";
 
@@ -11,13 +15,23 @@ const maxLength = 8192;
 
 // Only accept self-contained prose and literal fractions. A partial read
 // cannot infer macro definitions or repair a change in block structure.
-export function readFragment(source: string, from: number, id: string) {
-  if (!source || source.length > maxLength || source.trim() !== source) return null;
-  const literal = source.replace(/\\[dt]?frac\{\d+\}\{\d+\}|\\[\[\]()]/gu, "");
-  if (/[\\{}%#&\r\n]/u.test(literal)) return null;
-  const doc = projectLatexVisualDocument(source);
+export function fragmentCandidate(source: string) {
+  if (!source || source.length > maxLength || source.trim() !== source) return false;
+  const literal = source.replace(/\\[dt]?frac\{\d+\}\{\d+\}|\\[[\]()]/gu, "");
+  return !/[\\{}%#&\r\n]/u.test(literal);
+}
+
+export function readFragment(
+  source: string,
+  from: number,
+  id: string,
+  prepared?: LatexVisualDocument,
+) {
+  if (!fragmentCandidate(source)) return null;
+  const doc = prepared ?? projectLatexVisualDocument(source);
   const [block] = doc.blocks;
   if (
+    doc.source !== source ||
     doc.generated ||
     doc.blocks.length !== 1 ||
     !block?.editable ||
@@ -70,13 +84,14 @@ export function reviseFragment(
   local: NonNullable<ReturnType<typeof readFragment>>,
   edit: LatexSourceEdit,
   fieldId: string,
+  prepared?: LatexVisualDocument,
 ) {
   const { doc, entry } = local;
   const slot = entry.objects.findIndex((o) => o.id === fieldId);
   const target = entry.objects[slot]?.part;
   if (!target || !latexSourceEditKeepsLocks(doc, edit)) return null;
   const next = applyDocumentSourcePatches(edit.source, edit.patches);
-  const parsed = readFragment(next, entry.block.from, entry.id);
+  const parsed = readFragment(next, entry.block.from, entry.id, prepared);
   if (!parsed || parsed.entry.block.node.type !== entry.block.node.type) return null;
 
   // The intended field may resize. Its ancestors and later siblings must

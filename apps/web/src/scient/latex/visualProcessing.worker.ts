@@ -24,7 +24,9 @@ self.addEventListener("message", (event: MessageEvent<VisualProcessingRequest>) 
       const projection = projectLatexVisualDocument(input.source, 0, input.setupSource);
       const projectionBytes = state.sizeOf(projection);
       reply.output = { kind: "project", projection, projectionBytes };
-      reply.retained = state.retain(id, projection, projectionBytes);
+      // Nearby fragments are cached by the window. Retaining them here
+      // would evict the full-document bases used for incremental edits.
+      if (!input.fragment) reply.retained = state.retain(id, projection, projectionBytes);
     } else if (input.kind === "references")
       reply.output = { kind: "references", choices: documentReferenceChoices(input.source) };
     else if (input.kind === "bibliography")

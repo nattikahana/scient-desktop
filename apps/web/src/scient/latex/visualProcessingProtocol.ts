@@ -4,7 +4,7 @@ import type { LatexReferenceChoice } from "./latexAuthoringModel";
 import type { LatexBlockOrigins } from "./latexBlockOrigins";
 
 export type VisualProcessingInput =
-  | { kind: "project"; source: string; setupSource: string }
+  | { kind: "project"; source: string; setupSource: string; fragment?: "edit" | "preview" }
   | {
       kind: "change";
       source: string;

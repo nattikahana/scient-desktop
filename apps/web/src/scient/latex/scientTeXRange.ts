@@ -34,7 +34,7 @@ export function createScientTeXRangeEditor(
   let writing = false;
   let detached = false;
 
-  function open(position: number) {
+  function open(position: number, prepared?: LatexVisualDocument, slot?: number) {
     // Blur may publish a pending change synchronously. Resolve the next
     // address only afterwards. Composition or refusal pins the active editor.
     if (writing || detached || (finish && !finish())) return null;
@@ -53,15 +53,28 @@ export function createScientTeXRangeEditor(
     }
     const source = preview(position)!;
     if (bound.document.source.slice(from, from + source.length) !== source) return null;
-    const fragment = readFragment(source, from, original.id);
+    const fragment = readFragment(
+      source,
+      from,
+      original.id,
+      prepared?.source === source ? prepared : undefined,
+    );
     if (!fragment || original.block.node.type !== fragment.entry.block.node.type) return null;
     if (!changes.has(position) && !sameFields(original.parts, fragment.entry.parts)) return null;
+    const fields = () =>
+      local.entry.parts.filter(
+        (part) => part.role === "text" || part.role === "numerator" || part.role === "denominator",
+      );
     let local = fragment;
+    if (slot !== undefined && !fields()[slot]) return null;
     finish = null;
     const token = ++active;
     let snapshot = createLatexEditorSourceSnapshot(source, source);
 
-    const commit: Writer = (request) => {
+    const commit = (
+      request: LatexVisualEditRequest,
+      projection?: LatexVisualDocument,
+    ): LatexVisualEditOutcome => {
       const current = read();
       const { edit } = request;
       if (
@@ -83,7 +96,7 @@ export function createScientTeXRangeEditor(
       const { owner, path, revision, occurrence } = target.origin.physical;
       if (!owner || occurrence === undefined) return refused;
 
-      const parsed = reviseFragment(local, edit, target.origin.id);
+      const parsed = reviseFragment(local, edit, target.origin.id, projection);
       if (!parsed) return refused;
       const next = parsed.doc.source;
       const fullEdit = { source: current.document.source, patches: [patch] };
@@ -139,6 +152,9 @@ export function createScientTeXRangeEditor(
         if (token === active) finish = callback;
       },
       from,
+      get fields() {
+        return fields();
+      },
       get snapshot() {
         return snapshot;
       },
@@ -148,3 +164,5 @@ export function createScientTeXRangeEditor(
 
   return { open, preview };
 }
+
+export type ScientTeXRangeEditor = NonNullable<ReturnType<typeof createScientTeXRangeEditor>>;

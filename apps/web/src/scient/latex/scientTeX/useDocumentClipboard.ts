@@ -476,9 +476,26 @@ export function useDocumentClipboard(
     structuredSelectionSource,
     copiedSource,
     copiedSlice,
-    selectedItems,
-    carryItemsRef,
-    lastCutRef,
+
+    deleteItems: (state: EditorState) => {
+      const items = selectedItems(state);
+      return !!items && carryItemsRef.current(items, null) !== null;
+    },
+    dropItems: (view: EditorView, event: DragEvent, moved: boolean) => {
+      if (!view.dragging || !view.editable) return false;
+      const items = selectedItems(view.state);
+      if (!items) return false;
+      const position = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+      if (position === undefined) return false;
+      const bytes = currentSourceRef.current.slice(items.from, items.to);
+      return (
+        carryItemsRef.current(moved ? items : null, { position, bytes, opener: items.opener }) !==
+        null
+      );
+    },
+    selectionChanged: (transaction: Transaction) => {
+      if (transaction.getMeta("uiEvent") !== "cut") lastCutRef.current = null;
+    },
     carryPiece,
     events,
     paste,

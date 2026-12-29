@@ -1,3 +1,5 @@
+import { LatexSourceStep } from "../LatexSourceStep";
+import type { Transaction } from "@tiptap/pm/state";
 import { useGT } from "gt-react";
 import { useEffect } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -196,5 +198,28 @@ export function useTypingQueue(
     [typingJournal],
   );
 
-  return { queueTyping };
+  const isTyping = (doc: ProseMirrorNode) => session.ordinaryDocumentsRef.current.has(doc);
+  return {
+    queueTyping,
+    isTyping,
+    compositionEnd: () => {
+      const doc = pendingTypingRef.current;
+      if (doc) queueTyping(doc);
+      return false;
+    },
+    update: (doc: ProseMirrorNode) => {
+      if (isTyping(doc)) queueTyping(doc);
+      else writing.handleUpdate(doc);
+    },
+    publishSetupChange: (transaction: Transaction, doc: ProseMirrorNode) => {
+      // Setup-only steps can leave the projected body equal. Tiptap omits
+      // onUpdate for those transactions, but their source and undo still belong
+      // to the document's normal publication path.
+      if (
+        transaction.steps.some((step) => step instanceof LatexSourceStep) &&
+        transaction.doc.eq(transaction.before)
+      )
+        writing.handleUpdate(doc);
+    },
+  };
 }

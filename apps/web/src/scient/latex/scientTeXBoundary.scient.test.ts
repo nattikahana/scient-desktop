@@ -282,3 +282,16 @@ it("records the remaining direct source dependencies in Visual", () => {
   }
   expect(exceptions.join("\n")).toMatchSnapshot();
 });
+
+it("keeps document source, revision checks and history inside the ScientTeX session", () => {
+  const editor = read("LatexVisualEditor.tsx");
+  const start = editor.indexOf("function LatexVisualEditorReady(");
+  expect(start).toBeGreaterThan(0);
+  const host = editor.slice(start);
+  expect(host).not.toMatch(
+    /\b(?:lastCutRef|carryItemsRef|currentSourceRef|currentSnapshotRef|currentSetupSourceRef|sourceHistoryRef|queuedSourceHistoryRef|projectionRef|readProjection|readSetupSource|pendingSourceEditRef|sourceRevisionRef|acceptSourceEdit|checkpointSource|projectLatexVisualDocument|applyLatexVisualDocumentChange)\b/u,
+  );
+  expect(host).not.toMatch(
+    /\bprops\.(?:source|sourceSnapshot|initialProjection|resolveSourceOwner|readLiveProject|onEdit|onDocumentChange|sourceOwner|sourceSession|confirmedReferenceSource)\b/u,
+  );
+});

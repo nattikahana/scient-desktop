@@ -328,7 +328,9 @@ export function useProjection(session: DocumentSession, endLoading: () => void) 
     },
   );
 
+  const restoreProjection = useStableCallback(() => installProjection(projectionRef.current, true));
   return {
+    restoreProjection,
     installProjection,
     projectedBlockAt,
     displayedTitle,

@@ -162,7 +162,7 @@ export function createScientTeXRangeEditor(
     };
   }
 
-  return { open, preview };
+  return { open, preview, blockCount: entries.length };
 }
 
 export type ScientTeXRangeEditor = NonNullable<ReturnType<typeof createScientTeXRangeEditor>>;

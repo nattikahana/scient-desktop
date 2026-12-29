@@ -1,6 +1,6 @@
-import type { LatexVisualDocument } from "./latexVisualDocument";
+import { projectLatexVisualDocument, type LatexVisualDocument } from "./latexVisualDocument";
 import { fragmentCandidate } from "./scientTeXFragment";
-import { processVisualDocument } from "./visualProcessing";
+import { processVisualDocument, visualProcessingReady } from "./visualProcessing";
 import { createVisualProjectionCache } from "./visualProjectionCache";
 
 type Receive = (doc: LatexVisualDocument | null) => void;
@@ -13,6 +13,30 @@ export function projectInWorker(source: string, receive: Receive, fragment: "edi
     { keepWorkerOnCancel: true },
   );
 }
+
+// Starting the module worker can outlast a burst of typing. Only simple
+// bounded edits may run locally, in a separate task after the input event.
+export const prepareFragment: typeof projectInWorker = (source, receive, kind) => {
+  if (
+    kind !== "edit" ||
+    visualProcessingReady() ||
+    source.length > 512 ||
+    !fragmentCandidate(source) ||
+    !/^[\p{L}\p{N} .,!?'"():+-]+$/u.test(source)
+  ) {
+    return projectInWorker(source, receive, kind);
+  }
+  const task = setTimeout(() => {
+    let projection: LatexVisualDocument | null = null;
+    try {
+      projection = projectLatexVisualDocument(source);
+    } catch {
+      // Keep the draft available if the parser cannot read it.
+    }
+    receive(projection);
+  }, 0);
+  return () => clearTimeout(task);
+};
 
 // Cache syntax only. Identical paragraphs may share a parse, never an
 // editor snapshot, physical offset, field identity or permission to write.

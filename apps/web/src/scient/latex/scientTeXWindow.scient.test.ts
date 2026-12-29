@@ -1,10 +1,35 @@
 import { expect, it, vi } from "vite-plus/test";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
-import { createRangePreparation, projectInWorker } from "./scientTeXPreparation";
+import { createRangePreparation, prepareFragment, projectInWorker } from "./scientTeXPreparation";
 import { processVisualDocument } from "./visualProcessing";
 import type { VisualProcessingRequest } from "./visualProcessingProtocol";
 import { rangeFixture } from "./scientTeXRangeFixture";
 import { createScientTeXWindow } from "./scientTeXWindow";
+
+it("publishes short edits during startup without waiting for a worker or blocking input", () => {
+  vi.useFakeTimers();
+  const Worker = vi.fn();
+  vi.stubGlobal("Worker", Worker);
+  try {
+    const f = rangeFixture("Text.");
+    const view = createScientTeXWindow(f, vi.fn());
+    const field = view.open(0)!;
+    field.input("New text.");
+    expect(f.writes).toHaveLength(0);
+    vi.runAllTimers();
+    expect(f.writes).toHaveLength(1);
+    expect(f.preview(0)).toBe("New text.");
+    expect(Worker).not.toHaveBeenCalled();
+    const discarded = vi.fn();
+    prepareFragment("Abandoned.", discarded, "edit")();
+    vi.runAllTimers();
+    expect(discarded).not.toHaveBeenCalled();
+    expect(view.close()).toBe(true);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
 
 it("prioritizes a pending edit over full opens and speculative previews", () => {
   const requests: VisualProcessingRequest[] = [];

@@ -2,6 +2,8 @@
 export function rangeTiming(input: HTMLInputElement, chat: HTMLElement) {
   if (import.meta.env.VITE_SCIENT_RANGE_BENCH !== "1") return;
   const samples: number[] = [];
+  const frames: Promise<number>[] = [];
+  const workerReady: boolean[] = [];
   const edits: {
     keyToInput: number;
     requestToReply: number;
@@ -20,6 +22,15 @@ export function rangeTiming(input: HTMLInputElement, chat: HTMLElement) {
   });
   input.addEventListener("input", () => {
     typed = performance.now();
+    const start = key;
+    // A rendering opportunity, not a compositor presentation timestamp.
+    frames.push(
+      new Promise((resolve) =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => resolve(performance.now() - start)),
+        ),
+      ),
+    );
   });
   chat.addEventListener("keydown", (e) => {
     chatKey = e.timeStamp;
@@ -34,7 +45,8 @@ export function rangeTiming(input: HTMLInputElement, chat: HTMLElement) {
     ready() {
       ready = performance.now();
     },
-    request() {
+    request(ready: boolean) {
+      workerReady.push(ready);
       request = performance.now();
     },
     reply() {
@@ -49,8 +61,11 @@ export function rangeTiming(input: HTMLInputElement, chat: HTMLElement) {
         keyToOwner: now - key,
       });
     },
-    report() {
+    async report(count: number) {
       console.info("Range worker (ms)", {
+        count,
+        workerReady,
+        keyToSecondFrame: await Promise.all(frames),
         jumpToReady: ready - jump,
         edits,
         idleChatKeyToInput: samples.slice(0, 10),

@@ -1,6 +1,8 @@
+import { randomUUID } from "~/lib/utils";
 import { latexOwnedSourcePatch, type LatexVisualEditOutcome } from "./latexSourceEditPlan";
 import { fragmentCandidate } from "./scientTeXFragment";
-import { createRangePreparation, projectInWorker } from "./scientTeXPreparation";
+import { createRangePreparation, prepareFragment } from "./scientTeXPreparation";
+import { parkUnappliedInput, removeRecovery, type LatexVisualRecovery } from "./visualRecovery";
 import type { ScientTeXRangeEditor } from "./scientTeXRange";
 import type { LatexVisualDocument } from "./latexVisualDocument";
 
@@ -11,7 +13,8 @@ type Published = (position: number, outcome: LatexVisualEditOutcome) => void;
 export function createScientTeXWindow(
   editor: ScientTeXRangeEditor,
   publish: Published,
-  project = projectInWorker,
+  project = prepareFragment,
+  recoveryKey?: string,
 ) {
   const preparation = createRangePreparation(project);
   let active: ReturnType<typeof bind> | undefined;
@@ -33,6 +36,17 @@ export function createScientTeXWindow(
     let composing = false;
     let pending: { cancel?: () => void } | undefined;
     let version = 0;
+    let checkpoint: LatexVisualRecovery | null = null;
+    const interaction = recoveryKey && randomUUID();
+
+    function recoverable() {
+      if (!recoveryKey || !interaction) return;
+      if (draft !== saved) {
+        checkpoint = parkUnappliedInput(recoveryKey, draft, interaction, checkpoint, version);
+      } else if (checkpoint && removeRecovery(recoveryKey, checkpoint)) {
+        checkpoint = null;
+      }
+    }
 
     function cancel() {
       const previous = pending;
@@ -53,7 +67,10 @@ export function createScientTeXWindow(
         { snapshot, edit: { source: snapshot.source, patches: [patch] } },
         doc,
       );
-      if (outcome.accepted) saved = draft;
+      if (outcome.accepted) {
+        saved = draft;
+        recoverable();
+      }
       publish(position, outcome);
       return outcome.accepted;
     }
@@ -98,6 +115,7 @@ export function createScientTeXWindow(
       draft = value;
       composing = inComposition;
       version++;
+      recoverable();
       if (draft === saved || composing) cancel();
       else schedule();
     }

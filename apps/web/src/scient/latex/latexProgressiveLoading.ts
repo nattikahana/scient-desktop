@@ -109,6 +109,7 @@ export function loadLatexVisualDocument(
   let forward = true;
   let cancelled = false;
   let frame = 0;
+  let idle: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const dom = editor.view.dom;
   const budget = dom.hasAttribute("data-stable-opening") ? openingBudget() : null;
@@ -197,7 +198,11 @@ export function loadLatexVisualDocument(
       // first key the same bounded pause as a click during loading.
       if (first && budget && dom.ownerDocument.activeElement?.closest("[data-composer-rich-text]"))
         budget.notify(performance.now());
-      timer = setTimeout(step, 0);
+      // Give visible formula replies and the first paint priority over growing
+      // the hidden document. Bound the wait even if the renderer stays busy.
+      if (typeof requestIdleCallback === "function" && dom.closest("[data-latex-staging]"))
+        idle = requestIdleCallback(step, { timeout: 32 });
+      else timer = setTimeout(step, 0);
     });
   };
   if (plan.start <= 0 && plan.end >= blocks.length) {
@@ -222,6 +227,7 @@ export function loadLatexVisualDocument(
     listeners.abort();
     cancelled = true;
     cancelAnimationFrame(frame);
+    if (idle !== undefined) cancelIdleCallback(idle);
     clearTimeout(timer);
   };
   // Input must not wait for slices: the blocks still missing arrive in one

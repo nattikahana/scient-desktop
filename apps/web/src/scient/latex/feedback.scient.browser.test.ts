@@ -44,6 +44,8 @@ it("yields to adjacent input but completes once before editing and releases its 
   const { editor, plan } = openingEditor();
   const done = vi.fn();
   try {
+    const workspace = document.createElement("div");
+    workspace.append(editor.view.dom);
     using _timers = fakeTimers();
     using listen = vi.spyOn(document, "addEventListener");
     const loader = loadLatexVisualDocument(editor, plan, { onDone: done });
@@ -67,13 +69,21 @@ it("yields to adjacent input but completes once before editing and releases its 
     // Once measured cheap, load at most eight plain paragraphs per typing burst.
     typeFor(3, 1);
     expect(editor.state.doc.childCount).toBe(plan.end + 9);
+    // Input can arrive while a covered pane is waiting to load its next slice.
+    workspace.setAttribute("data-latex-staging", "");
+    const cancelIdle = vi.fn();
+    vi.stubGlobal("requestIdleCallback", () => 42);
+    vi.stubGlobal("cancelIdleCallback", cancelIdle);
+    vi.advanceTimersToNextFrame();
     expect(loader.complete()).not.toBeNull();
+    expect(cancelIdle).toHaveBeenCalledExactlyOnceWith(42);
     expect(signal?.aborted).toBe(true);
     expect(editor.state.doc.eq(editor.schema.nodeFromJSON(plan.document))).toBe(true);
     expect(loader.complete()).toBeNull();
     vi.advanceTimersByTime(500);
     expect(done).toHaveBeenCalledExactlyOnceWith(true);
   } finally {
+    vi.unstubAllGlobals();
     editor.destroy();
   }
 });

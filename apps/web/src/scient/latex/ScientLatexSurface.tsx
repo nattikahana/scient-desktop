@@ -113,6 +113,7 @@ import {
   type LatexVisualEditRequest,
 } from "./latexSourceEditPlan";
 import { ReaderBarHostContext, type ReaderBarHost } from "../writing/readerBarHost";
+import { useReviewEditor } from "../fileSurfaces/useReviewEditor";
 import { focusSourceCaret } from "../fileSurfaces/scientFileEditorBindings";
 import { loadProjectVisual } from "../fileSurfaces/latexSurfaceImports";
 import { initialPreviewMode, initialSplitPreview } from "./latexPreviewMode";
@@ -206,6 +207,8 @@ export interface LatexRenameContext {
 }
 
 interface ScientLatexSurfaceProps {
+  /** The panel also offers earlier copies, outside this surface. */
+  readonly focusReviewCaret?: Ref<() => boolean>;
   /** Receives the exports the file header's download button offers. */
   readonly onDownloadActions: (actions: DocumentDownloadActions | null) => void;
   /**
@@ -1600,8 +1603,22 @@ function LatexSurface(
   if (showVisual && !visualOpened) setVisualOpened(true);
 
   const focusProse = useRef<(() => void) | null>(null);
-  const lastEditor = useRef<"visual" | "source" | null>(null);
+  const lastEditor = useReviewEditor(containerRef);
   const sourceEditor = useRef<FileEditor | null>(null);
+  const focusReviewCaret = useStableCallback(() => {
+    const editor = lastEditor.current?.deref();
+    if (!editor || !containerRef.current?.contains(editor)) return false;
+    if (editor.tagName === "DIFFS-CONTAINER") {
+      if (!showEditor || (linkedSourceReveal && linkedSourceReveal.path !== props.relativePath))
+        return false;
+      if (!focusSourceCaret(sourceEditor.current)) return false;
+    } else {
+      if (!showVisual) return false;
+      focusProse.current?.();
+    }
+    return editor.contains(editor.ownerDocument.activeElement);
+  });
+  useImperativeHandle(props.focusReviewCaret, () => focusReviewCaret, [focusReviewCaret]);
   // Once the root has participated in Visual history, a temporarily missing
   // projection must not resurrect an older native branch. Linked edits
   // participate only with a verified single-owner physical receipt.
@@ -2807,17 +2824,7 @@ function LatexSurface(
                       return;
                     // Without a caret in this file, removing the focused button can
                     // redirect the next keystroke to the title or another chapter.
-                    const content = containerRef.current;
-                    if (showVisual && lastEditor.current === "visual") {
-                      focusProse.current?.();
-                    } else if (
-                      showEditor &&
-                      lastEditor.current === "source" &&
-                      (!linkedSourceReveal || linkedSourceReveal.path === props.relativePath)
-                    ) {
-                      focusSourceCaret(sourceEditor.current);
-                    }
-                    if (!content?.contains(content.ownerDocument.activeElement)) {
+                    if (!focusReviewCaret()) {
                       surfaceRef.current
                         ?.querySelector<HTMLElement>(`${VIEW_SWITCH} [aria-pressed="true"]`)
                         ?.focus({ preventScroll: true });
@@ -2896,10 +2903,6 @@ function LatexSurface(
       <div
         className="scient-latex-content"
         ref={containerRef}
-        onFocusCapture={(event) => {
-          if (event.target.tagName === "DIFFS-CONTAINER") lastEditor.current = "source";
-          else if (event.target.closest(".ProseMirror")) lastEditor.current = "visual";
-        }}
         data-latex-split={mode === "split" || undefined}
       >
         {showEditor ? (

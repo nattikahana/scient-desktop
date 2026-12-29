@@ -94,8 +94,8 @@ function useVersionReview(returnToSource: (() => boolean) | undefined, usePanel:
       },
       finalFocus: () => !movedFocus.current,
     },
-    choose() {
-      movedFocus.current = !!returnToSource?.();
+    choose(restoreCaret = true) {
+      movedFocus.current = restoreCaret && !!returnToSource?.();
       if (!movedFocus.current && usePanel) {
         const panel = notice.current?.closest<HTMLElement>("[data-workspace-area]");
         panel?.focus({ preventScroll: true });
@@ -154,6 +154,7 @@ function BlockedDraftReview({
   return (
     <FileNotice ref={review.notice} info label={gt`Earlier edits available`}>
       <FileVersionReview
+        reviewDocumentId={persistence.documentId}
         {...review.popover}
         draft={snapshot.draftSource}
         other={copy.source}
@@ -236,8 +237,7 @@ function PersistenceNotice({
           recoveryStatus !== null &&
             !persistence.hasBlockedDraft?.() &&
             snapshot.pending &&
-            !snapshot.restoredDraft &&
-            (snapshot.recoverySource === null || sourceConflict)
+            (sourceConflict || (!snapshot.restoredDraft && snapshot.recoverySource === null))
           ? "unprotected"
           : null;
   const failed = issue === "failure";
@@ -471,7 +471,7 @@ function DocumentVersionNotice({
   const gt = useGT();
   const review = useVersionReview(
     restored ? returnToSource : undefined,
-    supportsBlockedDraft(persistence.target.relativePath),
+    restored || supportsBlockedDraft(persistence.target.relativePath),
   );
   const label = restored
     ? gt`File changed on disk`
@@ -506,7 +506,9 @@ function DocumentVersionNotice({
               size="xs"
               variant="ghost"
               onClick={() => {
-                review.choose();
+                // The draft is still editable until the disk read finishes. Returning
+                // to it now could undo the choice with the very next keystroke.
+                review.choose(!isScientMarkdownDocumentPath(persistence.target.relativePath));
                 void (held === undefined
                   ? persistence.resolveRestoredDraft("file")
                   : persistence.resolveWithDisk(held));

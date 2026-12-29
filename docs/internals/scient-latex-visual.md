@@ -273,9 +273,9 @@ source. That covers:
 - A file with inline code that cannot be read exactly.
 - A cycle.
 - Every include of a file opened with no root (option `fragment`).
-- A file past one of the limits: depth (32), include occurrences (4096), files
-  asked for in one assembly (1024, requested 64 at a time), or source size
-  (4,000,000 characters, with the parent's remaining text reserved). Text read for
+- A file beyond the assembly limits of 32 stack entries, 4,096 include occurrences,
+  1,024 distinct requested paths in batches of up to 64, or 4,000,000 UTF-16
+  code units of source, reserving space for the parent's remaining text. Text read for
   includes counts toward the same size whether it is shown or not; once it is
   reached, or once a file did not fit, no more files are asked for.
 
@@ -479,18 +479,28 @@ until the user chooses a version. `ScientLatexSurface` checks the compared
 external revision, local edit version and draft text again before applying
 a choice. The shared save notice handles `.bib` conflicts. Comparing versions
 preserves the Source caret. Choosing a version restores focus to the last
-editor used if it is still visible. Source must show the file under review,
-including in Split. A manuscript conflict without a matching caret returns
-focus to the active LaTeX view button. Bibliography choices and discarding
-a blocked copy return focus to the Source caret when available, otherwise
-to the enclosing workspace area. Focus moves before the comparison closes
-so that the next keys cannot change the title or another chapter.
+editor used if it is still visible. A pointer press, caret navigation,
+typing or pasting identifies that editor. Source can consume `beforeinput`
+or `paste` without firing `input`, so all three events count. Automatically
+focusing a heading or the first visible line when a file opens or a menu
+closes does not establish a return point. Source must show the file under
+review, including in Split. A manuscript conflict without a matching caret returns
+focus to the active LaTeX view button. For a bibliography, a restored
+Markdown draft or a blocked copy, the choice returns focus to the matching
+editor caret when available and to the enclosing workspace area otherwise.
+For a restored Markdown draft, Keep my draft resumes a deliberate caret in
+Source or Rendered. Use the file leaves focus on the workspace area so that
+typing during the disk read cannot revive the old draft.
+Focus moves before the comparison closes so that the next keys cannot
+change the title or another chapter.
 Typing while the disk check is pending preserves the new text and requires
 a fresh comparison. When disk
 wins, Source drops the discarded native undo history and maps the caret
 through the replacement. If changed lines cannot be paired, a single caret
 inside the replacement returns to its start. Startup recovery and Overleaf
-conflicts have separate decisions.
+conflicts have separate decisions. When a rename succeeds after a conflict
+over the recovery journal, the editor releases the old path's recovery copy
+and lock only after the destination journal holds the latest draft.
 
 The cross-window folder flush uses `editorFlush/flushFolderEditors.ts` in
 addition to build preparation. `LatexDocumentInputs.commitWhere` commits only
@@ -1983,6 +1993,12 @@ document caret. A click, input, changed document or window blur invalidates stal
 restoration. Owned portaled menus/selects preserve selection; other focus choices
 release it.
 
+A click can move the browser caret before the editor receives `selectionchange`.
+For ordinary text insertion, `latexWritingKeys.ts` checks the live text endpoints
+against the focused editor before the edit enters history. This lets Undo restore
+the clicked position even when typing follows the click immediately. Composition
+keeps its own selection.
+
 Ctrl/Cmd+A expands from the innermost scope through parents, retaining distinct
 owners even when their ranges coincide. Clicking/moving/typing resets that ladder.
 Formatting entry follows authored outer-to-inner marks when the source projection
@@ -2107,7 +2123,9 @@ A measurement copy unwraps pagination spans around text and rejoins adjacent
 text only when its document offsets are contiguous. Formula and command
 elements keep their own boxes. The copy uses the block's untransformed width
 on Chromium's 1/64 px grid. Measurement, placement and reading anchors use
-the same fractional paper width for zoom, including A4. In two columns and
+the same fractional paper width for zoom, including A4. The page number
+uses the same inset as a page jump, allowing one CSS pixel for scroll rounding.
+This keeps the preceding sheet out of the count after a jump. In two columns and
 on mirrored pages, consecutive lines with the same shift share a span so a
 line boundary inside a word does not change its hyphenation.
 
@@ -2211,10 +2229,22 @@ and guide space rather than imposing a fixed field height.
 
 ### Opening and reading continuity
 
+For stable opening, `latexOpeningReady.ts` reveals the first screen once the
+pane has width and the visible formula previews are drawn. It does not wait
+for distant formulas. Empty previews use a text baseline so a pending inline
+formula does not add extra space above an ordinary line. Tall or wide formulas
+can still change line breaks and page counts as they arrive.
+The separate settled signal waits for full loading, a
+settled page plan, fonts, formula and image previews, and stable layout across
+two more paints. Images still pending after five seconds get a retry placeholder.
+
 The entire document remains mounted after progressive loading; reading does not
 swap blocks for placeholder models. `latexProgressiveLoading.ts` begins around a
 remembered reading block with an approximately 8,000-character JSON budget, then
-adds slices above/below after animation frames. Its time estimate and minimum
+adds slices above/below after animation frames. While the paper is covered,
+browsers with idle callbacks give visible previews priority over the next
+slice, with a 32 ms timeout. Once revealed, slices use the usual timer.
+The time estimate and minimum
 fraction of loaded content bound the number of slices. Loading transactions do
 not enter source publication/history and editing remains disabled until the
 full projection is installed. A key, `beforeinput`, paste or drop on the
@@ -2225,15 +2255,11 @@ adoption. Reference positions/counters account for the opening slice, then settl
 against the full document.
 
 `latexReadingPosition.ts` remembers up to 32 documents for the app session, using
-a top-level block plus visual offset. Restoration waits through progressive page
-plans. Explicit page/zoom navigation cancels restoration through a reader-owned
-event; disposal also retires scheduled work. This was repaired in
-`05468a46ebfedd753f804af3f86ac3adaa8b69bc`. The prior revalidation ran the maintained
-two-test Chromium fixture for progressive reopening and reader zoom cancellation.
-Outer-scroller/scrollbar interaction is a separate residual source risk: current
-interaction listeners are on the editor DOM, so those targets need their own
-mounted qualification. Do not describe all reader navigation as still broken or
-as fully proven safe.
+a top-level block plus visual offset. Restoration follows progressive page
+plans until layout settles. Wheel, pointer-down and key events on the scroll
+container cancel restoration, as do explicit page and zoom commands. A later
+layout also checks whether scrolling has moved away from the offset it set.
+This keeps restoration from undoing a newer navigation or scrollbar drag.
 
 The browser's own `overflow-anchor` is disabled. `latexReadingAnchor.ts` maps a
 visible line/block anchor through transactions and compensates for resized
@@ -2291,7 +2317,9 @@ retires only that writer's copy. On reopen the
 file notice offers abandoned copies for comparison and download. These
 copies have no publication identity and cannot automatically write the file.
 They share the browser's storage quota and cannot protect typing before the
-first refusal or after a failed storage write. Each copy belongs to the
+first refusal or after a failed storage write. If a second conflict leaves
+new typing without a current copy, the warning appears alongside the
+comparison even when the draft was restored. Each copy belongs to the
 original environment, workspace and relative path. A file moved or deleted
 outside Scient can leave a copy in local storage that the new path cannot
 offer. These copies have no automatic expiry.
@@ -2571,7 +2599,10 @@ budgets remain in [performance](scient-latex-visual-performance.md).
   queue drops or interim composition. `equationCheckpoint` records text for
   the gesture. If placement fails, Visual offers the held text for copying.
   After placement, the checkpoint follows local edits until the file confirms
-  the draft or Undo returns it to the saved text. Choosing the disk version
+  the draft or Undo returns it to the saved text. Reopening the same file with
+  the exact accepted draft resumes tracking the saved gesture sequence.
+  The editor does not offer the key again merely because disk is behind.
+  Choosing the disk version
   advances both the edit and confirmation versions together. Even if the file
   reverted to the same bytes, that choice leaves the held input recoverable.
   Exercise placement in `mathReadingNodeView.browser.test.tsx` and both disk

@@ -1,6 +1,7 @@
 // The workspace's display:contents wrapper must pass its flex constraint
 // through to the scroll pane, just as in the file panel.
 import "../../index.css";
+import { userEvent } from "vite-plus/test/browser";
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import type { ReactNode } from "react";
@@ -13,7 +14,8 @@ vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
 import { mountVisual, article as doc } from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
-import { latexPagedKey, pagedLayoutSettled, pageScale } from "./latexPagedGeometry";
+import { latexPagedKey, pagedLayoutSettled } from "./latexPagedGeometry";
+import { paperZoom } from "./latexNaturalMeasurement";
 import { mathReadingPreviewReady } from "./mathReadingPreview";
 
 const mount = (source: string, width = 1200) =>
@@ -73,6 +75,24 @@ describe("an equation after a paragraph that interword shrink shortens", () => {
       expect(await settled(editor, container)).toEqual([]);
     },
   );
+});
+
+it("updates the spacing of a line that still fits after typing", async () => {
+  await using visual = await mount(
+    source("word ".repeat(10), "m").replace("\\end{document}", "\\section{Later}\n\\end{document}"),
+  );
+  const { editor } = visual;
+  await stableLayout(editor);
+  const line = editor.view.dom.querySelector<HTMLElement>("p[data-paged-glue]")!;
+  const before = line.style.wordSpacing;
+  const at = editor.view.posAtDOM(line, 0) + 1;
+  editor.view.dispatch(editor.state.tr.insertText("i", at));
+  await stableLayout(editor);
+  const typed = line.style.wordSpacing;
+  await compareFresh(editor);
+  expect(typed).not.toBe("");
+  expect(typed).not.toBe(before);
+  expect(typed).toBe(line.style.wordSpacing);
 });
 
 it("keeps a display's measured height even near the end of a long paper", async () => {
@@ -143,6 +163,28 @@ it("restores offscreen blocks after batching and places the same lines as indivi
       .geometry.map(({ from, to, page, column }) => [from, to, page, column]);
   const batched = geometry();
   expect(batched.at(-1)![2]).toBeGreaterThan(0);
+
+  // Late previews invalidate existing measurements. Adjacent paragraphs must
+  // still share a reveal, or each one can force a separate layout.
+  const paragraph = blocks.at(-2)!;
+  const adjacent = blocks.at(-1)!;
+  const check = paragraph.checkVisibility.bind(paragraph);
+  let shared = false;
+  {
+    using _probe = vi.spyOn(paragraph, "checkVisibility").mockImplementation((options) => {
+      shared ||= adjacent.style.contentVisibility === "visible";
+      return check(options);
+    });
+    for (const block of [paragraph, adjacent])
+      block.dispatchEvent(
+        new CustomEvent("scient-latex-math-preview", { bubbles: true, detail: { pending: false } }),
+      );
+    await settled(editor, container);
+  }
+  expect(shared).toBe(true);
+  expect(blocks.every((block) => !block.style.contentVisibility)).toBe(true);
+  expect(geometry()).toEqual(batched);
+
   for (const block of blocks) block.style.contentVisibility = "visible";
   editor.view.dom.dispatchEvent(new Event("scient-latex-layout-config"));
   await settled(editor, container);
@@ -445,7 +487,7 @@ it("matches full reflow through spill, split, join and late invalidation", async
       i === 60
         ? "\\begin{equation}x=2\\end{equation}"
         : "Head " + i + " reads a sentence on this page.",
-    ).join("\n\n"),
+    ).join("\n\n") + "\n\n\\section{Later heading}",
   );
   await using visual = await mount(text);
   const { editor } = visual;
@@ -464,7 +506,11 @@ it("matches full reflow through spill, split, join and late invalidation", async
   expect(typed.revision).toBe(opened.revision);
   expect(typed.plan).toBe(opened.plan);
   expect(typed.geometry.at(-1)!.from).toBe(opened.geometry.at(-1)!.from + 1);
+  // A forced reflow must retain the mapped spacer when its block did not change.
+  const gap = root.querySelector(".scient-latex-pagination-gap");
+  expect(gap).not.toBeNull();
   await compareFresh(editor);
+  expect(root.querySelector(".scient-latex-pagination-gap")).toBe(gap);
   const state = latexPagedKey.getState(editor.state)!;
   const i = state.geometry.findIndex((g) => g.page === 1);
   expect(i).toBeGreaterThan(2);
@@ -493,6 +539,19 @@ it("matches full reflow through spill, split, join and late invalidation", async
   document.fonts.dispatchEvent(new Event("loadingdone"));
   await compareFresh(editor);
   expect(root.querySelector("[data-latex-equation-row]")?.textContent).toBe("(1)");
+  // Let the scroll observer report the sheet after a page jump.
+  const page = visual.container.querySelector<HTMLInputElement>('input[aria-label="Page number"]')!;
+  const scroller = root.closest(".scient-latex-visual-scroll")!;
+  await userEvent.click(page);
+  await userEvent.clear(page);
+  await userEvent.keyboard("2{Enter}");
+  await expect.poll(() => scroller.scrollTop).toBeGreaterThan(300);
+  // Return by scrolling alone so the field cannot echo the submitted value.
+  const destination = scroller.scrollTop;
+  scroller.scrollTop = 0;
+  await expect.poll(() => page.value).toBe("1");
+  scroller.scrollTop = destination;
+  await expect.poll(() => page.value).toBe("2");
 });
 
 it("converts deep page coordinates without rounding the sheet width", () => {
@@ -500,11 +559,8 @@ it("converts deep page coordinates without rounding the sheet width", () => {
   document.body.append(box);
   try {
     box.style.cssText = "box-sizing:border-box;width:654.875px;transform:scale(.7528125)";
-    box.dataset.stableOpening = "";
-    const zoom = pageScale(box, box.getBoundingClientRect().width);
+    const zoom = paperZoom({ dom: box });
     expect(Math.abs(26112 * zoom - 26112 * 0.7528125)).toBeLessThan(0.03);
-    delete box.dataset.stableOpening;
-    expect(pageScale(box, 655)).toBe(1);
   } finally {
     box.remove();
   }

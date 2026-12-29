@@ -22,6 +22,7 @@ import {
 import {
   ScientMathSourceToolbar,
   applyShownSource,
+  focusFileEditorFromPanel,
   focusSourceCaret,
   minimalSourceEdit,
   moveEditorToSource,
@@ -1728,8 +1729,8 @@ export function EditableFileEditor({
   const loadedEnding =
     pierreForm(loadedSource) === loadedSource ? pierreLineEnding(loadedSource) : null;
   const handleEditChange = ({
-    file,
     changes,
+    file,
     editor: changedEditor,
     lineAnnotations: nextLineAnnotations,
   }: EditorChangeEvent<"file", FileCommentAnnotationGroup, undefined>) => {
@@ -1793,7 +1794,12 @@ export function EditableFileEditor({
       onContentsChange?.(nextContents);
     // SCIENT-FORK:END
     if (nextLineAnnotations) {
-      const moved = remapFileCommentAnnotations(nextLineAnnotations);
+      const editedText = changedEditor.getEditState()?.document;
+      if (!editedText) return;
+      const moved =
+        nextLineAnnotations === lineAnnotations
+          ? lineAnnotations
+          : remapFileCommentAnnotations(nextLineAnnotations, lineAnnotations, changes, editedText);
       // SCIENT-FORK:START — an outside version taken in place drops the comments whose code it
       // changed, as the reload above does. Undo would bring them back with their old lines.
       if (applyingExternal.current) {
@@ -3052,18 +3058,15 @@ function FilePreviewPanelContent({
   };
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
+  // SCIENT-FORK: each surface knows which caret can resume after a draft choice.
+  const renderedReviewCaret = useRef<(() => boolean) | null>(null);
+  const latexReviewCaret = useRef<(() => boolean) | null>(null);
   const focusEditorFromContent = () => {
     const editor = fileEditorRef.current;
     const content = contentFocusRef.current;
     if (!editor || content === null || content.ownerDocument.activeElement !== content) return;
-    // Without a caret the editor focuses with no selection, so no caret shows and typing
-    // lands on whatever the browser selection held.
-    const hasCaret = Boolean(editor.getViewState().selections?.length);
-    editor.focus(
-      hasCaret
-        ? { preventScroll: true }
-        : { preventScroll: true, lineNumber: revealLine ?? "first-visible" },
-    );
+    // SCIENT-FORK: a caret placed on entry is not a review return point.
+    focusFileEditorFromPanel(editor, revealLine);
   };
   const handleEditorChange = (editor: FileEditor | null) => {
     fileEditorRef.current = editor;
@@ -3910,7 +3913,12 @@ function FilePreviewPanelContent({
         <ScientMarkdownPersistenceNotice
           key={documentSurfaceKey}
           persistence={markdownLease}
-          returnToSource={() => !showsRenderedMarkdown && focusSourceCaret(fileEditorRef.current)}
+          returnToSource={() =>
+            latexReviewCaret.current?.() ??
+            (showsRenderedMarkdown
+              ? (renderedReviewCaret.current?.() ?? false)
+              : focusSourceCaret(fileEditorRef.current))
+          }
           onOpenFile={onOpenFile}
           {...(!showsRenderedMarkdown
             ? {
@@ -4263,6 +4271,7 @@ function FilePreviewPanelContent({
                   // Theme is a presentation prop. Remounting here destroys the
                   // live caret, in-document navigation and pagination in flight.
                   key={documentSurfaceKey}
+                  focusReviewCaret={latexReviewCaret}
                   onDownloadActions={setLatexDownloads}
                   onRenameContext={setLatexRename}
                   onFileProtection={setLatexProtection}
@@ -4338,6 +4347,7 @@ function FilePreviewPanelContent({
                 revealRequestId={revealRequestId}
                 onActivated={(kind) => applyMarkdownViewChange(kind === "rendered")}
                 onSwitch={setMarkdownViewSwitch}
+                focusReviewCaret={renderedReviewCaret}
                 rendered={(viewBinding) => (
                   <ScientSurfaceSuspense>
                     {/* A new document's file name, drawn on its page. */}

@@ -1,4 +1,5 @@
 import "~/index.css";
+import type { FileEditor } from "~/components/files/FilePreviewPanel";
 import { render, type Screen, fakeTimers, act } from "../../../test/render";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";
 import type * as MarkdownCheckpointModule from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
@@ -47,7 +48,11 @@ const {
   requestManagedLatexInstall: vi.fn(),
   readLatexBuildStatus: vi.fn(),
   savePdfCopy: vi.fn(),
-  sourcePane: { props: null as null | Record<string, unknown>, real: false },
+  sourcePane: {
+    props: null as null | Record<string, unknown>,
+    real: false,
+    editor: null as FileEditor | null,
+  },
   exportDialog: { savedRevision: null as null | (() => Promise<string | null>) },
   exportMenu: {
     props: null as null | {
@@ -58,6 +63,7 @@ const {
     },
   },
   visual: {
+    reviewCaret: { current: null as (() => boolean) | null },
     props: null as null | React.ComponentProps<typeof LatexProjectVisualEditor>,
     // Whether the editor draws its reader controls into the header row.
     hosts: false,
@@ -97,9 +103,20 @@ vi.mock("~/components/files/FilePreviewPanel", async (importOriginal) => {
       .MarkdownSourceSurface as React.ComponentType<Record<string, unknown>>,
   }));
   return {
-    MarkdownSourceSurface: (props: Record<string, unknown>) => {
+    MarkdownSourceSurface: (
+      props: Record<string, unknown> & { onEditorChange?: (editor: FileEditor | null) => void },
+    ) => {
       sourcePane.props = props;
-      if (sourcePane.real) return <RealSource {...props} />;
+      if (sourcePane.real)
+        return (
+          <RealSource
+            {...props}
+            onEditorChange={(editor: FileEditor | null) => {
+              sourcePane.editor = editor;
+              props.onEditorChange?.(editor);
+            }}
+          />
+        );
       return <div data-testid="source-pane" data-line="3" />;
     },
     useFileLineReveal: () => ({ onPostRender: () => () => {}, move: () => {} }),
@@ -331,6 +348,7 @@ function surface(
 ) {
   return (
     <ScientLatexSurface
+      focusReviewCaret={visual.reviewCaret}
       onDownloadActions={() => {}}
       onRenameContext={() => {}}
       startBar={null}
@@ -474,6 +492,7 @@ describe("the LaTeX surface on a document session", () => {
     requestLatexRebuild.mockReset();
     cancelLatexBuild.mockReset();
     sourcePane.props = null;
+    sourcePane.editor = null;
     exportDialog.savedRevision = null;
     exportMenu.props = null;
     visual.props = null;
@@ -1120,10 +1139,17 @@ describe("the LaTeX surface on a document session", () => {
     await using screen = await setup();
     vi.useRealTimers();
     await mount(screen, "visual");
-    const focus = vi.fn();
     const ref = visual.props!.focusProse!;
     if (typeof ref === "function") throw new Error("Expected a ref object");
+    // Closing the project picker can focus the first editable heading on its own.
+    const prose = screen.container.querySelector<HTMLElement>('[data-testid="visual-editor"]')!;
+    const focus = vi.fn(() => prose.focus());
     ref.current = focus;
+    prose.classList.add("ProseMirror");
+    prose.textContent = "Heading";
+    prose.tabIndex = -1;
+    prose.focus();
+    expect(document.activeElement).toBe(prose);
     await act(() => {
       lease.change(typed("Mine."), lease.getSnapshot().editVersion);
     });
@@ -1140,6 +1166,13 @@ describe("the LaTeX surface on a document session", () => {
         page.getByRole("group", { name: "Document view" }).getByRole("button", { name: "Visual" }),
       )
       .toHaveFocus();
+    // The panel's Discard action uses this same handle. A deliberate click
+    // now gives it a caret to return to.
+    expect(visual.reviewCaret.current?.()).toBe(false);
+    await userEvent.click(page.getByTestId("visual-editor"));
+    prose.blur();
+    expect(visual.reviewCaret.current?.()).toBe(true);
+    expect(document.activeElement).toBe(prose);
   });
 
   it.each(["source", "split"] as const)(
@@ -1156,9 +1189,33 @@ describe("the LaTeX surface on a document session", () => {
       await mount(screen, mode);
       const textbox = page.getByRole("textbox").last();
       await expect.element(textbox).toHaveAttribute("contenteditable", "true");
-      await userEvent.click(textbox, { position: { x: 72, y: 5 } });
-      await userEvent.keyboard("{End}");
+      if (mode === "split") {
+        // The textbox can render before Source attaches. Place the caret
+        // through the attached editor so only typing (consumed in beforeinput)
+        // identifies the pane for review.
+        await expect.poll(() => sourcePane.editor?.getFile()?.contents).toBe(BASE);
+        const character = BASE.indexOf("\n");
+        const editor = sourcePane.editor!;
+        editor.focus({ lineNumber: 1, character, preventScroll: true });
+        await expect
+          .poll(() => document.activeElement?.shadowRoot?.activeElement)
+          .toBe(textbox.element());
+        expect(editor.getViewState().selections?.at(-1)?.start).toEqual({
+          line: 0,
+          character,
+        });
+        expect(visual.reviewCaret.current?.()).toBe(false);
+      } else {
+        await userEvent.click(textbox, { position: { x: 72, y: 5 } });
+        await userEvent.keyboard("{End}");
+      }
       await userEvent.keyboard("%mine");
+      const review = document.createElement("button");
+      review.dataset.versionReview = lease.documentId;
+      screen.container.append(review);
+      review.focus();
+      expect(visual.reviewCaret.current?.()).toBe(true);
+      review.remove();
       const mine = BASE.replace("{article}", "{article}%mine");
       expect(lease.getSnapshot().draftSource).toBe(mine);
       for (const keep of [true, false]) {
@@ -1187,7 +1244,7 @@ describe("the LaTeX surface on a document session", () => {
     },
   );
 
-  it.each(["source", "split", "remount", "chapter"] as const)(
+  it.each(["remount", "chapter"] as const)(
     "keeps native Undo for Source input before Visual takes over in %s",
     async (mode) => {
       sourcePane.real = true;
@@ -1199,7 +1256,7 @@ describe("the LaTeX surface on a document session", () => {
       await using screen = await setup(undefined, mode);
       vi.useRealTimers();
       await mount(screen, "visual");
-      await mount(screen, mode === "split" || mode === "chapter" ? "split" : "source");
+      await mount(screen, mode === "chapter" ? "split" : "source");
       const textbox = page.getByRole("textbox").last();
       await expect.element(textbox).toHaveAttribute("contenteditable", "true");
       await userEvent.click(textbox, { position: { x: 72, y: 5 } });
@@ -1208,6 +1265,19 @@ describe("the LaTeX surface on a document session", () => {
       const typed = BASE.replace("{article}", "{article}q");
       expect(lease.getSnapshot().draftSource).toBe(typed);
       const replay = vi.fn(() => false);
+      const checkNativeHistory = async () => {
+        await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+        expect(replay).not.toHaveBeenCalled();
+        expect(lease.getSnapshot().draftSource).toBe(BASE);
+        await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
+        expect(lease.getSnapshot().draftSource).toBe(typed);
+        expect(replay).not.toHaveBeenCalled();
+      };
+      await act(() => visual.props!.liveHistory!(replay));
+      expect(visual.props!.sourceSession!.ownsHistory).toBe(false);
+      await checkNativeHistory();
+      await act(() => visual.props!.liveHistory!(null));
+
       const reveal = async (path: string, source: string) => {
         await act(() =>
           visual.props!.onRevealSource!({
@@ -1227,24 +1297,19 @@ describe("the LaTeX surface on a document session", () => {
         await reveal("chapter.tex", "A chapter.");
         await expect.element(textbox).toHaveAttribute("contenteditable", "true");
         await userEvent.click(textbox, { position: { x: 72, y: 5 } });
-      }
-      if (mode === "remount") await mount(screen, "visual");
+        // A conflict on the root cannot return typing to its chapter.
+        expect(visual.reviewCaret.current?.()).toBe(false);
+      } else await mount(screen, "visual");
       await act(() => visual.props!.liveHistory!(replay));
       expect(visual.props!.sourceSession!.ownsHistory).toBe(false);
       if (mode === "chapter") {
         await reveal(relativePath, typed);
         await userEvent.click(textbox, { position: { x: 72, y: 5 } });
-      }
-      if (mode === "remount") {
+      } else {
         await mount(screen, "source");
         await userEvent.click(textbox, { position: { x: 300, y: 5 } });
       }
-      await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-      expect(replay).not.toHaveBeenCalled();
-      expect(lease.getSnapshot().draftSource).toBe(BASE);
-      await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
-      expect(lease.getSnapshot().draftSource).toBe(typed);
-      expect(replay).not.toHaveBeenCalled();
+      await checkNativeHistory();
       await act(() => visual.props!.sourceSession!.visualEdited());
       await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
       expect(replay).toHaveBeenCalledOnce();

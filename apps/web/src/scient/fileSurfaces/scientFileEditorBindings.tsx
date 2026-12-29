@@ -45,13 +45,46 @@ import {
   SCIENT_FILE_UNSAFE_CSS,
   type FilePostRender,
 } from "./StaticTextFileSurface";
+import { useReviewEditor } from "./useReviewEditor";
+
+const sourceSurfaces = new WeakMap<
+  object,
+  {
+    surface: HTMLElement;
+    gesture: ReturnType<typeof useReviewEditor>;
+  }
+>();
+
+export function focusFileEditorFromPanel<Annotation>(
+  editor: Editor<"file", Annotation, undefined>,
+  revealLine: number | null,
+) {
+  if (editor.getViewState().selections?.length) {
+    editor.focus({ preventScroll: true });
+    return;
+  }
+  // A previous caret may have been dismissed since the last interaction.
+  const gesture = sourceSurfaces.get(editor)?.gesture;
+  if (gesture) gesture.current = null;
+  editor.focus({ preventScroll: true, lineNumber: revealLine ?? "first-visible" });
+}
 
 /** A review choice can unmount its own button. Restore only an actual
  * caret, since focusing an empty selection can type at the file start. */
 export function focusSourceCaret<Annotation>(editor: Editor<"file", Annotation, undefined> | null) {
   if (!editor?.getFile() || !editor.getViewState().selections?.length) return false;
+  const binding = sourceSurfaces.get(editor);
+  const host = binding?.surface.querySelector("diffs-container");
+  if (!host || binding?.gesture.current?.deref() !== host) return false;
+  const input = host.shadowRoot?.querySelector<HTMLElement>(
+    '[data-content][contenteditable="true"]',
+  );
+  if (!input?.isConnected) return false;
+  // Pierre places the selection now but can defer focus until the next frame.
+  // The review button disappears in this event, before the next key arrives.
   editor.focus({ preventScroll: true });
-  return true;
+  input.focus({ preventScroll: true });
+  return host.shadowRoot?.activeElement === input;
 }
 
 // The disk version and the draft can change adjacent lines. One coarse
@@ -283,6 +316,18 @@ export function useScientFileEditorBindings<Annotation>({
   useLayoutEffect(() => {
     mathEditable.current = !editingBlocked;
   });
+  // Any session with a version choice can be focused automatically on entry.
+  const gesture = useReviewEditor(surfaceRef, externalPersistence !== undefined);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind review focus to this editor's mounted input
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    if (!editor || !surface || !externalPersistence || !viewActive || editingBlocked) return;
+    sourceSurfaces.set(editor, { surface, gesture });
+    return () => {
+      sourceSurfaces.delete(editor);
+    };
+  }, [editor, surfaceRef, externalPersistence, viewActive, editingBlocked, gesture]);
+
   const canEditMath = useStableCallback(() => mathEditable.current);
   const mathInput = (() => {
     const format = /\.tex$/iu.test(relativePath)

@@ -1,375 +1,25 @@
-import {
-  closingBrace,
-  visualDefinitionAt,
-  displayMathBodyRange,
-  latexVisualInlineSourceMapper,
-  type LatexVisualDocument,
-  type LatexVisualSourceBlock,
-} from "./latexVisualDocument";
+import { visualDefinitionAt, type LatexVisualDocument } from "./latexVisualDocument";
 import type { LatexEditorSourceSnapshot, LatexSourceEdit } from "./latexSourceEditPlan";
-import {
-  assembledRangeSpan,
-  mapVisualProjectRange,
-  projectSelectionRange,
-  type VisualProjectSource,
-} from "./latexProjectRanges";
+import { projectSelectionRange, type VisualProjectSource } from "./latexProjectRanges";
 import { traceLive } from "./scientTeXSchedule";
 import { LiveDependencies, wide, type DependencyQuery } from "./scientTeXDependencies";
-import { latexSourceCommands } from "./latexSourceSyntax";
+import { coveringEntry, reconcileBlocks, type Entry } from "./scientTeXIdentity";
+import { hasStableAssembly, mappedTarget, snapshotFiles, verifiedChange } from "./scientTeXMapping";
 
-import { scientificParts } from "./latexScientificParts";
+type BlockUpdate = ReturnType<typeof reconcileBlocks>;
 
-type Role =
-  | "alignment"
-  | "matrix"
-  | "cases"
-  | "table"
-  | "statement"
-  | "proof"
-  | "figure"
-  | "drawing"
-  | "verbatim"
-  | "caption"
-  | "text"
-  | "paragraph"
-  | "inline"
-  | "display"
-  | "fraction"
-  | "numerator"
-  | "denominator";
-export interface LivePart {
-  readonly role: Role;
-  // Relative UTF-16 offsets never change just because an earlier block grows.
-  readonly from: number;
-  readonly to: number;
-  readonly access: "container" | "field" | "text" | "source";
-}
-
-export function partsOf(block: LatexVisualSourceBlock): readonly LivePart[] {
-  const parts: LivePart[] = scientificParts(block.source).map((part) => ({
-    ...part,
-    role: part.role as Role,
-    access: "source",
-  }));
-  if (block.editable && !block.node.attrs?.lockedSource && block.node.type !== "latexRawBlock") {
-    for (const [i, p] of parts.entries())
-      if (p.role !== "caption" && p.role !== "drawing" && p.role !== "verbatim")
-        parts[i] = { ...p, access: "container" };
-  }
-  const node = block.sourceNode ?? block.node;
-  const source = block.source;
-  if (!block.editable || node.attrs?.lockedSource) return parts;
-  const fractions = (from: number, to: number, depth: number) => {
-    if (depth > 32) return;
-    for (let i = from; i < to; i++) {
-      if (source[i] === "%") {
-        const end = source.indexOf("\n", i);
-        if (end < 0) return;
-        i = end;
-        continue;
-      }
-      if (source[i] !== "\\") continue;
-      const command = /^\\(?:d|t)?frac[ \t]*\{/u.exec(source.slice(i, i + 64));
-      if (!command) {
-        i++;
-        continue;
-      }
-      const start = i + command[0].length;
-      const middle = closingBrace(source, start - 1);
-      if (middle === null || middle >= to) return;
-      let brace = middle + 1;
-      while (brace < to && (source[brace] === " " || source[brace] === "\t")) brace++;
-      if (source[brace] !== "{") continue;
-      const end = closingBrace(source, brace);
-      if (end === null || end >= to) return;
-      parts.push({ role: "fraction", from: i, to: end + 1, access: "container" });
-      for (const [role, left, right] of [
-        ["numerator", start, middle],
-        ["denominator", brace + 1, end],
-      ] as const) {
-        parts.push({ role, from: left, to: right, access: "field" });
-        fractions(left, right, depth + 1);
-      }
-      i = end;
-    }
-  };
-  const math = (role: "inline" | "display", from: number, to: number, tex: unknown) => {
-    if (source.slice(from, to) !== tex) return;
-    parts.push({ role, from, to, access: "field" });
-    fractions(from, to, 0);
-  };
-  if (node.type === "latexDisplayMath") {
-    const range = displayMathBodyRange(source);
-    if (range) math("display", range.from, range.to, node.attrs?.tex);
-  } else if (node.type === "paragraph") {
-    parts.push({
-      role: "paragraph",
-      from: 0,
-      to: source.length,
-      access:
-        node.content?.every((n) => n.type === "text" && !n.marks?.length) &&
-        node.content.map((n) => n.text).join("") === source
-          ? "text"
-          : "container",
-    });
-    if (parts.at(-1)?.access === "text") {
-      if (source) parts.push({ role: "text", from: 0, to: source.length, access: "text" });
-      return parts;
-    }
-    const rangeOf = latexVisualInlineSourceMapper({ ...block, node });
-    if (!rangeOf) return parts;
-    let offset = 0;
-    for (const item of node.content ?? []) {
-      if (item.type === "latexInlineMath" && !item.attrs?.lockedSource) {
-        const range = rangeOf(offset, offset + 1);
-        const width = item.attrs?.wrapper === "paren" ? 2 : 1;
-        if (range)
-          math(
-            "inline",
-            range.from - block.from + width,
-            range.to - block.from - width,
-            item.attrs?.tex,
-          );
-      }
-      if (item.type === "text" && item.text && !item.marks?.length) {
-        const range = rangeOf(offset, offset + item.text.length);
-        if (range && source.slice(range.from - block.from, range.to - block.from) === item.text)
-          parts.push({
-            role: "text",
-            from: range.from - block.from,
-            to: range.to - block.from,
-            access: "text",
-          });
-      }
-      offset += item.type === "text" ? (item.text?.length ?? 0) : 1;
-    }
-  }
-  return parts;
-}
-
-export function liveOrigin(
-  project: VisualProjectSource,
-  snapshot: LatexEditorSourceSnapshot,
-  block: LatexVisualSourceBlock,
-  part: LivePart,
-  unique = false,
-) {
-  const from = block.from + part.from,
-    to = block.from + part.to;
-  if (
-    project.editorSnapshot.id !== snapshot.id ||
-    project.document.source !== snapshot.source ||
-    part.from < 0 ||
-    part.to > block.source.length ||
-    snapshot.source.slice(block.from, block.to) !== block.source
-  )
-    return null;
-  const hit = unique
-    ? mapVisualProjectRange(project, { snapshotId: snapshot.id, assembled: { from, to } })
-    : projectSelectionRange(project, snapshot.id, { from, to });
-  if (!hit) return null;
-  const { owner } = hit.physical;
-  return {
-    ...hit,
-    access: owner ? part.access : "source",
-  };
-}
-
-// Invalidation evidence only. Unknown scopes and computed paths keep the
-// existing project scanner in charge of resolution.
-const bindingCommand =
-  /^(?:[egx]?def|let|(?:re)?newcommand|providecommand|input|include|includegraphics|bibliography|addbibresource|begin|end|label|(?:addto|set|step|refstep)counter|usepackage|documentclass|(?:eq|auto|page)?ref|cite[a-z]*|bibitem)$/u;
-const hasBindings = new WeakMap<LatexVisualSourceBlock, boolean>();
-function ordinary(block: LatexVisualSourceBlock) {
-  if (
-    !block.editable ||
-    block.node.attrs?.lockedSource ||
-    (block.node.type !== "paragraph" && block.node.type !== "latexDisplayMath")
-  )
-    return false;
-  if (!block.source.includes("\\")) return true;
-  let found = hasBindings.get(block);
-  if (found === undefined) {
-    found = latexSourceCommands(block.source).some(({ name }) => bindingCommand.test(name));
-    hasBindings.set(block, found);
-  }
-  return !found;
-}
-
-// IDs are opaque within a running renderer. Index revisions bind these IDs
-// to occurrences. Parser keys and absolute ranges are only current addresses.
-let sequence = 0;
-const allocate = (role: Role | "block") => "live-" + ++sequence + "/" + role;
-interface LiveObject {
-  readonly id: string;
-  readonly part: LivePart;
-}
-class Entry {
-  constructor(
-    readonly block: LatexVisualSourceBlock,
-    readonly id = allocate("block"),
-    private cached?: readonly LiveObject[],
-  ) {}
-  get materialized() {
-    return !!this.cached;
-  }
-  get deferred() {
-    return !this.cached;
-  }
-  get objects() {
-    return (this.cached ??= partsOf(this.block).map((part) => ({ id: allocate(part.role), part })));
-  }
-  get parts() {
-    return this.objects.map((o) => o.part);
-  }
-  shifted(block: LatexVisualSourceBlock) {
-    return block === this.block ? this : new Entry(block, this.id, this.cached);
-  }
-}
-
-// Only a committed edit between these exact source versions supplies lineage.
-// History uses physical offsets. Even an ordinary root can have an
-// unassembled tail after the document end. Require a unique inverse.
-function transition(
-  before: VisualProjectSource,
-  after: VisualProjectSource,
-  edit: LatexSourceEdit,
-) {
-  const source = before.document.source,
-    next = after.document.source;
-  if (
-    edit.source !== source ||
-    edit.root ||
-    before.document.incomplete ||
-    after.document.incomplete ||
-    before.document.changesIncludes ||
-    after.document.changesIncludes ||
-    before.document.missing.length ||
-    after.document.missing.length ||
-    before.document.errors.length ||
-    after.document.errors.length ||
-    before.document.spans.length !== after.document.spans.length ||
-    before.document.spans.some((s, i) => {
-      const n = after.document.spans[i]!;
-      return s.path !== n.path || s.occurrence !== n.occurrence;
-    })
-  )
-    return null;
-  let patches = edit.patches;
-  if (edit.physical?.length) {
-    const file = edit.physical[0]!;
-    const prior = before.files.get(file.path);
-    if (
-      patches.length ||
-      edit.physical.length !== 1 ||
-      file.patches.length !== 1 ||
-      !prior ||
-      prior.contents !== file.source ||
-      prior.owner?.documentId !== file.documentId
-    )
-      return null;
-    const p = file.patches[0]!;
-    // Require both neighbours for an empty range. Never pick a side at
-    // a synthetic seam, document boundary or repeated inclusion.
-    const inset = p.start === p.end ? 1 : 0;
-    const hit = mapVisualProjectRange(before, {
-      snapshotId: before.editorSnapshot.id,
-      physical: {
-        path: file.path,
-        owner: prior.owner,
-        revision: prior.revision,
-        from: p.start - inset,
-        to: p.end + inset,
-      },
-    });
-    if (
-      !hit ||
-      prior.contents.slice(p.start, p.end) !== p.expected ||
-      after.files.get(file.path)?.contents !==
-        prior.contents.slice(0, p.start) + p.replacement + prior.contents.slice(p.end)
-    )
-      return null;
-    patches = [{ ...p, start: hit.assembled.from + inset, end: hit.assembled.to - inset }];
-  }
-  if (patches.length !== 1) return null;
-  const { start, end, replacement, expected } = patches[0]!;
-  if (
-    !Number.isSafeInteger(start) ||
-    !Number.isSafeInteger(end) ||
-    start < 0 ||
-    end < start ||
-    end > source.length ||
-    source.slice(start, end) !== expected ||
-    next.length !== source.length + replacement.length - (end - start) ||
-    next.slice(start, start + replacement.length) !== replacement ||
-    source.slice(0, start) !== next.slice(0, start) ||
-    source.slice(end) !== next.slice(start + replacement.length)
-  )
-    return null;
-  // Do not transport an interpretation through edits to control words,
-  // definitions, groups or include directives. Permit simple literal fractions.
-  const safe = (s: string) =>
-    !/[\\{}%#&]/u.test(s.replace(/\\[dt]?frac\{[\w +.-]*\}\{[\w +.-]*\}/gu, ""));
-  if (
-    !safe(expected) ||
-    !safe(replacement) ||
-    /\\[a-zA-Z@]*$/u.test(source.slice(Math.max(0, start - 256), start)) ||
-    before.document.paths.some((path) => {
-      const a = before.files.get(path),
-        b = after.files.get(path);
-      return !a || !b || a.truncated || b.truncated || a.owner?.documentId !== b.owner?.documentId;
-    })
-  )
-    return null;
-  return { start, end, delta: next.length - source.length };
-}
-
-type Change = NonNullable<ReturnType<typeof transition>>;
-function partKey(part: LivePart, from: number, to: number) {
-  return [part.role, part.access, from, to].join(":");
-}
-
-// Map only issued IDs. Insertion affinity is right at a start, left at an end.
-// An edited field can instead grow at either edge if that is its exact new span.
-function candidates(previous: Entry[], change: Change) {
-  const { start, end, delta } = change;
-  const keys = new Map<string, string | null>();
-  for (const entry of previous) {
-    if (!entry.materialized) continue;
-    for (const { id, part } of entry.objects) {
-      const from = entry.block.from + part.from,
-        to = entry.block.from + part.to;
-      const add = (a: number, b: number) => {
-        const key = partKey(part, a, b);
-        keys.set(key, keys.has(key) ? null : id);
-      };
-      if (to <= start) add(from, to);
-      else if (from >= end) add(from + delta, to + delta);
-      if (
-        from <= start &&
-        end <= to &&
-        (from < start || end < to || part.access === "field") &&
-        (start !== end || delta !== 0)
-      )
-        add(from, to + delta);
-    }
-  }
-  return keys;
-}
-
+/** A snapshot-bound reading. The existing project writer owns all edits. */
 export class LiveIndex {
   revision = "";
   entries: Entry[] = [];
   private projection?: LatexVisualDocument;
   private installed?: VisualProjectSource;
-  private fileRevisions: {
-    contents: string | undefined;
-    revision: string | undefined;
-    documentId: string | undefined;
-    editVersion: number | undefined;
-  }[] = [];
+  private fileRevisions: ReturnType<typeof snapshotFiles> = [];
   private graph: LiveDependencies | undefined;
   private source = "";
+  private setup = "";
+  private pending?: { next: string; edit: LatexSourceEdit } | undefined;
+
   private currentReading(revision: string, project = this.installed) {
     return (
       project &&
@@ -391,6 +41,7 @@ export class LiveIndex {
       })
     );
   }
+
   // Reuse validation only within the exact, complete root. The project
   // writer still validates every patch against its current source.
   canCompile(
@@ -404,10 +55,7 @@ export class LiveIndex {
       project.document.paths.length !== 1 ||
       !this.currentReading(snapshot.id, project) ||
       (this.installed !== project && !this.currentReading(snapshot.id)) ||
-      project.document.incomplete ||
-      project.document.errors.length ||
-      project.document.missing.length ||
-      project.document.changesIncludes ||
+      !hasStableAssembly(project.document) ||
       snapshot.setupSource !== this.source ||
       this.setup !== this.source
     )
@@ -431,10 +79,8 @@ export class LiveIndex {
     if (!this.projection || !this.installed || !this.currentReading(revision))
       return wide(revision, "stale revision");
     if (!this.graph) {
-      const graph = new LiveDependencies(revision);
-      graph.discover(this.projection, this.installed, this.entries);
-      this.graph = graph;
-      const result = graph.status();
+      this.graph = new LiveDependencies(revision, this.projection, this.installed, this.entries);
+      const result = this.graph.status();
       traceLive("graph", [
         result.reason ?? "ready",
         result.blocks,
@@ -442,24 +88,90 @@ export class LiveIndex {
         result.sites,
         ...this.entries.slice(0, 8).map((e) => e.id),
       ]);
+      return result;
     }
     return this.graph.status();
   }
+
   forward(revision: string, blockId: string) {
     if (!this.currentReading(revision)) return wide(revision, "stale revision");
     return this.graph?.forward(blockId, this.entries) ?? wide(revision, "not indexed");
   }
+
   affectedBy(revision: string, query: DependencyQuery) {
     if (!this.currentReading(revision)) return wide(revision, "stale revision");
     return this.graph?.affected(query, this.entries) ?? wide(revision, "not indexed");
   }
-  private setup = "";
 
   // Called only after the ordinary planner accepts the physical edit. A
   // skipped revision (e.g. batched React updates) deliberately loses the proof.
-  private pending?: { next: string; edit: LatexSourceEdit } | undefined;
   accepted(base: string, next: string, edit: LatexSourceEdit) {
     this.pending = base === this.revision ? { next, edit } : undefined;
+  }
+
+  private changeFor(
+    doc: LatexVisualDocument,
+    project: VisualProjectSource,
+    edit: LatexSourceEdit | undefined,
+  ) {
+    if (
+      !edit ||
+      !this.installed ||
+      this.setup !== this.source ||
+      project.editorSnapshot.setupSource !== doc.source
+    )
+      return null;
+    const prior = this.projection?.setup?.math.packages.preamble;
+    const current = doc.setup?.math.packages.preamble;
+    // Fragments can use the entire source as their setup.
+    if (
+      prior !== current &&
+      !(prior?.length === this.source.length && current?.length === doc.source.length)
+    )
+      return null;
+    return verifiedChange(this.installed, project, edit);
+  }
+
+  private resetReason(doc: LatexVisualDocument, project: VisualProjectSource) {
+    const before = this.installed;
+    if (!before) return;
+    if (project.document.incomplete || project.document.missing.length) return "incomplete project";
+    if (
+      project.document.paths.some(
+        (path) =>
+          before.files.get(path)?.owner?.documentId !== project.files.get(path)?.owner?.documentId,
+      )
+    )
+      return "changed owner";
+    if (
+      this.setup !== this.source ||
+      project.editorSnapshot.setupSource !== doc.source ||
+      this.projection?.setup?.math.packages.preamble !== doc.setup?.math.packages.preamble
+    )
+      return "changed setup";
+  }
+
+  private updateDependencies(
+    doc: LatexVisualDocument,
+    project: VisualProjectSource,
+    edit: LatexSourceEdit | undefined,
+    update: BlockUpdate,
+  ) {
+    const revision = project.editorSnapshot.id;
+    if (this.graph && !this.currentReading(this.revision)) this.graph = undefined;
+    if (!this.graph) return { ...wide(revision, "not indexed"), scanned: 0 };
+    const impact = this.graph.advance({
+      base: this.revision,
+      next: revision,
+      entries: this.entries,
+      edit: edit?.source === this.source ? edit : undefined,
+      change: update.change,
+      position: update.left,
+      resetReason: update.local ? undefined : this.resetReason(doc, project),
+    });
+    if (impact.kind === "wide" && (!update.local || this.graph.status().revision !== revision))
+      this.graph = undefined;
+    return impact;
   }
 
   install(doc: LatexVisualDocument, project: VisualProjectSource, base = this.revision) {
@@ -472,188 +184,31 @@ export class LiveIndex {
       this.revision === snapshot.id
     )
       return null;
-    const previous = this.entries;
     const edit = this.pending?.next === snapshot.id ? this.pending.edit : undefined;
     this.pending = undefined;
-    let proof =
-      edit &&
-      this.installed &&
-      this.setup === this.source &&
-      snapshot.setupSource === doc.source &&
-      (this.projection?.setup?.math.packages.preamble === doc.setup?.math.packages.preamble ||
-        (this.projection?.setup?.math.packages.preamble.length === this.source.length &&
-          doc.setup?.math.packages.preamble.length === doc.source.length))
-        ? transition(this.installed, project, edit)
-        : null;
-    const next = new Array<Entry>(doc.blocks.length);
-    let left = 0,
-      oldEnd = previous.length,
-      newEnd = next.length;
-    const same = (entry: Entry, block: LatexVisualSourceBlock, delta: number) =>
-      entry.block.from + delta === block.from &&
-      entry.block.to + delta === block.to &&
-      entry.block.source === block.source &&
-      entry.block.node.type === block.node.type &&
-      entry.block.editable === block.editable &&
-      entry.block.node.attrs?.lockedSource === block.node.attrs?.lockedSource;
-    // Single pass over the existing block directory. Unchanged entries
-    // retain even previously materialized parts on a worker clone.
-    if (proof) {
-      while (left < oldEnd && left < newEnd) {
-        const old = previous[left]!,
-          block = doc.blocks[left]!;
-        if (old.block.to > proof.start || !same(old, block, 0)) break;
-        next[left++] = old.shifted(block);
-      }
-      while (left < oldEnd && left < newEnd) {
-        const old = previous[oldEnd - 1]!,
-          block = doc.blocks[newEnd - 1]!;
-        if (old.block.from < proof.end || !same(old, block, proof.delta)) break;
-        oldEnd--;
-        next[--newEnd] = old.shifted(block);
-      }
-    }
-    // A plain-looking byte change could be inside a definition, header
-    // or other unsupported object. Check the changed window, never a
-    // guessed common prefix of identical strings.
-    if (
-      proof &&
-      (oldEnd - left > 2 ||
-        newEnd - left > 2 ||
-        previous.slice(left, oldEnd).some((e) => !ordinary(e.block)) ||
-        doc.blocks.slice(left, newEnd).some((b) => !ordinary(b)))
-    ) {
-      proof = null;
-      left = 0;
-      oldEnd = previous.length;
-      newEnd = next.length;
-    }
-    const reused = left + next.length - newEnd;
-    const prior = previous[left]?.block,
-      one = doc.blocks[left];
-    const local = !!(
-      proof &&
-      oldEnd - left === 1 &&
-      newEnd - left === 1 &&
-      prior &&
-      one &&
-      prior.node.type === one.node.type &&
-      prior.from === one.from &&
-      prior.to + proof.delta === one.to &&
-      prior.from <= proof.start &&
-      proof.end <= prior.to
-    );
-    // Split and join change the parent. Only carry nested parts whose
-    // complete mapped bounds, role and access are unambiguous.
-    const keys = proof ? candidates(previous.slice(left, oldEnd), proof) : null;
-    const updated: string[] = [];
-    const claimed = new Set<string>();
-    let parsed = 0;
-    for (let i = left; i < newEnd; i++) {
-      const block = doc.blocks[i]!;
-      const id = local ? previous[i]!.id : allocate("block");
-      if (local) updated.push(id);
-      let objects: LiveObject[] | undefined;
-      if (keys?.size) {
-        parsed++;
-        objects = partsOf(block).map((part) => {
-          const old = keys.get(partKey(part, block.from + part.from, block.from + part.to));
-          if (old && !claimed.has(old)) {
-            claimed.add(old);
-            updated.push(old);
-            return { id: old, part };
-          }
-          return { id: allocate(part.role), part };
-        });
-      }
-      next[i] = new Entry(block, id, objects);
-    }
-    if (this.graph && !this.currentReading(base)) this.graph = undefined;
-    const resetReason =
-      !local && this.graph && this.installed
-        ? project.document.incomplete || project.document.missing.length
-          ? "incomplete project"
-          : project.document.paths.some(
-                (path) =>
-                  this.installed!.files.get(path)?.owner?.documentId !==
-                  project.files.get(path)?.owner?.documentId,
-              )
-            ? "changed owner"
-            : this.setup !== this.source ||
-                snapshot.setupSource !== doc.source ||
-                this.projection?.setup?.math.packages.preamble !== doc.setup?.math.packages.preamble
-              ? "changed setup"
-              : undefined
-        : undefined;
-    const impact = this.graph?.advance(
-      base,
-      snapshot.id,
-      previous,
-      edit?.source === this.source ? edit : undefined,
-      local ? proof : null,
-      left,
-      resetReason,
-    ) ?? { ...wide(snapshot.id, "not indexed"), scanned: 0 };
-    if (impact.kind === "wide" && (!local || this.graph?.status().revision !== snapshot.id))
-      this.graph = undefined;
+
+    const update = reconcileBlocks(this.entries, doc.blocks, this.changeFor(doc, project, edit));
+    const impact = this.updateDependencies(doc, project, edit, update);
+    const { next, local, updated, reused, work } = update;
     this.projection = doc;
     this.installed = project;
-    this.fileRevisions = project.document.paths.map((path) => {
-      const file = project.files.get(path);
-      return {
-        contents: file?.truncated ? undefined : file?.contents,
-        revision: file?.revision,
-        documentId: file?.owner?.documentId,
-        editVersion: file?.owner?.editVersion,
-      };
-    });
+    this.fileRevisions = snapshotFiles(project);
     this.entries = next;
     this.setup = snapshot.setupSource;
     this.source = doc.source;
     this.revision = snapshot.id;
-    const work = { parsed, retainedParts: claimed.size, retainedBlocks: reused + Number(local) };
-    if (import.meta.env.DEV) {
-      const detail: (string | boolean | number)[] = [local, reused, parsed, claimed.size];
-      if (this.graph) {
-        detail.push(
-          impact.kind,
-          impact.kind === "known" ? impact.blocks[0]! : impact.reason,
-          impact.scanned,
-        );
-        for (let i = 0; i < Math.min(8, next.length); i++) detail.push(next[i]!.id);
-      }
-      traceLive("delta", detail);
-    }
-    return {
-      base,
-      revision: this.revision,
-      local,
-      updated,
-      reused,
-      work,
-      impact,
-    };
-  }
 
-  // The directory is ordered. An insertion shared by two blocks needs
-  // affinity, so leave it to the planner without issuing a target.
-  private covering(from: number, to: number) {
-    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to < from) return null;
-    let lo = 0,
-      hi = this.entries.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      const end = this.entries[mid]!.block.to;
-      if (end < from || (end === from && from < to)) lo = mid + 1;
-      else hi = mid;
+    const detail: (number | string | boolean)[] = [local, reused, work.parsed, work.retainedParts];
+    if (this.graph) {
+      detail.push(
+        impact.kind,
+        impact.kind === "known" ? impact.blocks[0]! : impact.reason,
+        impact.scanned,
+      );
+      for (let i = 0; i < Math.min(8, next.length); i++) detail.push(next[i]!.id);
     }
-    const entry = this.entries[lo];
-    return entry &&
-      entry.block.from <= from &&
-      to <= entry.block.to &&
-      !(from === to && this.entries[lo + 1]?.block.from === from)
-      ? entry
-      : null;
+    traceLive("delta", detail);
+    return { base, revision: this.revision, local, updated, reused, work, impact };
   }
 
   // One assembled occurrence, not a physical-file guess. Consumers must
@@ -678,7 +233,7 @@ export class LiveIndex {
     if (!meaning) return null;
     // Associate on demand. A persistent ID identifies the use site,
     // never its binding. Even a surviving use must read the new scope.
-    const entry = this.covering(at, at + 1);
+    const entry = coveringEntry(this.entries, at, at + 1);
     const object = entry?.objects.findLast(
       ({ part }) => entry.block.from + part.from <= at && at < entry.block.from + part.to,
     );
@@ -707,48 +262,8 @@ export class LiveIndex {
       patch.end < patch.start
     )
       return null;
-    const entry = this.covering(patch.start, patch.end);
-    if (!entry) return null;
-    const { block, objects } = entry;
-    const object = objects.findLast(
-      ({ part: p }) =>
-        (p.role === "denominator" || p.role === "numerator" || p.access === "text") &&
-        block.from + p.from <= patch.start &&
-        block.from + p.to >= patch.end,
-    );
-    if (!object) return null;
-    const { part, id } = object;
-    const origin = liveOrigin(project, project.editorSnapshot, block, part, true);
-    if (!origin?.physical.owner) return null;
-    // Autosave can renew disk metadata without a new editor snapshot.
-    // Rebind to the current range only for the same live owner, edit
-    // version and complete bytes. The planner still checks the live lease.
-    const { physical, assembled } = origin;
-    const before = this.installed?.document;
-    if (!before) return null;
-    if (before !== project.document) {
-      const span = assembledRangeSpan(before, assembled.from, assembled.to);
-      if (
-        !span ||
-        span.path !== physical.path ||
-        span.occurrence !== physical.occurrence ||
-        span.sourceFrom + assembled.from - span.from !== physical.from
-      )
-        return null;
-    }
-    const installed = this.fileRevisions[before.paths.indexOf(physical.path)];
-    if (
-      !installed ||
-      installed.documentId !== origin.physical.owner.documentId ||
-      installed.editVersion !== origin.physical.owner.editVersion ||
-      installed.contents !== project.files.get(origin.physical.path)?.contents
-    )
-      return null;
-    const offset = patch.start - origin.assembled.from;
-    const start = origin.physical.from + offset,
-      end = start + patch.end - patch.start;
-    const actual = project.files.get(origin.physical.path)!.contents.slice(start, end);
-    if (actual !== patch.expected) return null;
-    return { origin: { ...origin, id }, blockId: entry.id, role: part.role, offset, start, end };
+    const entry = coveringEntry(this.entries, patch.start, patch.end);
+    if (!entry || !this.installed) return null;
+    return mappedTarget(project, this.installed, this.fileRevisions, entry, patch);
   }
 }

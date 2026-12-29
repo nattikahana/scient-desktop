@@ -1,24 +1,27 @@
 import { latexSourceArgument, latexSourceCommands } from "./latexSourceSyntax";
 
 /** A caption, or an environment by what it holds, at its offsets in the block's source. */
-interface ScientificPart {
-  readonly role: string;
+export interface ScientificPart {
+  readonly role: (typeof environmentNames)[number][1] | "caption";
   readonly from: number;
   readonly to: number;
 }
 
+const environmentNames = [
+  ["align aligned alignedat alignat gather split eqnarray", "alignment"],
+  ["matrix bmatrix pmatrix vmatrix Vmatrix Bmatrix smallmatrix", "matrix"],
+  ["cases dcases", "cases"],
+  ["table longtable tabular tabularx", "table"],
+  ["proof", "proof"],
+  ["theorem thm lemma corollary claim proposition conjecture", "statement"],
+  ["figure subfigure", "figure"],
+  ["tikzpicture picture", "drawing"],
+  ["verbatim Verbatim lstlisting minted", "verbatim"],
+] as const;
 const environments = new Map(
-  [
-    ["align aligned alignedat alignat gather split eqnarray", "alignment"],
-    ["matrix bmatrix pmatrix vmatrix Vmatrix Bmatrix smallmatrix", "matrix"],
-    ["cases dcases", "cases"],
-    ["table longtable tabular tabularx", "table"],
-    ["proof", "proof"],
-    ["theorem thm lemma corollary claim proposition conjecture", "statement"],
-    ["figure subfigure", "figure"],
-    ["tikzpicture picture", "drawing"],
-    ["verbatim Verbatim lstlisting minted", "verbatim"],
-  ].flatMap(([names, role]) => names!.split(" ").map((name) => [name, role!] as const)),
+  environmentNames.flatMap(([names, role]) =>
+    names.split(" ").map((name) => [name, role] as const),
+  ),
 );
 
 // Semantic regions describe the existing node views. They grant no write

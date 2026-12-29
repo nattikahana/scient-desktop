@@ -1,5 +1,7 @@
 import { it, expect } from "vite-plus/test";
-import { LiveIndex, liveOrigin, partsOf } from "./scientTeXLive";
+import { LiveIndex } from "./scientTeXLive";
+import { liveOrigin } from "./scientTeXMapping";
+import { partsOf } from "./scientTeXParts";
 import {
   latexVisualInlineSourceMapper,
   projectLatexVisualDocument as parse,

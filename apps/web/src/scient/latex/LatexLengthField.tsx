@@ -7,6 +7,7 @@ export function LatexLengthField(props: {
   label: string;
   value: string;
   onChange: (value: string) => void;
+  percent?: boolean;
   relative?: boolean;
   relativeTo?: readonly ("linewidth" | "textwidth" | "columnwidth")[];
   automatic?: boolean;
@@ -16,7 +17,7 @@ export function LatexLengthField(props: {
 }) {
   const gt = useGT();
   const match =
-    /^(\d+(?:\.\d*)?|\.\d+)(mm|cm|in|pt|em|ex|\\(?:linewidth|textwidth|columnwidth))$/u.exec(
+    /^(\d+(?:\.\d*)?|\.\d+)(mm|cm|in|pt|em|ex|%|\\(?:linewidth|textwidth|columnwidth))$/u.exec(
       props.value,
     );
   const unit = match?.[2] ?? "mm";
@@ -71,6 +72,7 @@ export function LatexLengthField(props: {
               value,
               label: value,
             })),
+            ...(props.percent ? [{ value: "%", label: gt`% of line` }] : []),
             ...(props.relative
               ? (props.relativeTo ?? ["linewidth"]).map((basis) => ({
                   value: `\\${basis}`,

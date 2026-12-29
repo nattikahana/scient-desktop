@@ -1,6 +1,6 @@
-import { useEffect, type RefObject } from "react";
+import type { RefObject } from "react";
+import type { LatexTableAction, TableOptions } from "./scientTeX/view";
 import { createPortal } from "react-dom";
-import type { Editor } from "@tiptap/core";
 import { MenuSeparator } from "~/components/ui/menu";
 import {
   DockCommandCheckboxItem,
@@ -10,18 +10,16 @@ import {
 } from "../writing/dockChrome";
 import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
-import { useLatexObjectContext } from "./useLatexObjectContext";
 import { LatexTableProperties } from "./LatexTableProperties";
-import { latexEquationReferencesKey } from "./latexEquationReferences";
-import { latexTableStructureEditable, type LatexTableAction } from "./latexTableAuthoring";
 import { T, useGT } from "gt-react";
 
 interface Props {
-  source: string;
+  options: TableOptions;
   onProperties: (action: LatexTableAction) => void;
-  editor: Editor;
-  tableRoot: RefObject<HTMLElement | null>;
-  selected: boolean;
+  host: Element;
+  bar: RefObject<HTMLDivElement | null>;
+  readOnly: boolean;
+  isAvailable: (value: string) => boolean;
   editable: boolean;
   structureEditable: boolean;
   canMergeCells: boolean;
@@ -38,7 +36,6 @@ interface Props {
   draftKey: string | undefined;
   captionEditable: boolean;
   labelEditable: boolean;
-  onActiveChange: (active: boolean) => void;
   onAddRow: (index: number, operation: "insert-before" | "insert-after") => void;
   onRemoveRow: () => void;
   onMoveRow: (direction: -1 | 1) => void;
@@ -55,25 +52,13 @@ interface Props {
 
 export function LatexTableToolbar(props: Props) {
   const gt = useGT();
-  const { active, bar } = useLatexObjectContext(props.editor, props.tableRoot, props.selected);
-  const onActiveChange = props.onActiveChange;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports toolbar active state to the parent through its imperative callback until unmount
-  useEffect(() => {
-    onActiveChange(active);
-    return () => onActiveChange(false);
-  }, [active, onActiveChange]);
-  const host = active
-    ? props.editor.view.dom
-        .closest(".scient-latex-visual-workspace")
-        ?.querySelector(".scient-latex-context-tools-slot")
-    : null;
-  if (!active || !host) return null;
-  const readOnly = !props.editor.isEditable ? gt`This document is read-only.` : null;
+  const { host, bar } = props;
+  const readOnly = props.readOnly ? gt`This document is read-only.` : null;
   const contentReason =
     readOnly ?? (!props.editable ? gt`Edit this table's content in Source.` : null);
   const structureReason =
     contentReason ??
-    (!props.structureEditable && !latexTableStructureEditable(props.source)
+    (!props.structureEditable && !props.options.canRestructure
       ? gt`Edit this table's imported row and column structure in Source.`
       : null);
   const presentationReason =
@@ -204,9 +189,8 @@ export function LatexTableToolbar(props: Props) {
       </DockMenu>
       <DockMenu label={gt`Appearance`} icon={gt`Appearance`} commandScope="latex" side="top">
         <LatexTableProperties
-          key={props.column}
-          source={props.source}
-          column={props.column}
+          key={JSON.stringify([props.column, props.options])}
+          options={props.options}
           disabled={Boolean(contentReason)}
           hasCaption={props.hasCaption}
           apply={props.onProperties}
@@ -275,11 +259,7 @@ export function LatexTableToolbar(props: Props) {
           draftKey={props.draftKey}
           commitOn="blur"
           disabled={Boolean(contentReason) || !props.labelEditable}
-          isAvailable={(value) =>
-            !value ||
-            value === props.label ||
-            !latexEquationReferencesKey.getState(props.editor.state)?.labels.has(value)
-          }
+          isAvailable={props.isAvailable}
           onCommit={props.onLabel}
         />
       )}

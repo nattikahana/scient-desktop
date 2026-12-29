@@ -1,5 +1,5 @@
-import { shortcutLetter } from "../keyboard/keys";
-import { fieldNavigation } from "./latexFieldNavigation";
+import { shortcutLetter } from "../../keyboard/keys";
+import { fieldNavigation } from "../latexFieldNavigation";
 import { createPortal } from "react-dom";
 import {
   useContext,
@@ -13,29 +13,29 @@ import {
 } from "react";
 import { Extension, Node, type Editor, type Extensions, type JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
-import { isLatexEmptyWrapper } from "./latexBeamer";
-import { pasteInsideLatexWrapper } from "./latexWrapperTyping";
+import { isLatexEmptyWrapper } from "../latexBeamer";
+import { pasteInsideLatexWrapper } from "../latexWrapperTyping";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Plugin, TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { LatexFocusNow } from "./latexFocusNow";
-import { LatexDraftContext, restoredLatexFieldDraft } from "./LatexTextField";
+import { LatexFocusNow } from "../latexFocusNow";
+import { LatexDraftContext, restoredLatexFieldDraft } from "../LatexTextField";
 import {
   latexInlineFieldContent,
   latexInlineFieldEdges,
   latexTableInlineContent,
   latexVisualNodeSignature,
   patchLatexInlineSource,
-} from "./latexVisualDocument";
-import { LatexWritingKeys } from "./latexWritingKeys";
-import { LatexProseCompletion } from "./latexProseCompletion";
-import { LatexCommandContext } from "./LatexCompletionContext";
-import { createEditorBackgroundTask } from "./editorBackgroundTask";
-import { afterEditorPaint } from "./afterEditorPaint";
-import { createLatexFieldJournal } from "./latexFieldJournal";
-import { latexProseEdit, type LatexFieldChange } from "./latexEditRanges";
+} from "../latexVisualDocument";
+import { LatexWritingKeys } from "../latexWritingKeys";
+import { LatexProseCompletion } from "../latexProseCompletion";
+import { LatexCommandContext } from "../LatexCompletionContext";
+import { createEditorBackgroundTask } from "../editorBackgroundTask";
+import { afterEditorPaint } from "../afterEditorPaint";
+import { createLatexFieldJournal } from "../latexFieldJournal";
+import { latexProseEdit, type LatexFieldChange } from "../latexEditRanges";
 import {
   latexEditedContent,
   latexEditsAccepted,
@@ -43,17 +43,17 @@ import {
   type LatexEditTracker,
   type LatexFieldHistory,
   latexFieldSelection,
-} from "./latexEditTracker";
-import { isSourceOwnedTyping } from "./visualTyping";
-import { LatexStructuredSelection } from "./latexStructuredSelection";
-import { latexAdmittedHtml, latexPastedTables } from "./latexPasteAdmission";
-import { useLatexActionNotice } from "./latexObjectAuthoring";
+} from "../latexEditTracker";
+import { isSourceOwnedTyping } from "../visualTyping";
+import { LatexStructuredSelection } from "../latexStructuredSelection";
+import { latexAdmittedHtml, latexPastedTables } from "../latexPasteAdmission";
+import { useLatexActionNotice } from "../latexObjectAuthoring";
 import { useGT } from "gt-react";
 import {
   activateLatexEditingTarget,
   clearLatexEditingTarget,
   LatexInlineOwnerContext,
-} from "./latexEditingTarget";
+} from "../latexEditingTarget";
 
 /** The field's paragraph, carrying where `tracker`'s edits changed it when that is known. */
 function editedParagraph(tracker: LatexEditTracker | null, doc: ProseMirrorNode) {

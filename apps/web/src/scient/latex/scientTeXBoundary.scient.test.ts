@@ -43,7 +43,7 @@ it("keeps the paragraph renderer dependent only on the public display types", ()
     expect(isolated("scientTeXInput.ts", example), example).toBe(false);
 });
 
-it("limits formula presentation to the public view, DOM and UI controls", () => {
+it("limits formula and table presentation to the public view, DOM and UI controls", () => {
   const allowed = new Set([
     "./scientTeX/view",
     "gt-react",
@@ -57,7 +57,26 @@ it("limits formula presentation to the public view, DOM and UI controls", () => 
     "../writing/dockChrome",
     "~/scient/presentation/ScientTooltip",
   ]);
-  for (const name of ["FormulaSurface.tsx", "mathReadingNodeView.ts"]) {
+  const tableControls = new Set([
+    ...allowed,
+    "./LatexLongTableBand",
+    "./LatexTableProperties",
+    "./LatexFooterSubmenu",
+    "./LatexSelect",
+    "./LatexLengthField",
+    "./LatexContextMenuForm",
+    "~/components/ui/menu",
+    "~/components/ui/input",
+  ]);
+  for (const name of [
+    "FormulaSurface.tsx",
+    "mathReadingNodeView.ts",
+    "TableSurface.tsx",
+    "LatexLongTableBand.tsx",
+    "LatexTableToolbar.tsx",
+    "LatexTableProperties.tsx",
+  ]) {
+    const permitted = name.includes("Table") ? tableControls : allowed;
     const text = read(name);
     const { staticImports, dynamicImports, staticExports } = inspect(name, text);
     expect(dynamicImports, name).toHaveLength(0);
@@ -66,7 +85,7 @@ it("limits formula presentation to the public view, DOM and UI controls", () => 
       name,
     ).toBe(false);
     for (const { moduleRequest, entries } of staticImports) {
-      expect(allowed.has(moduleRequest.value), moduleRequest.value).toBe(true);
+      expect(permitted.has(moduleRequest.value), moduleRequest.value).toBe(true);
       if (moduleRequest.value === "@tiptap/react")
         expect(entries.map((e) => e.importName.name)).toEqual(["NodeViewWrapper"]);
       if (moduleRequest.value === "./scientTeX/view")

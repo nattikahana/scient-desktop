@@ -1,3 +1,4 @@
+import type { LatexTableAction } from "./scientTeX/view";
 import {
   latexSourceArgument as arg,
   latexSourceCommands,
@@ -757,27 +758,7 @@ export interface LatexTableBounds {
   firstColumn: number;
   lastColumn: number;
 }
-export type LatexTableAction =
-  | { kind: "background" | "foreground"; scope: "cell" | "row" | "column" | "table"; color: string }
-  | { kind: "stripes"; first: string; second: string; startRow: number }
-  | { kind: "rule-color"; color: string }
-  | {
-      kind: "column";
-      alignment: "left" | "center" | "right";
-      width: string;
-      wrapping: "natural" | "fixed" | "flexible";
-    }
-  | { kind: "rule"; edge: "above" | "below"; enabled: boolean }
-  | { kind: "merge" | "split" }
-  | { kind: "caption-position"; position: "above" | "below" }
-  | { kind: "placement"; value: string }
-  | { kind: "multipage" }
-  | {
-      kind: "row" | "column-structure";
-      operation: "insert-before" | "insert-after" | "delete" | "previous" | "next";
-    }
-  | { kind: "repeat-header"; rows: number }
-  | { kind: "continuation"; text: string };
+export type { LatexTableAction } from "./scientTeX/view";
 
 type Shape = NonNullable<ReturnType<typeof latexTableSourceShape>>;
 interface TableRow extends LatexTableSlice {

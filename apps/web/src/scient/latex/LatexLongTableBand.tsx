@@ -1,90 +1,47 @@
-import type { LatexTableCellLayout } from "./latexVisualDocument";
-import { tableRules } from "./scientTeX/grid";
-import type { Editor } from "@tiptap/core";
-import { LatexProsePreview } from "./LatexProsePreview";
-
-export interface LongTableBand {
-  rows: string[][];
-  layout: (LatexTableCellLayout | null)[][];
-  rule: boolean;
-  sizes: string[];
-}
-
+import type { TableBandView } from "./scientTeX/view";
+import type { ReactNode } from "react";
 /** Continuation furniture is a read-only repetition; body cells remain the edit targets. */
 export function LatexLongTableBand({
   band,
   kind,
   columns,
-  alignments,
-  number,
+  Field,
   repeat = false,
   left = 0,
-  editor,
-  rootSource,
 }: {
-  band: LongTableBand;
+  band: TableBandView;
   kind: string;
   columns: number;
-  alignments: readonly string[];
-  number: string | null;
+  Field: (props: { id: string }) => ReactNode;
   repeat?: boolean;
   left?: number;
-  editor?: Editor;
-  rootSource?: string;
 }) {
   return (
     <>
-      {band.rows.map((row, rowIndex) => (
+      {band.rows.map((row) => (
         <tr
-          // oxlint-disable-next-line react/no-array-index-key -- Repeated header/footer rows occupy positional grid slots and may have identical content.
-          key={rowIndex}
+          key={row.id}
           data-latex-longtable-band={kind}
           data-paged-repeat={repeat || undefined}
           style={{
             position: "relative",
             left,
-            fontSize: band.sizes[rowIndex]
-              ? `var(--scient-latex-size-${band.sizes[rowIndex]})`
-              : "inherit",
-            lineHeight: band.sizes[rowIndex]
-              ? `var(--scient-latex-baseline-${band.sizes[rowIndex]})`
-              : "inherit",
+            fontSize: row.size ? `var(--scient-latex-size-${row.size})` : "inherit",
+            lineHeight: row.size ? `var(--scient-latex-baseline-${row.size})` : "inherit",
           }}
         >
-          {row.map((text, column) => {
-            const layout = band.layout[rowIndex]?.[column];
-            if (layout && (layout.row !== rowIndex || layout.column !== column)) return null;
-            const { topRule, bottomRule } = tableRules(layout);
-            return (
-              <td
-                // oxlint-disable-next-line react/no-array-index-key -- Column coordinates own merged-cell layout; equal text is not a cell identity.
-                key={column}
-                colSpan={layout?.colSpan}
-                rowSpan={layout?.rowSpan}
-                data-align={layout?.alignment ?? alignments[column] ?? "left"}
-                data-paragraph-column={layout?.justified || undefined}
-                style={{
-                  borderTop: layout?.top
-                    ? `${topRule.width} solid ${layout.topColor ?? "currentColor"}`
-                    : "none",
-                  borderBottom: layout?.bottom
-                    ? `${bottomRule.width} solid ${layout.bottomColor ?? "currentColor"}`
-                    : "none",
-                  borderInlineStart: layout?.left ? "0.4pt solid currentColor" : "none",
-                  borderInlineEnd: layout?.right ? "0.4pt solid currentColor" : "none",
-                  backgroundColor: layout?.background ?? undefined,
-                  paddingTop: layout?.top ? topRule.after : 0,
-                  paddingBottom: layout?.bottom ? bottomRule.before : 0,
-                }}
-              >
-                <LatexProsePreview
-                  source={text.replaceAll("SCIENTTABLENUMBER", number ?? "??")}
-                  {...(editor === undefined ? {} : { editor })}
-                  {...(rootSource === undefined ? {} : { rootSource })}
-                />
-              </td>
-            );
-          })}
+          {row.cells.map((cell) => (
+            <td
+              key={cell.id}
+              colSpan={cell.colSpan}
+              rowSpan={cell.rowSpan}
+              data-align={cell.alignment}
+              data-paragraph-column={cell.justified || undefined}
+              style={cell.style}
+            >
+              <Field id={cell.id} />
+            </td>
+          ))}
         </tr>
       ))}
       {band.rows.length === 0 && band.rule ? (

@@ -4,30 +4,25 @@ import { Input } from "~/components/ui/input";
 import { MenuSeparator } from "~/components/ui/menu";
 import { DockCommandItem } from "../writing/dockChrome";
 import { LatexSelect } from "./LatexSelect";
-import { latexTableSourceShape, type LatexTableAction } from "./latexTableAuthoring";
+import type { TableOptions, LatexTableAction } from "./scientTeX/view";
 import { LatexLengthField } from "./LatexLengthField";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
 import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 
 export function LatexTableProperties(props: {
-  source: string;
-  column: number;
+  options: TableOptions;
   disabled: boolean;
   hasCaption: boolean;
   children: ReactNode;
   apply: (action: LatexTableAction) => void;
 }) {
   const gt = useGT();
-  const shape = latexTableSourceShape(props.source);
-  const column = shape?.columns[props.column];
-  const [width, setWidth] = useState(column?.width ?? "30mm");
-  const [wrapping, setWrapping] = useState<"natural" | "fixed" | "flexible">(
-    column?.kind === "X" ? "flexible" : column?.width ? "fixed" : "natural",
-  );
-  const [alignment, setAlignment] = useState(column?.alignment ?? "left");
+  const { options } = props;
+  const [width, setWidth] = useState(options.width);
+  const [wrapping, setWrapping] = useState(options.wrapping);
+  const [alignment, setAlignment] = useState(options.alignment);
   const [headerRows, setHeaderRows] = useState("1");
   const [continuation, setContinuation] = useState("");
-  const float = /\\begin\{table\*?\}(?:\[([^\]]*)\])?/u.exec(props.source);
   const action = (label: string, change: LatexTableAction, disabled?: boolean) => (
     <DockCommandItem disabled={disabled ?? props.disabled} onClick={() => props.apply(change)}>
       {label}
@@ -65,9 +60,7 @@ export function LatexTableProperties(props: {
               options={[
                 { value: "natural", label: gt`Fit content` },
                 { value: "fixed", label: gt`Fixed width` },
-                ...(shape?.environment === "tabularx"
-                  ? [{ value: "flexible", label: gt`Flexible` }]
-                  : []),
+                ...(options.flexible ? [{ value: "flexible", label: gt`Flexible` }] : []),
               ]}
             />
           </label>
@@ -77,7 +70,7 @@ export function LatexTableProperties(props: {
               label={gt`Column width`}
               value={width}
               onChange={setWidth}
-              relative
+              percent
               disabled={props.disabled}
             />
           )}
@@ -87,7 +80,7 @@ export function LatexTableProperties(props: {
               { kind: "column", width, wrapping, alignment },
               props.disabled ||
                 (wrapping === "fixed" &&
-                  !/^(?:\d+(?:\.\d*)?|\.\d+)(?:mm|cm|in|pt|em|\\linewidth)$/u.test(width)),
+                  !/^(?:\d+(?:\.\d*)?|\.\d+)(?:mm|cm|in|pt|em|%)$/u.test(width)),
             )}
           </div>
         </LatexContextMenuForm>
@@ -112,10 +105,10 @@ export function LatexTableProperties(props: {
             })}
           </LatexFooterSubmenu>
         )}
-        {float && (
+        {options.placement !== null && (
           <LatexFooterSubmenu label={gt`Placement`}>
             <LatexRadioChoices
-              value={float[1] ?? "htbp"}
+              value={options.placement}
               options={[
                 { value: "htbp", label: gt`Automatic` },
                 { value: "t", label: gt({ context: "float placement" })`Top` },
@@ -128,13 +121,9 @@ export function LatexTableProperties(props: {
             />
           </LatexFooterSubmenu>
         )}
-        {shape?.environment !== "longtable" &&
-          action(
-            gt`Multipage`,
-            { kind: "multipage" },
-            props.disabled || shape?.environment !== "tabular",
-          )}
-        {shape?.environment === "longtable" && (
+        {!options.multipage &&
+          action(gt`Multipage`, { kind: "multipage" }, props.disabled || !options.canPaginate)}
+        {options.multipage && (
           <LatexFooterSubmenu label={gt`Continuation`}>
             <LatexContextMenuForm label={gt`Table continuation`}>
               <label>

@@ -52,7 +52,11 @@ function grid(node: { attrs: NonNullable<JSONContent["attrs"]> }, preamble: stri
     rows,
     rowIds,
     columnIds,
-    columnAlignments,
+    columnAlignments:
+      !node.attrs.tableCanonical &&
+      tablePresentation.columnAlignments.length === columnAlignments.length
+        ? tablePresentation.columnAlignments
+        : columnAlignments,
     tablePresentation,
     tableFormatting,
     tableColumnKinds,
@@ -64,9 +68,8 @@ function grid(node: { attrs: NonNullable<JSONContent["attrs"]> }, preamble: stri
   };
 }
 
-const empty = grid({ attrs: {} }, "");
 export function compileTable(attrs: NonNullable<JSONContent["attrs"]>, preamble: string) {
-  return attrs.kind === "table" ? grid({ attrs }, preamble) : empty;
+  return grid({ attrs }, preamble);
 }
 
 export function tableRules(layout?: LatexTableCellLayout | null) {
@@ -79,4 +82,33 @@ export function tableRules(layout?: LatexTableCellLayout | null) {
 // A threeparttable note marker prints as a superscript label.
 export function lockedCellPreview(cell: string) {
   return latexWithoutComments(cell).replace(/\\tnote\s*\{([^{}]*)\}/gu, "\\textsuperscript{$1}");
+}
+
+/** Rapid keystrokes may precede a React render. Patch only the live owner, preserving
+ * concurrent sibling edits. Never send an old coordinate to a moved or locked cell. */
+export function replaceCell(
+  current: NonNullable<JSONContent["attrs"]>,
+  grid: ReturnType<typeof compileTable>,
+  row: number,
+  column: number,
+  value: string,
+) {
+  const owner = current.sourceMeta?.tableLayout?.[row]?.[column];
+  if (
+    current.kind !== "table" ||
+    current.editable !== true ||
+    current.rowIds?.[row] !== grid.rowIds[row] ||
+    current.columnIds?.[column] !== grid.columnIds[column] ||
+    !grid.rowIds[row] ||
+    !grid.columnIds[column] ||
+    (owner && (owner.row !== row || owner.column !== column)) ||
+    typeof current.sourceMeta?.lockedCells?.[row]?.[column] === "string" ||
+    typeof current.rows?.[row]?.[column] !== "string"
+  )
+    return null;
+  const rows = (current.rows as string[][]).slice();
+  const changed = rows[row]!.slice();
+  changed[column] = value;
+  rows[row] = changed;
+  return rows;
 }

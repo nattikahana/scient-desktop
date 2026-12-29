@@ -57,3 +57,83 @@ export interface FormulaView extends FormulaReading {
     readonly changePlacement: boolean;
   };
 }
+
+export type LatexTableAction =
+  | { kind: "background" | "foreground"; scope: "cell" | "row" | "column" | "table"; color: string }
+  | { kind: "stripes"; first: string; second: string; startRow: number }
+  | { kind: "rule-color"; color: string }
+  | {
+      kind: "column";
+      alignment: "left" | "center" | "right";
+      width: string;
+      wrapping: "natural" | "fixed" | "flexible";
+    }
+  | { kind: "rule"; edge: "above" | "below"; enabled: boolean }
+  | { kind: "merge" | "split" }
+  | { kind: "caption-position"; position: "above" | "below" }
+  | { kind: "placement"; value: string }
+  | { kind: "multipage" }
+  | {
+      kind: "row" | "column-structure";
+      operation: "insert-before" | "insert-after" | "delete" | "previous" | "next";
+    }
+  | { kind: "repeat-header"; rows: number }
+  | { kind: "continuation"; text: string };
+
+/** Field identifiers are scoped to the mounted table. Only span owners draw cells. */
+export interface TableCellView {
+  readonly id: string;
+  readonly column: number;
+  readonly rowSpan: number;
+  readonly colSpan: number;
+  readonly locked: boolean;
+  readonly alignment: string;
+  readonly justified: boolean;
+  readonly style: Readonly<Record<string, string | number | undefined>>;
+}
+
+export interface TableRowView {
+  readonly id: string;
+  readonly size?: string | undefined;
+  readonly cells: readonly TableCellView[];
+}
+export interface TableBandView {
+  readonly rows: readonly TableRowView[];
+  readonly rule: boolean;
+}
+export interface TableView {
+  readonly rows: readonly TableRowView[];
+  readonly columns: readonly { readonly id: string; readonly width: string | undefined }[];
+  readonly header: boolean;
+  readonly kind: string;
+  readonly style: string;
+  readonly floating: boolean;
+  readonly mixed: boolean;
+  readonly trimLeft: boolean;
+  readonly trimRight: boolean;
+  readonly dimensions: Readonly<Record<string, string | number | undefined>>;
+  readonly caption: {
+    readonly id: string;
+    readonly below: boolean;
+    readonly present: boolean;
+    readonly editable: boolean;
+    readonly number: string | null;
+  };
+  readonly notes: readonly { readonly label: string | null; readonly text: string }[];
+  readonly bands: {
+    readonly head: TableBandView;
+    readonly foot: TableBandView;
+    readonly lastFoot: TableBandView;
+  } | null;
+}
+
+export interface TableOptions {
+  readonly alignment: "left" | "center" | "right";
+  readonly width: string;
+  readonly wrapping: "natural" | "fixed" | "flexible";
+  readonly flexible: boolean;
+  readonly multipage: boolean;
+  readonly canPaginate: boolean;
+  readonly canRestructure: boolean;
+  readonly placement: string | null;
+}

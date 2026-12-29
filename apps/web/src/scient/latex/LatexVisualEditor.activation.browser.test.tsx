@@ -1064,13 +1064,16 @@ describe("Up and Down in a table cell", () => {
       "Visual LaTeX document editor|Before.Qwidecme\\unsupported{x}hXijklYZAfter.|7",
       "Visual LaTeX document editor|Before.RQwidecme\\unsupported{x}hXijklYZAfter.|8",
     ]);
-    expect(mounted.shown.source).toBe(
-      SOURCE.replace("Before.", "Before.R")
-        .replace("{wide}", "{Qwide}")
-        .replace("& i \\\\", "& Xi \\\\")
-        .replace("& l\n", "& lY\n")
-        .replace("After.", "ZAfter."),
-    );
+    // The last key is in prose. Its local paint precedes publication to the owner.
+    await expect
+      .poll(() => mounted.shown.source)
+      .toBe(
+        SOURCE.replace("Before.", "Before.R")
+          .replace("{wide}", "{Qwide}")
+          .replace("& i \\\\", "& Xi \\\\")
+          .replace("& l\n", "& lY\n")
+          .replace("After.", "ZAfter."),
+      );
     // History groups typing by time: five one-letter edits are at most five steps.
     await batch(Array.from({ length: 10 }, () => UNDO).flat());
     await expect.poll(() => mounted.shown.source).toBe(SOURCE);

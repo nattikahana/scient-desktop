@@ -156,6 +156,7 @@ export function latexVisualTablePresentation(
     tabColSep: dimension("tabcolsep", "6pt"),
     extraRowHeight: dimension("extrarowheight", "0pt"),
     columnWidths,
+    columnAlignments: columns.map((column) => column.alignment),
     columnKinds,
     columnJustified: columns.map((column) => column.justified),
     captionAfter: caption !== null && body !== null && caption.from > body.to,
@@ -611,6 +612,7 @@ function parseLongTablePreview(
     ...table.attrs.sourceMeta,
     preserveStructure: true,
     longtable: {
+      repeatsFirstHead: !parts.sections.has("firsthead"),
       virtualRaw: expanded.virtual,
       expansions: expanded.expansions,
       head,

@@ -9,7 +9,7 @@ import {
   type Screen,
 } from "../../../test/render";
 
-import { LatexInlineField } from "./LatexInlineField";
+import { LatexInlineField } from "./scientTeX/LatexInlineField";
 import { LatexDraftContext, LatexTextField, replaceLatexFieldDraft } from "./LatexTextField";
 
 describe("rich-cell pending input", () => {

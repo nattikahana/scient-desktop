@@ -1,4 +1,4 @@
-import { authoredLength, displayLength } from "./scientTeX/dimensions";
+import { authoredLength, displayLength, figureResize } from "./scientTeX/dimensions";
 import { formulaView } from "./scientTeX/formulaBinding";
 import { expect, it } from "vite-plus/test";
 import { applyLatexVisualDocumentChange, compileScientTeX } from "./latexVisualDocument";
@@ -128,4 +128,19 @@ it("presents relative lengths as percentages and returns edits in the original b
   }
   expect(displayLength("\\unknown")).toBe("");
   expect(authoredLength(displayLength("2.5cm"))).toBe("2.5cm");
+});
+
+it("offers numeric drag actions only for supported relative figure widths", () => {
+  const writes: string[] = [];
+  const save = (value: string) => writes.push(value);
+  for (const unit of ["line", "text", "column"]) {
+    const resize = figureResize(".375\\" + unit + "width", save);
+    expect(resize?.percent).toBe(37.5);
+    resize?.commit(42);
+    expect(writes.at(-1)).toBe("0.42\\" + unit + "width");
+  }
+  for (const width of ["2cm", "\\custom", "0.03\\linewidth", "1.01\\textwidth"]) {
+    expect(figureResize(width, save)).toBeNull();
+  }
+  expect(writes).toHaveLength(3);
 });

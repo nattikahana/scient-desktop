@@ -1,3 +1,4 @@
+import { SessionContent, SessionSlot } from "./SessionSlot";
 import { ProtectedBlock } from "../LatexSourcePiece";
 import { T, useGT, useMessages, type Msg } from "gt-react";
 import { NodeViewWrapper } from "@tiptap/react";
@@ -62,56 +63,59 @@ export function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
         </ScientTooltip>
       </NodeViewWrapper>
     );
+  const preview = caption ? (
+    <>
+      {sketches && <span className="scient-latex-sketch-panels">{sketches}</span>}
+      <LatexProsePreview source={caption} editor={editor} />
+      {!sketches && <span className="block">{gt`Protected drawing`}</span>}
+      {captions.map((part) => {
+        const text = raw.slice(part.from, part.to).replace(/\s+/g, " ").trim();
+        return text && text !== caption ? (
+          <span className="block" key={part.from}>
+            <LatexProsePreview source={text} editor={editor} />
+          </span>
+        ) : null;
+      })}
+    </>
+  ) : reading ? (
+    <>
+      {reading.layout === "abstract" && (
+        <strong className="block text-center">
+          <T>Abstract</T>
+        </strong>
+      )}
+      {reading.runs.map((run) =>
+        run.style === "math" ? (
+          <LatexProsePreview key={run.offset} source={run.text} />
+        ) : (
+          <span key={run.offset} data-reading-style={run.style}>
+            {run.text}
+          </span>
+        ),
+      )}
+    </>
+  ) : null;
   return (
-    <ProtectedBlock
-      id={id}
-      layout={reading?.layout ?? (sketches ? "figure" : "literal")}
-      reason={reason}
-      selectBlock={selectBlock}
-      reveal={(requested) => {
-        const position = getPos();
-        if (
-          requested === id &&
-          typeof position === "number" &&
-          !editor.isDestroyed &&
-          editor.state.doc.nodeAt(position) === node
-        )
-          pieces?.reveal(position, raw);
-      }}
-    >
-      {caption ? (
-        <>
-          {sketches && <span className="scient-latex-sketch-panels">{sketches}</span>}
-          <LatexProsePreview source={caption} editor={editor} />
-          {!sketches && <span className="block">{gt`Protected drawing`}</span>}
-          {captions.map((part) => {
-            const text = raw.slice(part.from, part.to).replace(/\s+/g, " ").trim();
-            return text && text !== caption ? (
-              <span className="block" key={part.from}>
-                <LatexProsePreview source={text} editor={editor} />
-              </span>
-            ) : null;
-          })}
-        </>
-      ) : reading ? (
-        <>
-          {reading.layout === "abstract" && (
-            <strong className="block text-center">
-              <T>Abstract</T>
-            </strong>
-          )}
-          {reading.runs.map((run) =>
-            run.style === "math" ? (
-              <LatexProsePreview key={run.offset} source={run.text} />
-            ) : (
-              <span key={run.offset} data-reading-style={run.style}>
-                {run.text}
-              </span>
-            ),
-          )}
-        </>
-      ) : null}
-    </ProtectedBlock>
+    <SessionContent value={[preview]}>
+      <ProtectedBlock
+        id={id}
+        layout={reading?.layout ?? (sketches ? "figure" : "literal")}
+        reason={reason}
+        selectBlock={selectBlock}
+        reveal={(requested) => {
+          const position = getPos();
+          if (
+            requested === id &&
+            typeof position === "number" &&
+            !editor.isDestroyed &&
+            editor.state.doc.nodeAt(position) === node
+          )
+            pieces?.reveal(position, raw);
+        }}
+      >
+        {preview ? <SessionSlot /> : null}
+      </ProtectedBlock>
+    </SessionContent>
   );
 }
 

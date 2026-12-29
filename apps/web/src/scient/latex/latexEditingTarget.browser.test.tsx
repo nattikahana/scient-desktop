@@ -1,3 +1,4 @@
+import { editorOwner } from "./scientTeX/editorOwner";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -76,7 +77,7 @@ describe("rich-cell pending input", () => {
         );
       await render(_fixture);
       const field = _fixture.host.querySelector<HTMLElement>("[data-table-cell]")!;
-      const inner = (field as HTMLElement & { editor: Editor }).editor;
+      const inner = editorOwner(field)!;
       expect(inner.state.doc.textContent).toBe("Unfinished");
       expect(pending.size).toBe(1);
       expect(localStorage.getItem("scient.latex.field:synthetic-inline-cell")).not.toBeNull();
@@ -103,7 +104,7 @@ describe("rich-cell pending input", () => {
 
     await render(_fixture);
     const element = _fixture.host.querySelector<HTMLElement>("[data-table-cell]")!;
-    const field = (element as HTMLElement & { editor: Editor }).editor;
+    const field = editorOwner(element)!;
     await act(() => field.commands.setTextSelection({ from: 2, to: 5 }));
     await act(() => field.commands.insertContent("Unavailable"));
     expect(field.state.doc.textContent).toContain("Unavailable");

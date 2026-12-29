@@ -1,6 +1,6 @@
 import { type LocalSlot } from "../latexLocalSource";
 import { useRef, useState } from "react";
-import { type LatexVisualRecovery } from "../visualRecovery";
+import { type LatexVisualRecovery } from "./visualRecovery";
 import { readerValue } from "./readerValue";
 
 export function useLocalDraft() {

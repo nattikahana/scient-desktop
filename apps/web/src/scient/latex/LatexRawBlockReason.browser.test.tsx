@@ -4,9 +4,9 @@ import { userEvent } from "vitest/browser";
 
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
 import "./scient-latex.css";
 
 const KEY = "browser-raw-block-reason";

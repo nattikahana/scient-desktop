@@ -1,4 +1,5 @@
-import type { Editor, JSONContent } from "@tiptap/core";
+import { editorOwner } from "./scientTeX/editorOwner";
+import type { JSONContent } from "@tiptap/core";
 import { latexSourceArgument, latexSourceCommands } from "./latexSourceSyntax";
 import {
   latexFrontMatterPieceRange,
@@ -45,7 +46,7 @@ export function latexVisualObjectSourceRange(
   let content: JSONContent[] | null;
   const field = target.closest<HTMLTextAreaElement | HTMLInputElement>("textarea,input");
   const cell = target.closest<HTMLElement>("[data-table-cell]");
-  const inner = (cell as (HTMLElement & { editor?: Editor }) | null)?.editor;
+  const inner = editorOwner(cell);
   if (cell && reading?.snapshot.content?.kind === "math" && cell.contains(reading.element)) {
     const coordinates = /^(\d+)-(\d+)$/u.exec(cell.dataset.tableCell ?? "");
     const slot =

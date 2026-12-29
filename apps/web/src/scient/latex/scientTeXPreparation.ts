@@ -1,6 +1,6 @@
 import { compileScientTeX, type LatexVisualDocument } from "./latexVisualDocument";
 import { fragmentCandidate } from "./scientTeXFragment";
-import { processVisualDocument } from "./visualProcessing";
+import { processVisualDocument } from "./scientTeX/visualProcessing";
 import { createVisualProjectionCache } from "./visualProjectionCache";
 
 type Receive = (doc: LatexVisualDocument | null) => void;

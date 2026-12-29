@@ -7,8 +7,8 @@ import { mountVisual } from "./latexVisualBrowser.testkit";
 import { latexPagedKey, pagedLayoutSettled, visualPageAt } from "./latexPagedGeometry";
 import { rangeFixture } from "./scientTeXRangeFixture";
 import { createScientTeXWindow } from "./scientTeXWindow";
-import { attachPagedRange } from "./scientTeXPagedInput";
-import { readStoredRecovery } from "./visualRecovery";
+import { attachPagedRange } from "./scientTeX/scientTeXPagedInput";
+import { readStoredRecovery } from "./scientTeX/visualRecovery";
 
 it("maps a click after scrolling the real Visual paper to the thirtieth matching paragraph", async () => {
   const text = "Identical paragraph.";

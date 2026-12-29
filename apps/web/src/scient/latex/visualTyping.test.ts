@@ -16,8 +16,8 @@ import {
   reconcileVisualPendingContent,
   isOrdinaryTyping,
   isSourceOwnedTyping,
-} from "./visualTyping";
-import { serializedVisualDocument } from "./visualDocumentJson";
+} from "./scientTeX/visualTyping";
+import { serializedVisualDocument } from "./scientTeX/visualDocumentJson";
 import { LatexSourceStep } from "./LatexSourceStep";
 
 const syntaxAttrs = { sourceId: { default: null }, sourceMeta: { default: null } };

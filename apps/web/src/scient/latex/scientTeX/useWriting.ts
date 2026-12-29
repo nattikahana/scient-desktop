@@ -4,23 +4,23 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { type CompiledEdit } from "../scientTeXCompiler";
 import { afterEditorPaint } from "../afterEditorPaint";
-import { createVisualTypingJournal } from "../visualTypingJournal";
-import { visualDocumentJson } from "../visualDocumentJson";
-import { latexEditedContent, latexEditsAccepted, type LatexEditTracker } from "../latexEditTracker";
+import { createVisualTypingJournal } from "./visualTypingJournal";
+import { visualDocumentJson } from "./visualDocumentJson";
+import { latexEditedContent, latexEditsAccepted, type LatexEditTracker } from "./latexEditTracker";
 import {
   parkUninstalledTypingDraft,
   parkUnconvertedInput,
   readableSnapshotText,
   type LatexVisualRecovery,
-} from "../visualRecovery";
-import { discardTypingDraft, retainTypingDraft, typingSnapshot } from "../visualTyping";
+} from "./visualRecovery";
+import { discardTypingDraft, retainTypingDraft, typingSnapshot } from "./visualTyping";
 import { withoutLatexPendingParagraphs } from "../latexPendingParagraphs";
 import { latexBlockOrigins } from "../latexBlockOrigins";
-import { flushVisualDraft } from "../visualDrafts";
+import { flushVisualDraft } from "./visualDrafts";
 import { type LatexVisualDocumentChange } from "../latexVisualDocument";
 import type { DocumentSession } from "./useDocumentSession";
 import type { ProjectionAdapter } from "./useProjection";
-import type { LatexVisualEditorProps } from "../LatexVisualEditor";
+import type { LatexVisualEditorProps } from "./LatexVisualEditor";
 
 export function useWriting(
   session: DocumentSession,

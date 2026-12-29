@@ -4,13 +4,13 @@ import {
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document";
 import { Slice, type Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { latexSourceLineEnding } from "./latexBlockConversion";
-import { latexLabelInventory, renameLatexLabel } from "./latexLabelAuthoring";
-import { activeLatexSource } from "./latexLiteral";
-import { ensureLatexPackages, newLatexCommandPackages } from "./latexPackages";
-import { fixedMathGrid, subequationAlignment } from "./latexMathNumbering";
-import { latexReadsAsMarked } from "./latexCarriedPieces";
-import { latexPastedLink } from "./latexPastedLinks";
+import { latexSourceLineEnding } from "../latexBlockConversion";
+import { latexLabelInventory, renameLatexLabel } from "../latexLabelAuthoring";
+import { activeLatexSource } from "../latexLiteral";
+import { ensureLatexPackages, newLatexCommandPackages } from "../latexPackages";
+import { fixedMathGrid, subequationAlignment } from "../latexMathNumbering";
+import { latexReadsAsMarked } from "../latexCarriedPieces";
+import { latexPastedLink } from "../latexPastedLinks";
 import {
   isLatexBodyDefinition,
   isLatexMovablePiece,
@@ -26,10 +26,10 @@ import {
   serializeLatexVisualBlock,
   type LatexVisualDocument,
   type LatexVisualMathAttributes,
-} from "./latexVisualDocument";
-import type { LatexSourceEdit } from "./latexSourceEditPlan";
-import { latexDocumentBoundary } from "./latexSourceSyntax";
-import { newMathSymbolPackages } from "./mathSymbols";
+} from "../latexVisualDocument";
+import type { LatexSourceEdit } from "../latexSourceEditPlan";
+import { latexDocumentBoundary } from "../latexSourceSyntax";
+import { newMathSymbolPackages } from "../mathSymbols";
 
 /** Give copied equations their own labels without redirecting references in the paper.
  * A cut or a replacement of the original equation keeps its key. */

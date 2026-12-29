@@ -14,7 +14,7 @@ import {
   type RefObject,
 } from "react";
 import type { LatexFieldChange } from "../latexEditRanges";
-import { latexUpdateFieldAttributes, type LatexFieldHistory } from "../latexEditTracker";
+import { latexUpdateFieldAttributes, type LatexFieldHistory } from "./latexEditTracker";
 import { editLatexTable, type LatexTableAction } from "../latexTableAuthoring";
 import { LatexAuthoringContext, editLatexObjectSource } from "../latexObjectAuthoring";
 export function useTableOperations(

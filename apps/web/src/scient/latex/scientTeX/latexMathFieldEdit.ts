@@ -10,8 +10,8 @@ import {
   latexKeptPairs,
   latexKeptThrough,
   type LatexKeptRuns,
-} from "./latexEditRanges";
-import { unpadMathProse } from "./latexMathNumbering";
+} from "../latexEditRanges";
+import { unpadMathProse } from "../latexMathNumbering";
 
 interface MathToken {
   /** Comparison key: whitespace is not a token except inside text arguments. */

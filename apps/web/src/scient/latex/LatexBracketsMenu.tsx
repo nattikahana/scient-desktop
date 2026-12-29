@@ -24,7 +24,12 @@ const sizeOptions = MATH_BRACKET_SIZES.map((size) => ({
       ? msg({ context: "bracket size" })`Auto`
       : size === "normal"
         ? msg({ context: "bracket size" })`Normal`
-        : `\\${size}`,
+        : {
+            big: msg({ context: "bracket size" })`Large`,
+            Big: msg({ context: "bracket size" })`Larger`,
+            bigg: msg({ context: "bracket size" })`Very large`,
+            Bigg: msg({ context: "bracket size" })`Largest`,
+          }[size],
 }));
 const defaults = { left: "round", right: "round", size: "auto", match: true } as const;
 

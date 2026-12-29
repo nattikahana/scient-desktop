@@ -1,7 +1,7 @@
+import { editorOwner } from "./scientTeX/editorOwner";
 import { render as _fixtureRender, act } from "../../../test/render";
 import type { ScientSourcesOverviewResult } from "@t3tools/contracts/scientSources";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { Editor } from "@tiptap/core";
 import { NodeSelection } from "@tiptap/pm/state";
 import { useState, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -18,9 +18,9 @@ vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 vi.mock("../sources/client", () => ({ readScientSources: mocks.readScientSources }));
 vi.mock("../sources/citationNavigation", () => ({ openCitation: mocks.openCitation }));
 
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
 import "./scient-latex.css";
 
 const environmentId = EnvironmentId.make("latex-visual-citation");
@@ -102,9 +102,7 @@ it("opens the cited source on Command-click (Control-click) without selecting th
   const container = await renderHarness(stack);
   const citation = page.getByRole("button", { name: "Edit cite" });
   await expect.element(citation).toBeVisible();
-  const editor = (
-    container.querySelector(".scient-latex-visual-document") as HTMLElement & { editor: Editor }
-  ).editor;
+  const editor = editorOwner(container.querySelector(".scient-latex-visual-document"))!;
   // The Library reads settle before a click can open a source.
   await act(() => Promise.all(mocks.readScientSources.mock.results.map((read) => read.value)));
   await userEvent.click(citation, {

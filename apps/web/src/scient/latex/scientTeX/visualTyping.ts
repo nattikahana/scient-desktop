@@ -5,17 +5,17 @@ import type { JSONContent } from "@tiptap/core";
 import type { Node as DocumentNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import { ReplaceStep, type Step } from "@tiptap/pm/transform";
-import { LatexSourceStep } from "./LatexSourceStep";
+import { LatexSourceStep } from "../LatexSourceStep";
 import { serializedVisualDocument } from "./visualDocumentJson";
-import { LATEX_WRAPPER_COMPOSITION, LATEX_WRAPPER_EDIT } from "./latexWrapperTyping";
-import type { LatexBlockOrigins } from "./latexBlockOrigins";
+import { LATEX_WRAPPER_COMPOSITION, LATEX_WRAPPER_EDIT } from "../latexWrapperTyping";
+import type { LatexBlockOrigins } from "../latexBlockOrigins";
 import {
   applyLatexVisualDocumentChange,
   latexVisualNodeSignature,
   latexVisualPrintsAlike,
   projectLatexVisualDocument,
   type LatexVisualDocument,
-} from "./latexVisualDocument";
+} from "../latexVisualDocument";
 
 /** Source history annotations have no content or positional effect. */
 export function isSourceHistoryAnnotation(step: Step): boolean {

@@ -8,7 +8,7 @@ import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { describe, expect, it } from "vite-plus/test";
 import { edited, openWhole } from "./latexVisualDocument.testkit";
-import { latexMathClipboardSource, latexMathNodeSource } from "./latexClipboard";
+import { latexMathClipboardSource, latexMathNodeSource } from "./scientTeX/latexClipboard";
 import { mathPlacementAttributes } from "./latexMathLayout";
 import { mathRowSourceRange } from "./latexMathNumbering";
 import { latexEquationReferences, latexEquationReferencesKey } from "./latexEquationReferences";

@@ -4,7 +4,7 @@ import { NodeSelection, Plugin, PluginKey, type EditorState } from "@tiptap/pm/s
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { appendLatexProsePreview } from "./scientTeX/ProseField";
 import { isLatexVisualLoading } from "./latexProgressiveLoading";
-import { isOrdinaryTyping } from "./visualTyping";
+import { isOrdinaryTyping } from "./scientTeX/visualTyping";
 import {
   latexBlockFootnotes,
   latexEquationReferencesKey,

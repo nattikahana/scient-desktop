@@ -11,7 +11,7 @@ import {
   mathFieldKeptFrom,
   mathFieldKeptInside,
   narrowMathFieldEdit,
-} from "./latexMathFieldEdit";
+} from "./scientTeX/latexMathFieldEdit";
 
 const r = String.raw;
 

@@ -2,7 +2,7 @@ import { Extension } from "@tiptap/core";
 import { Plugin, type EditorState, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { LATEX_VISUAL_LOADING } from "./latexProgressiveLoading";
-import { isSourceHistoryAnnotation } from "./visualTyping";
+import { isSourceHistoryAnnotation } from "./scientTeX/visualTyping";
 import { observeResize } from "~/lib/observeResize";
 import {
   latexPagedKey,

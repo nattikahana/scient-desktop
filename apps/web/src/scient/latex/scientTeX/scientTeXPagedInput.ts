@@ -3,10 +3,10 @@ import {
   latexPagedKey,
   pagedPositionAtPoint,
   readLatexVisibleReadingTarget,
-} from "./latexPagedGeometry";
-import type { ScientTeXRangeEditor } from "./scientTeXRange";
-import { attachScientTeXInput } from "./scientTeXInput";
-import type { createScientTeXWindow } from "./scientTeXWindow";
+} from "../latexPagedGeometry";
+import type { ScientTeXRangeEditor } from "../scientTeXRange";
+import { attachScientTeXInput } from "../scientTeXInput";
+import type { createScientTeXWindow } from "../scientTeXWindow";
 
 export function plainParagraphAtPoint(view: EditorView, left: number, top: number) {
   const root = view.dom;

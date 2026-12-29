@@ -1,6 +1,6 @@
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { latexFontEngine } from "../latexFontCommands";
-import { useLatexCitationSuggestions } from "../useLatexCitationSuggestions";
+import { useLatexCitationSuggestions } from "../source/useLatexCitationSuggestions";
 import { latexDocumentColors } from "../latexColorBoxes";
 import { latexEquationReferences } from "../latexEquationReferences";
 import { bibliographyPaths } from "../latexAuthoringModel";

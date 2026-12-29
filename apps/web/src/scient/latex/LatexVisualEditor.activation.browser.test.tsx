@@ -1,3 +1,4 @@
+import { editorOwner } from "./scientTeX/editorOwner";
 import { getClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import "../../index.css";
 import "./scient-latex.css";
@@ -10,7 +11,7 @@ import { page, userEvent } from "vitest/browser";
 
 import { act, render } from "../../../test/render";
 import { latexFieldNavigation } from "./latexFieldNavigation";
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import {
   ARROW_LEFT,
   press,
@@ -30,8 +31,8 @@ import {
   stubLatexReadingFonts,
   useLatexVisualTestOwner,
 } from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
-import { clearTypingDraft } from "./visualTyping";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
+import { clearTypingDraft } from "./scientTeX/visualTyping";
 
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
@@ -128,7 +129,7 @@ function state() {
   // A gap cursor is a zero-width widget. Chromium can anchor the caret on
   // either side of it. Compare the live DOM caret in document coordinates.
   if (selection && node === active && active?.matches(".scient-latex-visual-document")) {
-    const editor = (active as HTMLElement & { editor: Editor }).editor;
+    const editor = editorOwner(active)!;
     return `${place}|${active.textContent}|doc:${editor.view.posAtDOM(active, selection.anchorOffset)}`;
   }
   const before =
@@ -774,15 +775,17 @@ const objectFields = () =>
 
 /** Puts the caret on the requested edge of the object field at `index`. */
 async function caretAtEnd(editor: Editor, index: number, start = false) {
-  const field = objectFields()[index] as HTMLElement & { editor?: Editor };
+  const field = objectFields()[index] as HTMLElement;
   await act(() => {
     if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) {
       field.focus();
       field.setSelectionRange(field.value.length, field.value.length);
-    } else if (field.editor) {
-      field.editor.commands.setTextSelection(start ? 1 : field.editor.state.doc.content.size - 1);
-      field.editor.view.focus();
-    } else field.focus();
+    } else {
+      const inner = editorOwner(field);
+      if (!inner) return field.focus();
+      inner.commands.setTextSelection(start ? 1 : inner.state.doc.content.size - 1);
+      inner.view.focus();
+    }
   });
 }
 
@@ -962,9 +965,7 @@ describe("Enter and Tab in a table cell", () => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await mount(TABLE);
     await act(() => {
-      const field = document.querySelector<HTMLElement & { editor?: Editor }>(
-        '[data-table-cell="0-1"]',
-      )!.editor!;
+      const field = editorOwner(document.querySelector<HTMLElement>('[data-table-cell="0-1"]'))!;
       field.commands.setTextSelection(field.state.doc.content.size - 1);
       field.view.focus();
     });
@@ -990,10 +991,8 @@ describe("Enter and Tab in a table cell", () => {
       mounted.editor.view.focus();
     });
     expect(marked()?.textContent).toBe("Before.");
-    const cell = document.querySelector<HTMLElement & { editor?: Editor }>(
-      '[data-table-cell="0-0"]',
-    )!;
-    await act(() => cell.editor!.view.focus());
+    const cell = document.querySelector<HTMLElement>('[data-table-cell="0-0"]')!;
+    await act(() => editorOwner(cell)!.view.focus());
     expect(marked()?.contains(cell)).toBe(true);
     await act(() => mounted.editor.view.focus());
     expect(marked()?.textContent).toBe("Before.");
@@ -1020,10 +1019,9 @@ describe("Up and Down in a table cell", () => {
   const DOWN = press("ArrowDown", "ArrowDown", 40);
   const UP = press("ArrowUp", "ArrowUp", 38);
   const END = press("End", "End", 35);
-  const cell = (at: string) =>
-    document.querySelector<HTMLElement & { editor?: Editor }>(`[data-table-cell="${at}"]`)!;
+  const cell = (at: string) => document.querySelector<HTMLElement>(`[data-table-cell="${at}"]`)!;
   async function caretIn(at: string, end = false) {
-    const field = cell(at).editor!;
+    const field = editorOwner(cell(at))!;
     await act(() => {
       field.commands.setTextSelection(end ? field.state.doc.content.size - 1 : 1);
       field.view.focus();

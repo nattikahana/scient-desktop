@@ -7,16 +7,17 @@ import { expect, it } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
 import { pagedLayoutSettled } from "./latexPagedGeometry";
 import { render } from "../../../test/render";
-import { LatexVisualEditor, type FinishLatexEditing } from "./LatexVisualEditor";
+import { LatexVisualEditor, type FinishLatexEditing } from "./scientTeX/LatexVisualEditor";
 import { assembleLatexProject } from "./latexProjectContext";
 import { publishParagraph } from "./scientTeXPublication";
 import { planVisualProjectEdit } from "./latexProjectVisual";
 import { createLatexEditorSourceSnapshot, invertLatexSourcePatches } from "./latexSourceEditPlan";
 import { readMountedLatexVisualTestEditor, stubLatexReadingFonts } from "./latexVisualTestOwner";
-import { plainParagraphAtPoint } from "./scientTeXPagedInput";
-import { clearVisualDraft } from "./visualDrafts";
-import { clearTypingDraft } from "./visualTyping";
-import { readStoredRecovery } from "./visualRecovery";
+import { RangeStep } from "./scientTeX/scientTeXDesktop";
+import { plainParagraphAtPoint } from "./scientTeX/scientTeXPagedInput";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
+import { clearTypingDraft } from "./scientTeX/visualTyping";
+import { readStoredRecovery } from "./scientTeX/visualRecovery";
 
 it.each([
   [false, false, false, false],
@@ -192,6 +193,11 @@ it.each([
         await expect.poll(() => current.document.source).toBe(edited);
         return;
       }
+      const historyTimes: number[] = [];
+      editor.on("transaction", ({ transaction }) => {
+        if (transaction.steps.some((step) => step instanceof RangeStep))
+          historyTimes.push(transaction.time);
+      });
       const box = editor.view.coordsAtPos(pos);
       const field = () => container.querySelector<HTMLInputElement>(".scient-tex-range:enabled");
       const parked = container.querySelector<HTMLInputElement>(".scient-tex-range:disabled");
@@ -299,6 +305,8 @@ it.each([
           [true, true],
         ]);
         expect(editor.state.selection.head).toBe(pos + 2);
+        expect(historyTimes).toHaveLength(2);
+        expect(historyTimes[1]).toBe(historyTimes[0]);
         expect(editor.commands.undo()).toBe(true);
         await expect.poll(() => current.document.source).toBe(initial);
         expect(editor.commands.redo()).toBe(true);

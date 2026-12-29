@@ -1,7 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import type { Node as DocumentNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
-import { isOrdinaryTyping } from "./visualTyping";
+import { isOrdinaryTyping } from "./scientTeX/visualTyping";
 import {
   LATEX_VISUAL_LOADING,
   isLatexVisualLoading,

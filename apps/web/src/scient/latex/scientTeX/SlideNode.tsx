@@ -1,3 +1,4 @@
+import { SessionContent, SessionSlot } from "./SessionSlot";
 import {
   SlideLayout,
   SlidePlaceholder,
@@ -79,13 +80,20 @@ function SlideTitlePage({
     },
   });
   if (declared) return <SlidePlaceholder />;
+  const fields = TITLE_FIELDS.filter((field) => meta[field]);
   return (
-    <TitlePage
-      fields={TITLE_FIELDS.filter((field) => meta[field]).map((field) => ({
-        name: field,
-        preview: <LatexProsePreview source={titlePageSource(meta[field])} editor={editor} />,
-      }))}
-    />
+    <SessionContent
+      value={fields.map((field) => (
+        <LatexProsePreview key={field} source={titlePageSource(meta[field])} editor={editor} />
+      ))}
+    >
+      <TitlePage
+        fields={fields.map((field, index) => ({
+          name: field,
+          preview: <SessionSlot index={index} />,
+        }))}
+      />
+    </SessionContent>
   );
 }
 /** Locked Beamer pieces: pause markers, the title page, contents and set-up commands. */
@@ -94,17 +102,25 @@ export function LatexBeamerPieceView({ node, editor, selected }: NodeViewProps) 
   const role = String(meta.role ?? "setup");
   const raw = String(node.attrs.raw ?? "");
   return (
-    <SlidePiece role={role} selected={selected}>
-      {role === "titlepage" ? (
-        <SlideTitlePage editor={editor} meta={meta} />
-      ) : role === "contents" ? (
-        <SlideContents editor={editor} raw={raw} />
-      ) : role === "text" ? (
-        <LatexProsePreview source={raw} editor={editor} />
-      ) : (
-        <SlidePlaceholder />
-      )}
-    </SlidePiece>
+    <SessionContent
+      value={[
+        <>
+          {role === "titlepage" ? (
+            <SlideTitlePage editor={editor} meta={meta} />
+          ) : role === "contents" ? (
+            <SlideContents editor={editor} raw={raw} />
+          ) : role === "text" ? (
+            <LatexProsePreview source={raw} editor={editor} />
+          ) : (
+            <SlidePlaceholder />
+          )}
+        </>,
+      ]}
+    >
+      <SlidePiece role={role} selected={selected}>
+        <SessionSlot />
+      </SlidePiece>
+    </SessionContent>
   );
 }
 /** Inline overlay commands: a small marker in place, or the alternatives `\alt` shows. */
@@ -112,16 +128,22 @@ export function LatexBeamerAtomView({ node, editor }: NodeViewProps) {
   const raw = String(node.attrs.raw ?? "");
   const { kind, parts } = latexBeamerAtomParts(raw);
   return (
-    <SlideOverlay
-      kind={kind}
-      parts={parts.map((value, slot) => (
+    <SessionContent
+      value={parts.map((value, index) => (
         <LatexProsePreview
-          key={["before", "during", "after"][slot]}
+          key={["before", "during", "after"][index]}
           source={value}
           editor={editor}
         />
       ))}
-    />
+    >
+      <SlideOverlay
+        kind={kind}
+        parts={parts.map((_, index) => (
+          <SessionSlot key={["before", "during", "after"][index]} index={index} />
+        ))}
+      />
+    </SessionContent>
   );
 }
 

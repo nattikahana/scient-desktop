@@ -1,6 +1,6 @@
 import { Schema } from "@tiptap/pm/model";
 import { describe, expect, it } from "vite-plus/test";
-import { serializedVisualDocument, visualDocumentJson } from "./visualDocumentJson";
+import { serializedVisualDocument, visualDocumentJson } from "./scientTeX/visualDocumentJson";
 
 const schema = new Schema({
   nodes: { doc: { content: "paragraph*" }, paragraph: { content: "text*" }, text: {} },

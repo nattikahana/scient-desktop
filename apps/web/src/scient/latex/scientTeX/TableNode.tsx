@@ -31,7 +31,7 @@ import { NodeSelection, Selection } from "@tiptap/pm/state";
 import { LatexInlineField } from "./LatexInlineField";
 import { LatexProsePreview } from "./ProseField";
 import { LatexTextField } from "../LatexTextField";
-import { tableSelectionContains } from "../useLatexTableSelection";
+import { tableSelectionContains } from "./useLatexTableSelection";
 import { installLatexTableEditingGuides } from "../latexTableEditingGuides";
 import { preserveLatexCaret } from "../latexObjectCaret";
 import { latexEquationReferencesKey } from "../latexEquationReferences";

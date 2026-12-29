@@ -9,15 +9,15 @@ import { userEvent } from "vitest/browser";
 
 import { act, render } from "../../../test/render";
 import { ScientMarkdownEditorView } from "../markdownEditor/prosemirror/view";
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import {
   readMountedLatexVisualTestEditor,
   stubLatexReadingFonts,
   useLatexVisualTestOwner,
 } from "./latexVisualTestOwner";
 import { latexBenchmarkDocument } from "./visualBenchmark/latexBenchmarkDocument";
-import { clearVisualDraft } from "./visualDrafts";
-import { clearTypingDraft } from "./visualTyping";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
+import { clearTypingDraft } from "./scientTeX/visualTyping";
 
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 

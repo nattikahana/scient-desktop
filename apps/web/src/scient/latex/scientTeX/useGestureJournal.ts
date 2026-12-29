@@ -3,10 +3,10 @@ import { randomUUID } from "~/lib/utils";
 import { type RefObject } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { recordGesture } from "../equationCheckpoint";
-import { offerDetachedInput, parkUnappliedInput } from "../visualRecovery";
+import { offerDetachedInput, parkUnappliedInput } from "./visualRecovery";
 import type { DocumentSession } from "./useDocumentSession";
 import type { Startup } from "./useStartup";
-import type { LatexVisualEditorProps } from "../LatexVisualEditor";
+import type { LatexVisualEditorProps } from "./LatexVisualEditor";
 
 export function useGestureJournal(
   session: DocumentSession,

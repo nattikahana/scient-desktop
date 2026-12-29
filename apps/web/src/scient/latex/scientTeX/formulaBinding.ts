@@ -3,10 +3,10 @@ import type { ComponentProps } from "react";
 import type { LatexMathField } from "./LatexMathField";
 import type { FormulaReading, FormulaView } from "./view";
 import { compileEquation } from "./equation";
-import { copiedMathFieldSource, latexMathClipboardSource } from "../latexClipboard";
+import { copiedMathFieldSource, latexMathClipboardSource } from "./latexClipboard";
 import { mathEnvironmentBody, mathFieldSource } from "../latexMathLayout";
 import { latexDisplayMathKind } from "../latexDisplayMathKinds";
-import { mathFieldKeptInside, narrowMathFieldEdit } from "../latexMathFieldEdit";
+import { mathFieldKeptInside, narrowMathFieldEdit } from "./latexMathFieldEdit";
 
 type Atom = Pick<NodeViewProps["node"], "attrs"> & { type: { name: string } };
 

@@ -12,8 +12,8 @@ import { createPageWindow } from "./latexPageWindow";
 import { rangeFixture } from "./scientTeXRangeFixture";
 import { attachScientTeXInput } from "./scientTeXInput";
 import { prepareFragment } from "./scientTeXPreparation";
-import { visualProcessingReady } from "./visualProcessing";
-import { readStoredRecovery } from "./visualRecovery";
+import { visualProcessingReady } from "./scientTeX/visualProcessing";
+import { readStoredRecovery } from "./scientTeX/visualRecovery";
 import { createScientTeXWindow } from "./scientTeXWindow";
 import { rangeTiming } from "./scientTeXTiming.testkit";
 

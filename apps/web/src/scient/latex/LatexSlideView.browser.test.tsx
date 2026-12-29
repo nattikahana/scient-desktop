@@ -1,3 +1,4 @@
+import { editorOwner } from "./scientTeX/editorOwner";
 import type { ReactNode } from "react";
 import type { Editor } from "@tiptap/core";
 import { expect, it, vi } from "vite-plus/test";
@@ -972,8 +973,7 @@ async function openField(editor: Editor, field: (typeof FIELDS)[number]) {
       return !!active && active !== editor.view.dom;
     }, SOON)
     .toBe(true);
-  return (document.activeElement!.closest(".ProseMirror") as HTMLElement & { editor: Editor })
-    .editor;
+  return editorOwner(document.activeElement!.closest(".ProseMirror"))!;
 }
 
 async function deleteInField(

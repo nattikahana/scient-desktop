@@ -1,13 +1,13 @@
-import { latexBibliographyPath } from "./latexManuscript";
+import { latexBibliographyPath } from "../latexManuscript";
 import { useAtomValue } from "@effect/atom-react";
-import { sameLatexProjectContext } from "./latexProjectContextMatch";
+import { sameLatexProjectContext } from "../latexProjectContextMatch";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DocumentSourceEditOutcome } from "@scientfactory/scient-document";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { warmVisualProcessing } from "./visualProcessing";
-import { warmMathReadingPreview } from "./scientTeX/mathReadingPreview";
+import { warmMathReadingPreview } from "./mathReadingPreview";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { isLatexPreviewFile } from "~/components/files/filePreviewMode";
 import { useProjectFileQuery } from "~/components/files/projectFilesQueryState";
@@ -20,9 +20,9 @@ import {
   type LatexVisualEditorProps,
   type LatexVisualOpenResult,
 } from "./LatexVisualEditor";
-import type { LatexBuildPageAnchors } from "./latexPageMarkers";
-import { LatexDocumentPreparation } from "./latexOpeningPresentation";
-import { projectSelectionRange } from "./latexProjectRanges";
+import type { LatexBuildPageAnchors } from "../latexPageMarkers";
+import { ProjectOpening } from "../ProjectOpening";
+import { projectSelectionRange } from "../latexProjectRanges";
 import {
   placeBuildPageAnchors,
   planVisualProjectEdit,
@@ -30,18 +30,18 @@ import {
   type VisualProjectFile,
   type PhysicalLatexSourceEdit,
   type VisualProjectDocument,
-} from "./latexProjectVisual";
+} from "../latexProjectVisual";
 import {
   assembleLatexProject,
   latexProjectOwners,
   type VisualProject,
   type VisualProjectContext,
-} from "./latexProjectContext";
+} from "../latexProjectContext";
 import {
   markdownPersistenceRegistry,
   type MarkdownPersistenceLease,
 } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
-import { latexReadFoundNothing } from "./prepareLatexDocument";
+import { latexReadFoundNothing } from "../prepareLatexDocument";
 import { checkpointVisualDraft, confirmVisualDraft, type ProjectDraft } from "./visualDrafts";
 import type { ProjectRecovery } from "./visualRecovery";
 import {
@@ -49,15 +49,15 @@ import {
   invertLatexSourcePatches,
   type LatexEditorSourceSnapshot,
   type LatexVisualEditOutcome,
-} from "./latexSourceEditPlan";
-import type { ResolveLatexSourceOwner } from "./latexVisualSelection";
-import { projectVisualNavigation, type LatexSourceNavigation } from "./latexSourceNavigation";
+} from "../latexSourceEditPlan";
+import type { ResolveLatexSourceOwner } from "../latexVisualSelection";
+import { projectVisualNavigation, type LatexSourceNavigation } from "../latexSourceNavigation";
 import { toastManager } from "~/components/ui/toast";
 import { beginScientUiOperation } from "~/scient/analytics/client";
-import { createVisualEditAnalytics } from "./visualEditAnalytics";
-import { msg, T, useGT } from "gt-react";
-import { traceLive } from "./scientTeXSchedule";
-import { publishParagraph } from "./scientTeXPublication";
+import { createVisualEditAnalytics } from "../visualEditAnalytics";
+import { msg, useGT } from "gt-react";
+import { traceLive } from "../scientTeXSchedule";
+import { publishParagraph } from "../scientTeXPublication";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 interface FileState {
@@ -452,7 +452,6 @@ function ProjectFileSession(props: {
 
 /** One editor for the compiled root, with revision-checked sessions for its source files. */
 export function LatexProjectVisualEditor(props: Props) {
-  const gt = useGT();
   const analytics = useRef<ReturnType<typeof createVisualEditAnalytics> | null>(null);
   const environmentId = props.environmentId;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the visual-edit analytics observer resource until unmount
@@ -1337,25 +1336,13 @@ export function LatexProjectVisualEditor(props: Props) {
           // the paper stays open for writing.
           disabled={props.disabled || !!(readError ?? document?.errors[0])}
         />
-      ) : preparationError ? (
-        <div className="scient-latex-placeholder" role="status">
-          <span>{preparationError}</span>
-          {root === null && props.onRetryRootResolution ? (
-            <button
-              type="button"
-              className="scient-latex-mode-button"
-              onClick={props.onRetryRootResolution}
-              disabled={props.rootResolutionPending}
-            >
-              <T>Retry opening document</T>
-            </button>
-          ) : null}
-        </div>
       ) : (
-        <LatexDocumentPreparation
-          detail={gt`Reading project files…`}
-          onRetry={props.onRetryRootResolution}
-          onSource={props.onOpenSource}
+        <ProjectOpening
+          error={preparationError}
+          canRetry={root === null}
+          onRetryRootResolution={props.onRetryRootResolution}
+          rootResolutionPending={props.rootResolutionPending}
+          onOpenSource={props.onOpenSource}
         />
       )}
     </>

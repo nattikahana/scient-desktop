@@ -12,9 +12,9 @@ vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
 import { latexItemOpenersKept } from "./latexItemOwners";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
 import "./scient-latex.css";
 
 const draftKey = "browser-item-owners";

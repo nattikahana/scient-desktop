@@ -14,10 +14,10 @@ vi.mock("../sources/client", () => ({ readScientSources: mocks.readScientSources
 
 import { Schema } from "@tiptap/pm/model";
 import { indexedDbDocumentInputs } from "../markdownEditor/persistence/documentInputCheckpoint";
-import { createVisualTypingJournal } from "./visualTypingJournal";
-import { parseTypingDraft, typingDraftIdentity } from "./visualTyping";
+import { createVisualTypingJournal } from "./scientTeX/visualTypingJournal";
+import { parseTypingDraft, typingDraftIdentity } from "./scientTeX/visualTyping";
 import { RecoveryOffer } from "./scientTeX/RecoveryOffer";
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import {
   readMountedLatexVisualTestEditor,
   stubLatexReadingFonts,
@@ -28,8 +28,8 @@ import {
   clearVisualDraft,
   flushVisualDraft,
   readPersistedVisualDraft,
-} from "./visualDrafts";
-import { readStoredRecovery } from "./visualRecovery";
+} from "./scientTeX/visualDrafts";
+import { readStoredRecovery } from "./scientTeX/visualRecovery";
 import "../../index.css";
 import "./scient-latex.css";
 

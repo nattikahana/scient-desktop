@@ -7,7 +7,7 @@ import {
   discardFileDraft,
   discardVisualDraft,
   flushVisualDraft,
-} from "./visualDrafts";
+} from "../scientTeX/visualDrafts";
 import {
   isRecoveryStored,
   journalAppliedRecovery,
@@ -15,7 +15,7 @@ import {
   readStoredRecovery,
   removeRecovery,
   type LatexVisualRecovery,
-} from "./visualRecovery";
+} from "../scientTeX/visualRecovery";
 
 const noCopy = () => false;
 const noSubscription = () => () => {};

@@ -1,3 +1,4 @@
+import { editorOwner } from "./scientTeX/editorOwner";
 import type { Editor } from "@tiptap/core";
 import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { createRef, useImperativeHandle, useState } from "react";
@@ -5,10 +6,10 @@ import { expect, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 import { render } from "../../../test/render";
 import { ReaderBarHostContext } from "../writing/readerBarHost";
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
-import { clearTypingDraft } from "./visualTyping";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
+import { clearTypingDraft } from "./scientTeX/visualTyping";
 
 /**
  * For waits whose condition usually holds within a frame of the act: Visual's focus, saves and
@@ -137,8 +138,7 @@ async function waitForEditor(container: HTMLElement, readiness: VisualOptions["r
     return mounted!;
   }
   const read = () =>
-    container.querySelector<HTMLElement & { editor?: Editor }>(".scient-latex-visual-document")
-      ?.editor;
+    editorOwner(container.querySelector<HTMLElement>(".scient-latex-visual-document"));
   let editor: Editor;
   if (readiness === "waitFor") {
     editor = await vi.waitFor(() => {

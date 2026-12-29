@@ -1,5 +1,5 @@
 import type { Node } from "@tiptap/pm/model";
-import type { LatexEditTracker } from "./latexEditTracker";
+import type { LatexEditTracker } from "./scientTeX/latexEditTracker";
 import { latexPendingPositions } from "./latexPendingMarks";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
 import type { LatexVisualDocument } from "./latexVisualDocument";

@@ -1,3 +1,4 @@
+import { editorOwner } from "./scientTeX/editorOwner";
 import { useState } from "react";
 import type { Editor } from "@tiptap/core";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
@@ -125,10 +126,8 @@ export function useLatexVisualTestOwner(source: string) {
 
 /** A Tiptap instance can exist before its view mounts, or outlive its detached view. */
 export function readMountedLatexVisualTestEditor(container: HTMLElement): Editor | null {
-  const element = container.querySelector<HTMLElement & { editor?: Editor }>(
-    ".scient-latex-visual-document",
-  );
-  const editor = element?.editor;
+  const element = container.querySelector<HTMLElement>(".scient-latex-visual-document");
+  const editor = editorOwner(element);
   if (!element?.isConnected || !editor || editor.isDestroyed || !editor.isInitialized) return null;
   return editor.view.dom === element ? editor : null;
 }

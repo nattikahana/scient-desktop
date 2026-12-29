@@ -1,5 +1,5 @@
 import type { useDocumentActions } from "./useDocumentActions";
-import { useLatexSourceNavigation } from "../useLatexSourceNavigation";
+import { useLatexSourceNavigation } from "../source/useLatexSourceNavigation";
 import { type Editor } from "@tiptap/core";
 import {
   latexPageMarkersFromSource,
@@ -8,7 +8,7 @@ import {
 } from "../latexPageMarkers";
 import { useEffect, useEffectEvent, useLayoutEffect, type RefObject } from "react";
 import { EditorState } from "@tiptap/pm/state";
-import { readStartupRecovery } from "../visualRecovery";
+import { readStartupRecovery } from "./visualRecovery";
 import { projectLatexVisualDocument } from "../latexVisualDocument";
 import type { DocumentSession } from "./useDocumentSession";
 import type { ProjectionAdapter } from "./useProjection";

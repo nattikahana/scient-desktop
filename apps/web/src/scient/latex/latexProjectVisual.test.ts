@@ -22,7 +22,11 @@ import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import type { JSONContent } from "@tiptap/core";
 import { crlf, project as projectDocument, walk } from "./latexVisualDocument.testkit";
-import { LATEX_PASTE_MARKER, latexClipboardBlocks, latexExactPasteEdit } from "./latexClipboard";
+import {
+  LATEX_PASTE_MARKER,
+  latexClipboardBlocks,
+  latexExactPasteEdit,
+} from "./scientTeX/latexClipboard";
 import {
   invertLatexSourcePatches,
   latexOwnedSourcePatch,

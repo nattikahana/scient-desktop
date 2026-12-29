@@ -3,15 +3,15 @@ import "./scient-latex.css";
 import { useEffect, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import {
   createLatexVisualTestOwner,
   readMountedLatexVisualTestEditor,
   stubLatexReadingFonts,
 } from "./latexVisualTestOwner";
-import { clearTypingDraft } from "./visualTyping";
-import { clearVisualDraft } from "./visualDrafts";
-import type { VisualProcessingReply } from "./visualProcessingProtocol";
+import { clearTypingDraft } from "./scientTeX/visualTyping";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
+import type { VisualProcessingReply } from "./scientTeX/visualProcessingProtocol";
 
 // Hold actual conversion replies until a later edit or a source change.
 function holdReplies(delayed: Array<() => void>) {

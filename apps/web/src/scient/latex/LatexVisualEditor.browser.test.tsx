@@ -1,7 +1,7 @@
+import { editorOwner } from "./scientTeX/editorOwner";
 import { updateClientSettings } from "../../hooks/useSettings";
 import { render as _fixtureRender, act } from "../../../test/render";
 import { useEffect, useState, type ReactNode } from "react";
-import type { Editor } from "@tiptap/core";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
@@ -11,13 +11,13 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import {
   createLatexVisualTestOwner,
   readMountedLatexVisualTestEditor,
   useLatexVisualTestOwner,
 } from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
 import { isMacKeyboard } from "../keyboard/keys";
 import "./scient-latex.css";
 
@@ -77,11 +77,7 @@ describe("visual LaTeX page layout", () => {
     await expect
       .poll(() => _fixture.container.querySelector(".scient-latex-visual-document"))
       .toBeTruthy();
-    const editor = (
-      _fixture.container.querySelector(".scient-latex-visual-document") as HTMLElement & {
-        editor: Editor;
-      }
-    ).editor;
+    const editor = editorOwner(_fixture.container.querySelector(".scient-latex-visual-document"))!;
     const original = Storage.prototype.setItem;
     const quota = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
       this: Storage,
@@ -165,11 +161,7 @@ Body.
       .poll(() => _fixture.container.querySelector(".scient-latex-statement-title-text"))
       .toBeTruthy();
     await readingViewReady(_fixture);
-    const editor = (
-      _fixture.container.querySelector(".scient-latex-visual-document") as HTMLElement & {
-        editor: Editor;
-      }
-    ).editor;
+    const editor = editorOwner(_fixture.container.querySelector(".scient-latex-visual-document"))!;
     let position = -1;
     editor.state.doc.descendants((node, offset) => {
       if (node.type.name === "latexScientific") position = offset;
@@ -255,11 +247,9 @@ Body.
     }
     await _fixture.screen.rerender(<Harness />);
     const editor = () =>
-      (
-        _fixture.container.querySelector(".scient-latex-visual-document") as
-          | (HTMLElement & { editor?: Editor })
-          | null
-      )?.editor;
+      editorOwner(
+        _fixture.container.querySelector(".scient-latex-visual-document") as HTMLElement | null,
+      );
     await expect.poll(editor).toBeTruthy();
     await readingViewReady(_fixture);
     expect(_fixture.container.querySelector(".scient-latex-visual-raw")).toBeNull();

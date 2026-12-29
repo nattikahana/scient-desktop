@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { DocumentSession } from "./useDocumentSession";
 import type { Writing } from "./useWriting";
-import type { LatexVisualEditorProps } from "../LatexVisualEditor";
+import type { LatexVisualEditorProps } from "./LatexVisualEditor";
 
 export function useDocumentSelection(
   session: DocumentSession,

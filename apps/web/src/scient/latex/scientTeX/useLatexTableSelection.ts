@@ -1,3 +1,4 @@
+import { editorOwner } from "./editorOwner";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { Editor } from "@tiptap/core";
@@ -7,15 +8,15 @@ import {
   registerLatexSelection,
   runLatexSelectionCommand,
   type LatexSelectionSnapshot,
-} from "./latexSelectionSession";
-import { isLatexEditingMenuEvent } from "./latexContextEvents";
+} from "../latexSelectionSession";
+import { isLatexEditingMenuEvent } from "../latexContextEvents";
 import {
   captureLatexObjectDrag,
   latexObjectSelectionAtPointer,
   setLatexObjectDragSelection,
-} from "./latexObjectSelection";
-import { clearLatexEditingTarget } from "./latexEditingTarget";
-import { pagedPositionAtPoint } from "./latexPagedGeometry";
+} from "../latexObjectSelection";
+import { clearLatexEditingTarget } from "../latexEditingTarget";
+import { pagedPositionAtPoint } from "../latexPagedGeometry";
 
 export interface LatexTableCell {
   readonly row: number;
@@ -263,7 +264,7 @@ export function useLatexTableSelection(props: {
       const field = root.querySelector<HTMLElement>(
         `[data-table-cell="${cell.row}-${cell.column}"]`,
       );
-      const inline = (field as (HTMLElement & { editor?: Editor }) | null)?.editor;
+      const inline = editorOwner(field);
       if (inline) inline.commands.focus("end");
       else field?.focus({ preventScroll: true });
     };
@@ -403,7 +404,7 @@ export function useLatexTableSelection(props: {
         event.target instanceof Element
           ? event.target.closest<HTMLElement>("[data-table-cell][contenteditable]")
           : null;
-      const inlineEditor = (inline as (HTMLElement & { editor?: Editor }) | null)?.editor;
+      const inlineEditor = editorOwner(inline);
       const selectedText = field
         ? field.selectionStart === 0 && field.selectionEnd === field.value.length
         : inlineEditor

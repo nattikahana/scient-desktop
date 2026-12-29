@@ -2,12 +2,12 @@ import { type Editor } from "@tiptap/core";
 import { useLayoutEffect, useImperativeHandle, useRef, type RefObject } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { rangeEnabled } from "../scientTeXSchedule";
-import { attachDesktopRange } from "../scientTeXDesktop";
+import { attachDesktopRange } from "./scientTeXDesktop";
 import { finishLatexWrapperTyping } from "../latexWrapperTyping";
 import { type LatexInputState } from "../latexDocumentInputs";
 import type { DocumentSession } from "./useDocumentSession";
 import type { Writing } from "./useWriting";
-import type { LatexVisualEditorProps } from "../LatexVisualEditor";
+import type { LatexVisualEditorProps } from "./LatexVisualEditor";
 
 export function useDocumentActions(
   session: DocumentSession,

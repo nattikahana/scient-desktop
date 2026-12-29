@@ -1,9 +1,9 @@
 import type { Editor } from "@tiptap/core";
 import { useEffect, useRef, type RefObject } from "react";
-import type { LatexVisualDocument } from "./latexVisualDocument";
-import { latexVisualNodeSignature } from "./latexVisualDocument";
-import type { LatexVisualNavigation } from "./latexSourceNavigation";
-import type { LatexEditorSourceSnapshot } from "./latexSourceEditPlan";
+import type { LatexVisualDocument } from "../latexVisualDocument";
+import { latexVisualNodeSignature } from "../latexVisualDocument";
+import type { LatexVisualNavigation } from "../latexSourceNavigation";
+import type { LatexEditorSourceSnapshot } from "../latexSourceEditPlan";
 
 /** Navigation reads the current projection and never changes editing selection or focus. */
 export function useLatexSourceNavigation({

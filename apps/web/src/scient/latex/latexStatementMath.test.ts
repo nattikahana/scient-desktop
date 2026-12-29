@@ -5,7 +5,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { openWhole, edited as editedDocument, walk as all } from "./latexVisualDocument.testkit";
-import { latexMathNodeSource } from "./latexClipboard";
+import { latexMathNodeSource } from "./scientTeX/latexClipboard";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 const r = String.raw;

@@ -18,14 +18,14 @@ import { documentTree } from "../scientTeXDocument";
 import { liveEnabled, scheduleLiveIndex } from "../scientTeXSchedule";
 import { latexListingDefaults } from "../latexLiteral";
 import { createEditorBackgroundTask } from "../editorBackgroundTask";
-import { type LatexEditTracker, type LatexQueuedEdits } from "../latexEditTracker";
+import { type LatexEditTracker, type LatexQueuedEdits } from "./latexEditTracker";
 import { createVisualProjectionCache } from "../visualProjectionCache";
 import { latexDocumentMathSetup } from "../latexDocumentMacros";
 import { latexEnvironmentDeclarations } from "../latexEnvironmentDeclarations";
 import { latexPreambleEnd } from "../latexSourceSyntax";
 import { latexContinuedNumbering, latexKeyboardLiftChange } from "../latexKeyboardLift";
 import { createLatexRestoredBytes } from "../latexRestoredBytes";
-import { checkpointVisualDraft, type VisualCheckpoint } from "../visualDrafts";
+import { checkpointVisualDraft, type VisualCheckpoint } from "./visualDrafts";
 import {
   applyLatexVisualDocumentChange,
   latexVisualLayoutProfile,
@@ -34,7 +34,7 @@ import {
   type LatexVisualDocument,
   type LatexVisualDocumentChange,
 } from "../latexVisualDocument";
-import type { LatexVisualEditorProps } from "../LatexVisualEditor";
+import type { LatexVisualEditorProps } from "./LatexVisualEditor";
 
 /** Only full parses of consecutive, owner-approved physical history steps are reusable.
  * Never retain a live editor projection, its pending paragraphs or its adopted nodes. */

@@ -5,7 +5,7 @@ import {
   type Node as ProseMirrorNode,
   type Schema,
 } from "@tiptap/pm/model";
-import { latexResolvePastedLinks, latexPastedSliceWithSpaces } from "./latexClipboard";
+import { latexResolvePastedLinks, latexPastedSliceWithSpaces } from "./scientTeX/latexClipboard";
 import { LATEX_PASTED_BLOCK, latexPastedLink } from "./latexPastedLinks";
 import {
   escapeText,

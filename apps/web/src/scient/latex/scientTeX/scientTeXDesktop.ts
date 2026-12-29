@@ -1,21 +1,21 @@
-import type { ChangedObject } from "./scientTeX/view";
+import type { ChangedObject } from "./view";
 import { closeHistory } from "@tiptap/pm/history";
 import { Slice } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { msg } from "gt-react";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
-import { createEditorBackgroundTask } from "./editorBackgroundTask";
-import { LatexSourceStep } from "./LatexSourceStep";
-import type { VisualProjectSource } from "./latexProjectRanges";
-import type { LatexVisualEditRequest, LatexVisualEditOutcome } from "./latexSourceEditPlan";
-import type { LatexVisualDocument } from "./latexVisualDocument";
-import type { LiveIndex } from "./scientTeXLive";
-import { attachScientTeXInput } from "./scientTeXInput";
+import { createEditorBackgroundTask } from "../editorBackgroundTask";
+import { LatexSourceStep } from "../LatexSourceStep";
+import type { VisualProjectSource } from "../latexProjectRanges";
+import type { LatexVisualEditRequest, LatexVisualEditOutcome } from "../latexSourceEditPlan";
+import type { LatexVisualDocument } from "../latexVisualDocument";
+import type { LiveIndex } from "../scientTeXLive";
+import { attachScientTeXInput } from "../scientTeXInput";
 import { plainParagraphAtPoint } from "./scientTeXPagedInput";
-import { createScientTeXRangeEditor } from "./scientTeXRange";
-import { createScientTeXWindow } from "./scientTeXWindow";
-import { traceLive } from "./scientTeXSchedule";
+import { createScientTeXRangeEditor } from "../scientTeXRange";
+import { createScientTeXWindow } from "../scientTeXWindow";
+import { traceLive } from "../scientTeXSchedule";
 
 // Keep the occurrence assertion on the forward transaction only. History
 // replays ordinary LatexSourceSteps against a different project revision.
@@ -80,7 +80,10 @@ export function attachDesktopRange(
     if (!entry || !object) return;
     const changed = { objectId: object.id, occurrenceId: entry.id };
     const start = at.start();
-    let first = true;
+    // An input can publish adjacent edits in different background tasks.
+    // Group by the opening of this field, independently of validation latency.
+    // ProseMirror still separates non-adjacent changes.
+    let historyTime: number | undefined;
     const range = createScientTeXRangeEditor(index, doc, read, (request, fragment) => {
       const patch = request.edit.patches[0]!;
       const current = projection()?.blocks[position];
@@ -113,7 +116,8 @@ export function attachDesktopRange(
         return stale;
       // One transaction goes through Visual's guard, history and file writer.
       const tr = view.state.tr;
-      if (first) closeHistory(tr);
+      if (historyTime === undefined) closeHistory(tr);
+      else tr.setTime(historyTime);
       const step = new RangeStep(request, position, fragment, changed);
       tr.insertText(
         patch.replacement,
@@ -125,7 +129,7 @@ export function attachDesktopRange(
       traceLive("range-dispatch", [position]);
       view.dispatch(tr.step(step));
       traceLive("range-return", [position]);
-      if (step.outcome?.accepted) first = false;
+      if (step.outcome?.accepted) historyTime = tr.time;
       return step.outcome ?? stale;
     });
     if (!range) {

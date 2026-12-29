@@ -1,5 +1,5 @@
 import type { ChangedObject } from "./scientTeX/view";
-import type { LatexEditTracker } from "./latexEditTracker";
+import type { LatexEditTracker } from "./scientTeX/latexEditTracker";
 import type { VisualProjectSource } from "./latexProjectRanges";
 import type { LatexEditorSourceSnapshot, LatexVisualEditRequest } from "./latexSourceEditPlan";
 import { latexPreambleEnd } from "./latexSourceSyntax";
@@ -19,7 +19,7 @@ import {
 import type { LiveIndex } from "./scientTeXLive";
 import { replaceCompiledBlock } from "./scientTeXProjection";
 import { traceLive } from "./scientTeXSchedule";
-import { visualBlockJson } from "./visualDocumentJson";
+import { visualBlockJson } from "./scientTeX/visualDocumentJson";
 
 // A compiled replacement is the isolation reading for the next edit. Never
 // cache a project, physical owner or permission with it.

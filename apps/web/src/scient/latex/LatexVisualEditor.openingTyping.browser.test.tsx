@@ -9,8 +9,8 @@ import { page } from "vitest/browser";
 import { act, render } from "../../../test/render";
 import { createLatexEditorSourceSnapshot } from "./latexSourceEditPlan";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
-import { processVisualDocument } from "./visualProcessing";
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { processVisualDocument } from "./scientTeX/visualProcessing";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import { batch, click, typing } from "./latexCdpInput.testkit";
 import {
   readMountedLatexVisualTestEditor,
@@ -21,14 +21,14 @@ import { rememberLatexReadingPosition } from "./latexReadingPosition";
 import { waitForLatexVisualTestReadiness } from "./latexVisualTestReadiness";
 import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
 import { SourceSessionHistory } from "./sourceSessionHistory";
-import { clearVisualDraft } from "./visualDrafts";
-import { clearTypingDraft } from "./visualTyping";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
+import { clearTypingDraft } from "./scientTeX/visualTyping";
 
 vi.mock(import("./latexVisualDocument"), async (importOriginal) => {
   const real = await importOriginal();
   return { ...real, applyLatexVisualDocumentChange: vi.fn(real.applyLatexVisualDocumentChange) };
 });
-vi.mock(import("./visualProcessing"), { spy: true });
+vi.mock(import("./scientTeX/visualProcessing"), { spy: true });
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
 // Hold only the loader's first scheduled slice while the browser delivers

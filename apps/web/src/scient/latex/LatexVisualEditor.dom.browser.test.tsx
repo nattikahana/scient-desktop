@@ -1,3 +1,4 @@
+import { editorOwner } from "./scientTeX/editorOwner";
 import "../../index.css";
 import "./scient-latex.css";
 import { fakeTimers, render as _fixtureRender, act } from "../../../test/render";
@@ -46,7 +47,7 @@ vi.mock("./latexVisualDocument", async (importOriginal) => {
     },
   };
 });
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import {
   createLatexVisualTestOwner,
   useLatexVisualTestOwner,
@@ -54,9 +55,9 @@ import {
 } from "./latexVisualTestOwner";
 import { waitForLatexVisualTestReadiness } from "./latexVisualTestReadiness";
 import { ReaderBarHostContext } from "../writing/readerBarHost";
-import { clearVisualDraft, readPersistedVisualDraft } from "./visualDrafts";
-import { clearTypingDraft } from "./visualTyping";
-import { readStoredRecovery } from "./visualRecovery";
+import { clearVisualDraft, readPersistedVisualDraft } from "./scientTeX/visualDrafts";
+import { clearTypingDraft } from "./scientTeX/visualTyping";
+import { readStoredRecovery } from "./scientTeX/visualRecovery";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { reloadKeyboardPreferences } from "../keyboard/preferences";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
@@ -192,8 +193,7 @@ describe("writing editor source transactions", () => {
     await act(() => item.click());
   }
   function editor(_fixture: _Fixture): Editor {
-    return (_fixture.container.querySelector(".ProseMirror") as HTMLElement & { editor: Editor })
-      .editor;
+    return editorOwner(_fixture.container.querySelector(".ProseMirror"))!;
   }
   async function setField(
     field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
@@ -2002,12 +2002,12 @@ describe("writing editor source transactions", () => {
     expect(_fixture.container.querySelector("[data-latex-raw]")).toBeNull();
     // The entry with a comment in its text is drawn and locked.
     expect(_fixture.container.querySelector('[data-table-cell="bibitem-1"]')).toBeNull();
-    const field = _fixture.container.querySelector<HTMLElement>('[data-table-cell="bibitem-0"]') as
-      | (HTMLElement & { editor?: Editor })
-      | null;
+    const field = _fixture.container.querySelector<HTMLElement>(
+      '[data-table-cell="bibitem-0"]',
+    ) as HTMLElement | null;
     expect(field?.getAttribute("aria-label")).toBe("a");
-    await act(() => field!.editor!.commands.focus("end"));
-    await act(() => field!.editor!.commands.insertContent(" 2024."));
+    await act(() => editorOwner(field)!.commands.focus("end"));
+    await act(() => editorOwner(field)!.commands.insertContent(" 2024."));
     await advance();
     expect(current).toBe(tex(body.replace("\\textit{Title}.", "\\textit{Title}. 2024.")));
   });
@@ -2328,7 +2328,7 @@ describe("writing editor source transactions", () => {
 
     await mount(_fixture, "\\begin{tabular}{ll}\nOne & Two\\\\\n\\end{tabular}");
     const fields = [..._fixture.container.querySelectorAll<HTMLElement>("[data-table-cell]")].map(
-      (field) => (field as HTMLElement & { editor: Editor }).editor,
+      (field) => editorOwner(field)!,
     );
     await act(() => {
       fields[0]!.chain().selectAll().insertContent("First").run();
@@ -2516,9 +2516,9 @@ describe("writing editor source transactions", () => {
   ) {
     const field = _fixture.container.querySelector<HTMLElement>(
       `[data-table-cell="${row}-${column}"]`,
-    ) as (HTMLElement & { editor?: Editor }) | null;
-    expect(field?.editor).toBeDefined();
-    await act(() => field!.editor!.commands.focus("end"));
+    ) as HTMLElement | null;
+    expect(editorOwner(field)).toBeDefined();
+    await act(() => editorOwner(field)!.commands.focus("end"));
     await advance();
     const menu = await vi.waitFor(() => {
       const button = document.body.querySelector<HTMLButtonElement>(
@@ -2594,12 +2594,12 @@ describe("writing editor source transactions", () => {
       "\\begin{tabular}{ll}\n\\hline\nA&B\\\\\nC&D\\\\\n\\hline\n\\end{tabular}",
     );
     const before = current;
-    const field = _fixture.container.querySelector<HTMLElement>('[data-table-cell="1-1"]') as
-      | (HTMLElement & { editor?: Editor })
-      | null;
-    await act(() => field!.editor!.commands.focus("end"));
+    const field = _fixture.container.querySelector<HTMLElement>(
+      '[data-table-cell="1-1"]',
+    ) as HTMLElement | null;
+    await act(() => editorOwner(field)!.commands.focus("end"));
     await act(() =>
-      field!.editor!.view.dom.dispatchEvent(
+      editorOwner(field)!.view.dom.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }),
       ),
     );

@@ -4,7 +4,11 @@ import { latexOwnedSourcePatch, type LatexVisualEditOutcome } from "./latexSourc
 import { fragmentCandidate } from "./scientTeXFragment";
 import { traceLive } from "./scientTeXSchedule";
 import { createRangePreparation, prepareFragment } from "./scientTeXPreparation";
-import { parkUnappliedInput, removeRecovery, type LatexVisualRecovery } from "./visualRecovery";
+import {
+  parkUnappliedInput,
+  removeRecovery,
+  type LatexVisualRecovery,
+} from "./scientTeX/visualRecovery";
 import type { ScientTeXRangeEditor } from "./scientTeXRange";
 import type { LatexVisualDocument } from "./latexVisualDocument";
 import { createParagraphPort } from "./scientTeX/paragraph";

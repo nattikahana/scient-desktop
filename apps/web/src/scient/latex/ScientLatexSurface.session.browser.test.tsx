@@ -18,7 +18,7 @@ import { useRef, useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
-import type { LatexProjectVisualEditor } from "./LatexProjectVisualEditor";
+import type { LatexProjectVisualEditor } from "./scientTeX/LatexProjectVisualEditor";
 
 vi.mock("~/scient/analytics/client", () => ({
   useScientAnalyticsView: vi.fn(),
@@ -175,7 +175,7 @@ vi.mock("../documentExport/DocumentExportMenuItems", () => ({
     return null;
   },
 }));
-vi.mock("./LatexProjectVisualEditor", async () => {
+vi.mock("./scientTeX/LatexProjectVisualEditor", async () => {
   const { DocumentReaderControls } = await import("../writing/DocumentReaderControls");
   return {
     // When asked to, draws its reader controls into the header row, as the real editor does.
@@ -298,11 +298,11 @@ import { createMarkdownPersistenceTransport } from "~/scient/markdownEditor/pers
 import { resolveShortcutCommand } from "~/keybindings";
 
 import { heldKeys, recordGesture } from "./equationCheckpoint";
-import { discardHeldKey, readStoredRecovery, restoreHeldKeys } from "./visualRecovery";
+import { discardHeldKey, readStoredRecovery, restoreHeldKeys } from "./scientTeX/visualRecovery";
 import { randomUUID } from "~/lib/utils";
 import { latexDocumentInputs } from "./latexDocumentInputs";
-import { ScientLatexSurface } from "./ScientLatexSurface";
-import { flushVisualDraft, readPersistedVisualDraft } from "./visualDrafts";
+import { ScientLatexSurface } from "./source/ScientLatexSurface";
+import { flushVisualDraft, readPersistedVisualDraft } from "./scientTeX/visualDrafts";
 
 const environmentId = EnvironmentId.make("synthetic-environment");
 const cwd = "/synthetic-workspace";

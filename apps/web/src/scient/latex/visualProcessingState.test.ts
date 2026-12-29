@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
-import { createVisualProcessingState, visualChangeDelta } from "./visualProcessingState";
-import type { VisualChangeInput } from "./visualProcessingProtocol";
+import { createVisualProcessingState, visualChangeDelta } from "./scientTeX/visualProcessingState";
+import type { VisualChangeInput } from "./scientTeX/visualProcessingProtocol";
 
 const source =
   "\\documentclass{article}\n\\begin{document}\nFirst.\n\nMiddle.\n\nLast.\n\\end{document}\n";

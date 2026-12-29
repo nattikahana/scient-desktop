@@ -8,13 +8,13 @@ import {
   parkUnpublishedSource,
   parkVisualFieldDrafts,
   type LatexVisualRecovery,
-} from "../visualRecovery";
-import { readVisualDraftForSource } from "../visualDrafts";
+} from "./visualRecovery";
+import { readVisualDraftForSource } from "./visualDrafts";
 import { projectLatexVisualDocument } from "../latexVisualDocument";
 import type { DocumentSession } from "./useDocumentSession";
 import type { ProjectionAdapter } from "./useProjection";
 import type { Writing } from "./useWriting";
-import type { LatexVisualEditorProps } from "../LatexVisualEditor";
+import type { LatexVisualEditorProps } from "./LatexVisualEditor";
 import { keepSpaceBeforeCaret } from "./useProjection";
 
 function resetHistory(editor: Editor) {

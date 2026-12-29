@@ -1,18 +1,18 @@
-import { shortcutLetter } from "../keyboard/keys";
-import { afterEditorPaint } from "./afterEditorPaint";
-import { SourceSessionHistory } from "./sourceSessionHistory";
-import { LatexResultFileDigests } from "./latexResultFileDigests";
+import { shortcutLetter } from "../../keyboard/keys";
+import { afterEditorPaint } from "../afterEditorPaint";
+import { SourceSessionHistory } from "../sourceSessionHistory";
+import { LatexResultFileDigests } from "../latexResultFileDigests";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { LatexSelect } from "./LatexSelect";
-import { LatexResultsStatus } from "../results/LatexResultsStatus";
+import { LatexSelect } from "../LatexSelect";
+import { LatexResultsStatus } from "../../results/LatexResultsStatus";
 import {
   recordScientAnalyticsInContext,
   scientAnalyticsProductContext,
   useScientAnalyticsView,
 } from "~/scient/analytics/client";
-import type { LatexSourceOwner } from "./latexVisualSelection";
-import type { LatexVisualOpenResult } from "./LatexVisualEditor";
+import type { LatexSourceOwner } from "../latexVisualSelection";
+import type { LatexVisualOpenResult } from "../scientTeX/LatexVisualEditor";
 import type { FilePostRender } from "~/scient/fileSurfaces/StaticTextFileSurface";
 import { SourceCitationActions } from "~/scient/fileSurfaces/SourceCitationActions";
 import { File, Virtualizer } from "@pierre/diffs/react";
@@ -68,7 +68,7 @@ import { LatexVisualSourcePane, type LatexVisualSourceReveal } from "./LatexVisu
 import {
   sourcePositionFromPointerEvent,
   type LatexSourceNavigation,
-} from "./latexSourceNavigation";
+} from "../latexSourceNavigation";
 import { useLatexCitationOpener, useLatexSourceCitationOpen } from "./useLatexCitationOpener";
 import { projectFileCacheKey } from "~/components/files/fileContentRevision";
 import { type DraftId } from "~/composerDraftStore";
@@ -97,37 +97,37 @@ import { ScientTooltip } from "~/scient/presentation/ScientTooltip";
 import { WordFileExportDialog } from "~/scient/wordExport/WordFileExportDialog";
 import { ReferenceCheckDialog } from "~/scient/references/ReferenceCheckDialog";
 
-import { documentBindingChanges } from "./bindingChanges";
-import { EnglishInterfaceScope } from "../bidi/EnglishInterfaceScope";
-import { DockCommandItem } from "../writing/dockChrome";
+import { documentBindingChanges } from "../bindingChanges";
+import { EnglishInterfaceScope } from "../../bidi/EnglishInterfaceScope";
+import { DockCommandItem } from "../../writing/dockChrome";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/components/ui/menu";
 import { PanelTabNewWindowItem } from "~/scient/multiWindow/PanelTabNewWindowItem";
-import { ReaderButton, IfRowHidden, ReaderRowContext } from "../writing/DocumentReaderControls";
-import { DocumentExportMenuItems } from "../documentExport/DocumentExportMenuItems";
-import type { DocumentDownloadActions } from "../documentExport/DocumentDownloadMenu";
-import { applyVisualFileEdit } from "./latexVisualFileEdit";
+import { ReaderButton, IfRowHidden, ReaderRowContext } from "../../writing/DocumentReaderControls";
+import { DocumentExportMenuItems } from "../../documentExport/DocumentExportMenuItems";
+import type { DocumentDownloadActions } from "../../documentExport/DocumentDownloadMenu";
+import { applyVisualFileEdit } from "../latexVisualFileEdit";
 import {
   createLatexEditorSourceSnapshot,
   type LatexEditorSourceSnapshot,
   type LatexVisualEditOutcome,
   type LatexVisualEditRequest,
-} from "./latexSourceEditPlan";
-import { ReaderBarHostContext, type ReaderBarHost } from "../writing/readerBarHost";
-import { useReviewEditor } from "../fileSurfaces/useReviewEditor";
-import { focusSourceCaret } from "../fileSurfaces/scientFileEditorBindings";
-import { loadProjectVisual } from "../fileSurfaces/latexSurfaceImports";
-import { initialPreviewMode, initialSplitPreview } from "./latexPreviewMode";
-import { LatexToolchainSetupCard } from "./LatexToolchainSetupCard";
-import { isActiveLatexInstall } from "./latexToolchainSetupModel";
+} from "../latexSourceEditPlan";
+import { ReaderBarHostContext, type ReaderBarHost } from "../../writing/readerBarHost";
+import { useReviewEditor } from "../../fileSurfaces/useReviewEditor";
+import { focusSourceCaret } from "../../fileSurfaces/scientFileEditorBindings";
+import { loadProjectVisual } from "../../fileSurfaces/latexSurfaceImports";
+import { initialPreviewMode, initialSplitPreview } from "../latexPreviewMode";
+import { LatexToolchainSetupCard } from "../LatexToolchainSetupCard";
+import { isActiveLatexInstall } from "../latexToolchainSetupModel";
 import {
   readLatexBuildStatus,
   requestLatexForwardSync,
   requestLatexInverseSync,
   requestLatexPageAnchors,
-} from "./client";
-import type { LatexBuildPageAnchors } from "./latexPageMarkers";
-import { useLatexDocumentResolution } from "./useLatexDocumentResolution";
-import { LatexDocumentPreparation } from "./latexOpeningPresentation";
+} from "../client";
+import type { LatexBuildPageAnchors } from "../latexPageMarkers";
+import { useLatexDocumentResolution } from "../useLatexDocumentResolution";
+import { LatexDocumentPreparation } from "../latexOpeningPresentation";
 import {
   cancelLatexBuild,
   notifyLatexBindingChange,
@@ -136,7 +136,7 @@ import {
   startWatchingLatexBuild,
   useLatexBuild,
   type LatexBuildTarget,
-} from "./latexBuildStore";
+} from "../latexBuildStore";
 import {
   DEFAULT_LATEX_SPLIT_FRACTION,
   LATEX_PREVIEW_MODE_LABELS,
@@ -157,27 +157,27 @@ import {
   type LatexViewerState,
   type ScientLatexPreviewMode,
   type ScientLatexSplitPreview,
-} from "./scientLatexSurfaceModel";
+} from "../scientLatexSurfaceModel";
 import { useLatexSourceRecovery } from "./useLatexSourceRecovery";
-import { RecoveryOffer } from "./scientTeX/RecoveryOffer";
-import { useLatexSourceIdentity } from "./visualPdfPublication";
-import { prepareLatexDocument } from "./prepareLatexDocument";
-import { latexDocumentInputs, type LatexInputState } from "./latexDocumentInputs";
-import type { FinishLatexEditing, LatexBackgroundCommit } from "./LatexVisualEditor";
-import { useLatexAutoBuild } from "./useLatexAutoBuild";
+import { RecoveryOffer } from "../scientTeX/RecoveryOffer";
+import { useLatexSourceIdentity } from "../visualPdfPublication";
+import { prepareLatexDocument } from "../prepareLatexDocument";
+import { latexDocumentInputs, type LatexInputState } from "../latexDocumentInputs";
+import type { FinishLatexEditing, LatexBackgroundCommit } from "../scientTeX/LatexVisualEditor";
+import { useLatexAutoBuild } from "../useLatexAutoBuild";
 import {
   DEFAULT_LATEX_COMPILATION,
   LATEX_COMPILATION_STORAGE_KEY,
   normalizeLatexCompilation,
-} from "./latexCompilation";
-import { observeLatexHeaderFit } from "./observeLatexHeaderFit";
-import { LatexCompilerMenu } from "./LatexCompilerControl";
-import { changeLatexDocumentCompiler } from "./changeLatexDocumentCompiler";
+} from "../latexCompilation";
+import { observeLatexHeaderFit } from "../observeLatexHeaderFit";
+import { LatexCompilerMenu } from "../LatexCompilerControl";
+import { changeLatexDocumentCompiler } from "../changeLatexDocumentCompiler";
 import { useLatexDocumentCompiler } from "./useLatexDocumentCompiler";
-import { settleAfter } from "../sources/settleAfter";
-import { isLatexCompilerUnavailable, type LatexCompilerChoice } from "./latexCompiler";
+import { settleAfter } from "../../sources/settleAfter";
+import { isLatexCompilerUnavailable, type LatexCompilerChoice } from "../latexCompiler";
 
-import "./scient-latex.css";
+import "../scient-latex.css";
 
 export interface LatexFileProtection {
   readonly key: string;

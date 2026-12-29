@@ -1,5 +1,5 @@
-import { applyLatexVisualDocumentChange, compileScientTeX } from "./latexVisualDocument";
-import { bibliographyChoices, documentReferenceChoices } from "./latexAuthoringModel";
+import { applyLatexVisualDocumentChange, compileScientTeX } from "../latexVisualDocument";
+import { bibliographyChoices, documentReferenceChoices } from "../latexAuthoringModel";
 import {
   visualChangeReply,
   type VisualProcessingRequest,

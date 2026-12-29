@@ -1,3 +1,4 @@
+import { SessionContent, SessionSlot } from "./SessionSlot";
 import { ProtectedInline } from "../LatexSourcePiece";
 import { NodeSelection } from "@tiptap/pm/state";
 import { type NodeViewProps } from "@tiptap/react";
@@ -69,33 +70,35 @@ export function LatexSourcePieceView({
     return () => element?.removeEventListener(LATEX_SOURCE_PIECE_EDIT_EVENT, edit);
   }, []);
   return (
-    <ProtectedInline
-      id={id}
-      chip={chip}
-      preview={preview}
-      selected={selected}
-      drawingTable={node.attrs.linkText === "drawing-table"}
-      select={() => {
-        if (
-          !editor.isDestroyed &&
-          typeof position === "number" &&
-          !selected &&
-          editor.state.doc.nodeAt(position) === node
-        )
-          editor.view.dispatch(
-            editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, position)),
-          );
-      }}
-      edit={openSource}
-      reveal={(requested) => {
-        if (
-          requested === id &&
-          typeof position === "number" &&
-          !editor.isDestroyed &&
-          editor.state.doc.nodeAt(position) === node
-        )
-          pieces?.reveal(position, raw);
-      }}
-    />
+    <SessionContent value={[preview]}>
+      <ProtectedInline
+        id={id}
+        chip={chip}
+        preview={preview ? <SessionSlot /> : undefined}
+        selected={selected}
+        drawingTable={node.attrs.linkText === "drawing-table"}
+        select={() => {
+          if (
+            !editor.isDestroyed &&
+            typeof position === "number" &&
+            !selected &&
+            editor.state.doc.nodeAt(position) === node
+          )
+            editor.view.dispatch(
+              editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, position)),
+            );
+        }}
+        edit={openSource}
+        reveal={(requested) => {
+          if (
+            requested === id &&
+            typeof position === "number" &&
+            !editor.isDestroyed &&
+            editor.state.doc.nodeAt(position) === node
+          )
+            pieces?.reveal(position, raw);
+        }}
+      />
+    </SessionContent>
   );
 }

@@ -4,7 +4,7 @@ import { useRef } from "react";
 import { EditorState, NodeSelection } from "@tiptap/pm/state";
 import { type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { LatexSourceEdit } from "../latexSourceEditPlan";
-import { visualDocumentJson } from "../visualDocumentJson";
+import { visualDocumentJson } from "./visualDocumentJson";
 import {
   latexBlockTarget,
   latexBlockUnwrapEdit,

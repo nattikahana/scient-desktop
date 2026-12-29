@@ -1,3 +1,4 @@
+import { editorOwner } from "./scientTeX/editorOwner";
 import "../../index.css";
 import {
   render as _fixtureRender,
@@ -6,7 +7,6 @@ import {
   act,
 } from "../../../test/render";
 import { waitForTestReceipt } from "../../../test/receipt";
-import type { Editor } from "@tiptap/core";
 import { useImperativeHandle, type Ref } from "react";
 
 import { describe, expect, it, vi, type TestContext } from "vite-plus/test";
@@ -22,21 +22,25 @@ vi.mock("./scientTeX/LatexMathField", () => ({
   },
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
-vi.mock("./visualTyping", async (original) => {
-  const actual = await original<typeof import("./visualTyping")>();
+vi.mock("./scientTeX/visualTyping", async (original) => {
+  const actual = await original<typeof import("./scientTeX/visualTyping")>();
   return { ...actual, rebindVisualTypingContent: vi.fn(actual.rebindVisualTypingContent) };
 });
 import { indexedDbDocumentInputs } from "../markdownEditor/persistence/documentInputCheckpoint";
-import { LatexVisualEditor, type LatexBackgroundCommit } from "./LatexVisualEditor";
+import { LatexVisualEditor, type LatexBackgroundCommit } from "./scientTeX/LatexVisualEditor";
 import {
   createLatexVisualTestOwner,
   readMountedLatexVisualTestEditor,
   stubLatexReadingFonts,
   type LatexVisualTestOwner,
 } from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
-import { clearTypingDraft, readTypingDraft, rebindVisualTypingContent } from "./visualTyping";
-import { readStoredRecovery } from "./visualRecovery";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
+import {
+  clearTypingDraft,
+  readTypingDraft,
+  rebindVisualTypingContent,
+} from "./scientTeX/visualTyping";
+import { readStoredRecovery } from "./scientTeX/visualRecovery";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 const KEY = "pending-field-source-owner";
@@ -126,7 +130,7 @@ describe("pending fields across outside document changes", () => {
       await vi.advanceTimersByTimeAsync(ms);
     });
   const editor = (_fixture: _Fixture) =>
-    (_fixture.container.querySelector(".ProseMirror") as HTMLElement & { editor: Editor }).editor;
+    editorOwner(_fixture.container.querySelector(".ProseMirror"))!;
   const field = (_fixture: _Fixture) =>
     _fixture.container.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="Scientific statement title"]',
@@ -184,7 +188,7 @@ describe("pending fields across outside document changes", () => {
     const fields = [0, 1].map((column) =>
       _fixture.container.querySelector<HTMLElement>(`[data-table-cell="0-${column}"]`)!,
     );
-    const inner = fields.map((element) => (element as HTMLElement & { editor: Editor }).editor);
+    const inner = fields.map((element) => editorOwner(element)!);
     expect(inner.map((cell) => cell.state.doc.textContent)).toEqual(["Alpha", "Text "]);
     expect(readStoredRecovery(KEY)?.text).toMatch(/^Restored [01]$/u);
     expect(writes).not.toHaveBeenCalled();

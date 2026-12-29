@@ -9,9 +9,9 @@ import {
   type LatexEditorSourceSnapshot,
   type LatexVisualEditOutcome,
 } from "../latexSourceEditPlan";
-import { visualDocumentJson } from "../visualDocumentJson";
-import { latexEditsAccepted } from "../latexEditTracker";
-import { rebindVisualTypingContent, reconcileVisualPendingContent } from "../visualTyping";
+import { visualDocumentJson } from "./visualDocumentJson";
+import { latexEditsAccepted } from "./latexEditTracker";
+import { rebindVisualTypingContent, reconcileVisualPendingContent } from "./visualTyping";
 import { latexProjectionSelection } from "../latexProjectionSelection";
 import { latexNestedLiftContent } from "../latexKeyboardLift";
 import { LATEX_PROJECTION_METADATA_REPAIR } from "../useLatexVisualSearch";

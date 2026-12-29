@@ -1,7 +1,7 @@
 import { Schema } from "@tiptap/pm/model";
 import { EditorState, type Transaction } from "@tiptap/pm/state";
 import { expect, it } from "vite-plus/test";
-import { latexEditsAccepted, latexEditsAfter } from "./latexEditTracker";
+import { latexEditsAccepted, latexEditsAfter } from "./scientTeX/latexEditTracker";
 import { latexVisualPrintsAlike, projectLatexVisualDocument } from "./latexVisualDocument";
 import { compileScientTeXEdit } from "./scientTeXCompiler";
 import { documentTree } from "./scientTeXDocument";

@@ -112,7 +112,7 @@ vi.mock("./latexProjectVisual", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./latexProjectVisual")>();
   return { ...actual, assembleVisualProject: vi.fn(actual.assembleVisualProject) };
 });
-vi.mock("./LatexVisualEditor", () => ({
+vi.mock("./scientTeX/LatexVisualEditor", () => ({
   LatexVisualEditor: (props: NonNullable<typeof visual.props>) => {
     visual.props = props;
     return null;
@@ -127,16 +127,20 @@ import { createMarkdownPersistenceTransport } from "~/scient/markdownEditor/pers
 
 import { assembleVisualProject } from "./latexProjectVisual";
 import { bibliographyChangePublished } from "./latexBibliographyModel";
-import { LatexProjectVisualEditor } from "./LatexProjectVisualEditor";
+import { LatexProjectVisualEditor } from "./scientTeX/LatexProjectVisualEditor";
 import { applyVisualFileEdit } from "./latexVisualFileEdit";
 import { latexBlockReplacement } from "./latexBlockConversion";
-import type { LatexVisualEditorProps } from "./LatexVisualEditor";
+import type { LatexVisualEditorProps } from "./scientTeX/LatexVisualEditor";
 import { chapterEdges, tex, addPackage } from "./latexOwnership.testkit";
 import { project, walk } from "./latexVisualDocument.testkit";
 import { applyLatexVisualDocumentChange } from "./latexVisualDocument";
-import { clearVisualDraft, flushVisualDraft, readPersistedVisualDraft } from "./visualDrafts";
-import { useLatexSourceRecovery } from "./useLatexSourceRecovery";
-import { canApplyRecovery, readStartupRecovery } from "./visualRecovery";
+import {
+  clearVisualDraft,
+  flushVisualDraft,
+  readPersistedVisualDraft,
+} from "./scientTeX/visualDrafts";
+import { useLatexSourceRecovery } from "./source/useLatexSourceRecovery";
+import { canApplyRecovery, readStartupRecovery } from "./scientTeX/visualRecovery";
 
 const environmentId = EnvironmentId.make("project-retirement");
 const path = "main.tex";

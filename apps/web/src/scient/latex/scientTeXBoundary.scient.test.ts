@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- inspect the actual renderer sources.
 import * as NodeFS from "node:fs";
-import { parseSync } from "vite-plus";
+import { parseSync, Visitor } from "vite-plus";
 import { expect, it } from "vite-plus/test";
 
 const root = new URL("./", import.meta.url);
@@ -118,10 +118,10 @@ function checkLocalDependencies(name: string, seen: Set<string>, via: string[] =
   );
   for (const request of [...imports, ...exports]) {
     if (!request || request.endsWith(".css")) continue;
-    if (!request.startsWith(".") && !request.startsWith("~/scient/latex/")) continue;
+    if (!request.startsWith(".") && !request.startsWith("~/")) continue;
     const resolved = request.startsWith(".")
       ? new URL(request, new URL(name, root))
-      : new URL(request.slice("~/scient/latex/".length), root);
+      : new URL(request.slice(2), new URL("../../", root));
     if (!resolved.href.startsWith(root.href)) continue;
     const local = resolved.href.slice(root.href.length);
     const target = [
@@ -221,7 +221,7 @@ it("keeps object controls and previews independent of editor nodes and document 
 it("keeps pagination, insertion, settings, recovery and search controls free of document reads, including through helpers", () => {
   const seen = new Set<string>();
   for (const name of [
-    "latexPagedPresentation.ts",
+    "scientTeX/latexPagedPresentation.ts",
     "LatexBibliographyDialog.tsx",
     "LatexFigureInsertDialog.tsx",
     "LatexCitationControls.tsx",
@@ -266,24 +266,16 @@ it("isolates title, bibliography, drawing and selection views from document adap
   }
 });
 
-// The project, document, Source and workspace hosts are tracked individually below.
-// Discover every other presentation entry, including newly introduced helpers.
-it("checks every standalone presentation component and its local dependencies", () => {
+// The session mounts VisualWorkspace and ProjectOpening. No public component
+// may go back through a local helper to acquire the session or an editor.
+it("checks every presentation component and its local dependencies", () => {
   const seen = new Set<string>();
-  const hosts = new Set([
-    "LatexProjectVisualEditor.tsx",
-    "LatexVisualEditor.tsx",
-    "LatexVisualSourcePane.tsx",
-    "ScientLatexSurface.tsx",
-  ]);
   for (const name of NodeFS.readdirSync(root)) {
-    if (
-      !name.endsWith(".tsx") ||
-      /\.(?:test|bench|fixture|testkit)\./u.test(name) ||
-      hosts.has(name)
-    )
-      continue;
+    if (!name.endsWith(".tsx") || /\.(?:test|bench|fixture|testkit)\./u.test(name)) continue;
     checkLocalDependencies(name, seen);
+  }
+  for (const name of ["VisualWorkspace.tsx", "ProjectOpening.tsx", "VisualPaper.tsx"]) {
+    expect(seen.has(name), name).toBe(true);
   }
   for (const name of seen) {
     const text = read(name);
@@ -299,19 +291,18 @@ it("checks every standalone presentation component and its local dependencies", 
   }
 });
 
-// Legacy code still shares source-bearing nodes. Ratchet direct dependencies
-// and reads per file until each of these consumers moves to the strict check.
-const legacy =
+// Also audit non-component entry points, including standalone hooks.
+const presentation =
   /(?:\.tsx$|^(?:latexPaged|latexClipboard|latexEditTracker|latexMathFieldEdit|latexCompletionMenu|mathReading|scientificStatementNodeView|scientTeX(?:Desktop|PagedInput)|visual(?:Processing|Recovery|Typing|DocumentJson|Drafts)|useLatex).*\.ts$)/u;
 const privateModule =
   /(?:[Ss]ource(?!s\/)|latex(?:Project|VisualDocument|DocumentMacros|TableAuthoring|Graphics)|scientTeX(?!\/view)|scient-document|visual(?:Recovery|Processing|Typing))/u;
 const reads =
-  /\\\\[A-Za-z]+|\.(?:source|raw|tex|setupSource|rootSource|lockedSource|sourceNode|preamble|editorSnapshot|readLiveProject)\b/gu;
+  /\\\\[A-Za-z]+|\.(?:attrs|source|raw|tex|setupSource|rootSource|lockedSource|sourceNode|preamble|editorSnapshot|readLiveProject)\b/gu;
 
-it("records the remaining direct source dependencies in Visual", () => {
+it("allows no source dependencies in Visual", () => {
   const exceptions: string[] = [];
   for (const name of NodeFS.readdirSync(root).sort()) {
-    if (!legacy.test(name) || /\.(?:test|bench|fixture|testkit)\./u.test(name)) continue;
+    if (!presentation.test(name) || /\.(?:test|bench|fixture|testkit)\./u.test(name)) continue;
     const text = read(name);
     const { staticImports, staticExports, dynamicImports } = inspect(name, text);
     const dependencies = staticImports.flatMap(({ moduleRequest, entries }) => {
@@ -337,11 +328,11 @@ it("records the remaining direct source dependencies in Visual", () => {
     const evidence = [...dependencies, ...uses].sort();
     if (evidence.length) exceptions.push(name + " " + evidence.join(" "));
   }
-  expect(exceptions.join("\n")).toMatchSnapshot();
+  expect(exceptions).toEqual([]);
 });
 
 it("keeps document source, revision checks and history inside the ScientTeX session", () => {
-  const editor = read("LatexVisualEditor.tsx");
+  const editor = read("scientTeX/LatexVisualEditor.tsx");
   const start = editor.indexOf("function LatexVisualEditorReady(");
   expect(start).toBeGreaterThan(0);
   const host = editor.slice(start);
@@ -351,4 +342,61 @@ it("keeps document source, revision checks and history inside the ScientTeX sess
   expect(host).not.toMatch(
     /\bprops\.(?:source|sourceSnapshot|initialProjection|resolveSourceOwner|readLiveProject|onEdit|onDocumentChange|sourceOwner|sourceSession|confirmedReferenceSource)\b/u,
   );
+});
+
+// The view's own import graph cannot see props passed by an adapter.
+// Inspect nested elements as well (a preview can itself carry an editor).
+function viewPayloads(file: string, text: string) {
+  const { module, program } = parseSync(file, text);
+  const components = new Set(
+    module.staticImports
+      .filter(
+        ({ moduleRequest }) =>
+          moduleRequest.value.startsWith("../") &&
+          NodeFS.existsSync(new URL(moduleRequest.value.slice(3) + ".tsx", root)),
+      )
+      .flatMap(({ entries }) => entries.map((entry) => entry.localName.value))
+      .filter((name) => !name.endsWith("Context")),
+  );
+  const scope: string[] = [];
+  const violations: string[] = [];
+  new Visitor({
+    JSXElement(element) {
+      const opening = element.openingElement;
+      const tag = opening.name.type === "JSXIdentifier" ? opening.name.name : "";
+      scope.push(components.has(tag) ? tag : "");
+      const view = scope.find(Boolean);
+      if (!view) return;
+      for (const attr of opening.attributes) {
+        if (attr.type !== "JSXAttribute" || attr.name.type !== "JSXIdentifier") continue;
+        const name = attr.name.name;
+        if (
+          /^(?:editor|owner|node|raw|source|meta|rootSource|sourceId|setupSource|fileRevision|preamble)$/u.test(
+            name,
+          ) ||
+          /^\{\s*(?:node|editor|props|node\.attrs)\s*\}$/u.test(
+            attr.value ? text.slice(attr.value.start, attr.value.end) : "",
+          )
+        )
+          violations.push([view, tag, name].join("."));
+      }
+    },
+    "JSXElement:exit"() {
+      scope.pop();
+    },
+  }).visit(program);
+  return violations;
+}
+
+it("does not hand editor objects or raw previews to the view through JSX", () => {
+  const example =
+    'import { VisualPaper } from "../VisualPaper"; const el=<VisualPaper drag={node}><Child source={text}/></VisualPaper>';
+  expect(viewPayloads("example.tsx", example)).toEqual([
+    "VisualPaper.VisualPaper.drag",
+    "VisualPaper.Child.source",
+  ]);
+  for (const name of NodeFS.readdirSync(new URL("scientTeX/", root))) {
+    if (!name.endsWith(".tsx") || name.includes(".test.")) continue;
+    expect(viewPayloads(name, read("scientTeX/" + name)), name).toEqual([]);
+  }
 });

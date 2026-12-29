@@ -2,26 +2,27 @@ import { useRef, useState } from "react";
 import { useGT } from "gt-react";
 
 /** Only simple relative widths have an unambiguous drag scale. Commit
- * once on release and cancel when the source object or layout changed. */
+ * once on release and cancel when the figure or layout changed. */
 export function LatexFigureWidthHandle(props: {
   selected: boolean;
-  width: string;
+  resize: { percent: number; commit: (percent: number) => void } | null;
   alignment: string;
   above: boolean;
-  owner: object;
-  commit: (width: string) => void;
 }) {
   const gt = useGT();
-  const drag = useRef<{ id: number; x: number; scale: number; owner: object } | null>(null);
+  const drag = useRef<{
+    id: number;
+    x: number;
+    scale: number;
+    apply: (percent: number) => void;
+  } | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
-  const match = /^(\d*\.?\d+)(\\(?:textwidth|linewidth|columnwidth))$/u.exec(props.width);
-  if (!match) return null;
-  const value = Number(match[1]) * 100;
-  if (value < 5 || value > 100) return null;
+  if (!props.resize) return null;
+  const { percent: value, commit } = props.resize;
   const scale = props.alignment === "center" ? 2 : props.alignment === "right" ? -1 : 1;
   const clamp = (v: number) => Math.min(100, Math.max(5, Math.round(v)));
   const apply = (v: number) => {
-    if (Math.abs(v - value) > 0.001) props.commit(String(v / 100) + match[2]);
+    if (Math.abs(v - value) > 0.001) commit(v);
   };
   const cancel = () => {
     drag.current = null;
@@ -57,7 +58,8 @@ export function LatexFigureWidthHandle(props: {
           id: event.pointerId,
           x: event.clientX,
           scale: (scale * 100) / width,
-          owner: props.owner,
+          // Keep the original document action so a stale drag cannot change a replacement figure.
+          apply,
         };
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
@@ -71,12 +73,8 @@ export function LatexFigureWidthHandle(props: {
         if (start?.id !== event.pointerId) return;
         cancel();
         const width = event.currentTarget.parentElement!.getBoundingClientRect().width;
-        if (
-          start.owner === props.owner &&
-          start.scale === (scale * 100) / width &&
-          start.x !== event.clientX
-        )
-          apply(clamp(value + (event.clientX - start.x) * start.scale));
+        if (start.scale === (scale * 100) / width && start.x !== event.clientX)
+          start.apply(clamp(value + (event.clientX - start.x) * start.scale));
       }}
       onLostPointerCapture={cancel}
       onPointerCancel={cancel}

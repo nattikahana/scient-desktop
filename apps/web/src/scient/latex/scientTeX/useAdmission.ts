@@ -10,9 +10,9 @@ import {
   type LatexSourceHistory,
 } from "../LatexSourceStep";
 import { traceLive } from "../scientTeXSchedule";
-import { RangeStep } from "../scientTeXDesktop";
+import { RangeStep } from "./scientTeXDesktop";
 import { projectRangeParagraph } from "../scientTeXProjection";
-import { visualDocumentJson } from "../visualDocumentJson";
+import { visualDocumentJson } from "./visualDocumentJson";
 import {
   latexEditedContent,
   latexEditsAccepted,
@@ -20,8 +20,8 @@ import {
   latexEditsQueued,
   trackLatexFieldHistory,
   latexQueuedEditsAfter,
-} from "../latexEditTracker";
-import { isSourceOwnedTyping } from "../visualTyping";
+} from "./latexEditTracker";
+import { isSourceOwnedTyping } from "./visualTyping";
 import { latexItemOpenersKept } from "../latexItemOwners";
 import { retainParagraphLabels } from "../latexListLabels";
 import {

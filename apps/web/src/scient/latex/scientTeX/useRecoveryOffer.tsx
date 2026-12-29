@@ -5,8 +5,8 @@ import { useRef } from "react";
 import { Slice } from "@tiptap/pm/model";
 import { closeHistory } from "@tiptap/pm/history";
 import { LatexSourceStep } from "../LatexSourceStep";
-import { heldIdentity, discardHeldKey } from "../visualRecovery";
-import { prepareVisualTypingRecovery } from "../visualTypingJournal";
+import { heldIdentity, discardHeldKey } from "./visualRecovery";
+import { prepareVisualTypingRecovery } from "./visualTypingJournal";
 import { RecoveryOffer } from "./RecoveryOffer";
 import {
   canApplyRecovery,
@@ -15,7 +15,7 @@ import {
   readStoredRecovery,
   removeRecovery,
   type LatexVisualRecovery,
-} from "../visualRecovery";
+} from "./visualRecovery";
 import { latexRecoveryEdit } from "../latexRecoveryEdit";
 import { projectLatexVisualDocument, latexSourceEditKeepsLocks } from "../latexVisualDocument";
 import type { DocumentSession } from "./useDocumentSession";

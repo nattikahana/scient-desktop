@@ -3,16 +3,16 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useRef, type MouseEvent, type PointerEvent } from "react";
 
-import { sourceOffset } from "../math/input/sourceAdapter";
-import { openCitation } from "../sources/citationNavigation";
-import { resolveCitationEntries } from "../sources/citationNavigationModel";
-import { useLibraryVersionStore } from "../sources/librarySourceRequest";
-import { useLibraryCitations } from "../sources/useLibraryCitations";
+import { sourceOffset } from "../../math/input/sourceAdapter";
+import { openCitation } from "../../sources/citationNavigation";
+import { resolveCitationEntries } from "../../sources/citationNavigationModel";
+import { useLibraryVersionStore } from "../../sources/librarySourceRequest";
+import { useLibraryCitations } from "../../sources/useLibraryCitations";
 import {
   isCitationOpenClick,
   latexSourceCitationAt,
   type LatexSourceCitation,
-} from "./latexCitationOpen";
+} from "../latexCitationOpen";
 
 export interface LatexCitationOpener {
   /** Whether a click on these items would open a Library source, so it should not edit. */

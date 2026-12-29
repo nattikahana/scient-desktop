@@ -1,6 +1,6 @@
 import type { Slice } from "@tiptap/pm/model";
 import type { EditorView } from "@tiptap/pm/view";
-import { latexPastedLinksHtml } from "./latexClipboard";
+import { latexPastedLinksHtml } from "./scientTeX/latexClipboard";
 import { latexPastedTableSlice } from "./latexPastedTables";
 
 /** Written only by Visual's own copy: every other editor's HTML, ProseMirror's too, is foreign. */

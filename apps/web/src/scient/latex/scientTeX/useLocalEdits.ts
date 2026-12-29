@@ -9,9 +9,9 @@ import { type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { registerLatexSourcePieceApply } from "../latexSourcePieces";
 import { examAnswerReplacement } from "../latexExamBody";
 import { preserveLatexCaret } from "../latexObjectCaret";
-import { parkUnappliedInput, readStoredRecovery, removeRecovery } from "../visualRecovery";
+import { parkUnappliedInput, readStoredRecovery, removeRecovery } from "./visualRecovery";
 import { isLatexSmallPiece } from "../latexLockedPieces";
-import { flushVisualDraft } from "../visualDrafts";
+import { flushVisualDraft } from "./visualDrafts";
 import {
   latexVisualBlockSourceEdit,
   latexSourcePieceEdit,

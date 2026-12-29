@@ -5,7 +5,7 @@ import {
   isRecoveryUnstored,
   readStartupRecovery,
   type LatexVisualRecovery,
-} from "../visualRecovery";
+} from "./visualRecovery";
 import type { DocumentSession } from "./useDocumentSession";
 import type { SessionProps } from "./editorSession";
 

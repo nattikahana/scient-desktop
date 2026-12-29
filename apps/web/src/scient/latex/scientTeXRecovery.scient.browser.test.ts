@@ -8,7 +8,7 @@ import {
   readStartupRecovery,
   readStoredRecovery,
   removeRecovery,
-} from "./visualRecovery";
+} from "./scientTeX/visualRecovery";
 
 it("recovers only the latest pending text across a stale write, without replacing the source", () => {
   const f = rangeFixture("Twin.\r\n\r\nTwin.");

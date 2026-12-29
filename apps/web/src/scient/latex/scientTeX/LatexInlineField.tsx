@@ -1,3 +1,4 @@
+import { claimEditor } from "./editorOwner";
 import { shortcutLetter } from "../../keyboard/keys";
 import { fieldNavigation } from "../latexFieldNavigation";
 import { createPortal } from "react-dom";
@@ -43,8 +44,8 @@ import {
   type LatexEditTracker,
   type LatexFieldHistory,
   latexFieldSelection,
-} from "../latexEditTracker";
-import { isSourceOwnedTyping } from "../visualTyping";
+} from "./latexEditTracker";
+import { isSourceOwnedTyping } from "./visualTyping";
 import { LatexStructuredSelection } from "../latexStructuredSelection";
 import { latexAdmittedHtml, latexPastedTables } from "../latexPasteAdmission";
 import { useLatexActionNotice } from "../latexObjectAuthoring";
@@ -426,6 +427,7 @@ export function LatexInlineField(props: {
       });
   });
   const editor = useEditor({
+    onMount: claimEditor,
     shouldRerenderOnTransaction: false,
     extensions: [
       LatexFocusNow,

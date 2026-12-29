@@ -30,10 +30,10 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 vi.mock("../sources/client", () => ({ readScientSources: mocks.readScientSources }));
 
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { readStoredRecovery } from "./visualRecovery";
-import { clearVisualDraft } from "./visualDrafts";
+import { readStoredRecovery } from "./scientTeX/visualRecovery";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
 import "./scient-latex.css";
 
 const KEY = "browser-source-piece-draft";

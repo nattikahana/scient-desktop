@@ -4,15 +4,15 @@ import { useGT } from "gt-react";
 import { useEffect } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { processVisualDocument } from "../visualProcessing";
-import { latexEditedContent } from "../latexEditTracker";
+import { processVisualDocument } from "./visualProcessing";
+import { latexEditedContent } from "./latexEditTracker";
 import { latexBlockOrigins } from "../latexBlockOrigins";
-import { flushVisualDraft } from "../visualDrafts";
+import { flushVisualDraft } from "./visualDrafts";
 import { parseStructuredMathEnvironment } from "../latexVisualDocument";
 import type { DocumentSession } from "./useDocumentSession";
 import type { ProjectionAdapter } from "./useProjection";
 import type { Writing } from "./useWriting";
-import type { LatexVisualEditorProps } from "../LatexVisualEditor";
+import type { LatexVisualEditorProps } from "./LatexVisualEditor";
 
 export function useTypingQueue(
   session: DocumentSession,

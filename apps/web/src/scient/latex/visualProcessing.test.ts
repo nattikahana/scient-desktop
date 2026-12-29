@@ -1,11 +1,11 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { processVisualDocument } from "./visualProcessing";
+import { processVisualDocument } from "./scientTeX/visualProcessing";
 import {
   visualChangeReply,
   type VisualChangeInput,
   type VisualProcessingReply,
   type VisualProcessingRequest,
-} from "./visualProcessingProtocol";
+} from "./scientTeX/visualProcessingProtocol";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
 const workers: ProcessingWorker[] = [];

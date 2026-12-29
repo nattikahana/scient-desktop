@@ -61,7 +61,7 @@ import {
   mathFieldKeptFrom,
   type MathFieldInput,
   type MathFieldKept,
-} from "../latexMathFieldEdit";
+} from "./latexMathFieldEdit";
 import { mathFieldTopIsDisplay, mathInputPlace } from "../mathFieldInputPlace";
 import {
   latexSelectionCommand,

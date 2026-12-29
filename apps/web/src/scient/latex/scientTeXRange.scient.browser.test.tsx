@@ -4,17 +4,21 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
 import { render } from "../../../test/render";
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import { readMountedLatexVisualTestEditor } from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
-import { clearTypingDraft } from "./visualTyping";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
+import { clearTypingDraft } from "./scientTeX/visualTyping";
 import { createPageWindow } from "./latexPageWindow";
 import { rangeFixture } from "./scientTeXRangeFixture";
 
 it("mounts only the destination paragraph and types, undoes and redoes there", async () => {
   const f = rangeFixture("Twin.\r\n\r\n".repeat(971) + "Twin.");
   const keys = new Set<string>();
-  let published = 0;
+  const events: string[] = [];
+  const mark = (name: string) => {
+    events.push(name);
+    performance.mark("range-" + name);
+  };
   const first = f.open(0)!;
   // Fixed geometry isolates switching ranges from pagination and font measurement.
   const perPage = 32;
@@ -46,7 +50,7 @@ it("mounts only the destination paragraph and types, undoes and redoes there", a
         onEdit={(request) => {
           const outcome = range.commit(request);
           if (outcome.accepted) {
-            published = performance.now();
+            mark("published");
             setSnapshot(outcome.snapshot);
           }
           return outcome;
@@ -94,9 +98,9 @@ it("mounts only the destination paragraph and types, undoes and redoes there", a
   try {
     await using screen = await render(<Harness />, { container, router: false });
     const mounted = () => readMountedLatexVisualTestEditor(screen.container);
-    await expect.poll(mounted, { timeout: 15000 }).toBeTruthy();
+    await expect.poll(mounted).toBeTruthy();
     const start = mounted()!;
-    const jump = performance.now();
+    mark("jump");
     const scroll = container.querySelector<HTMLElement>("[data-scroll]")!;
     scroll.scrollTop = sheets[29]!.top;
     const row = () => scroll.querySelector<HTMLButtonElement>('[data-block="' + destination + '"]');
@@ -108,28 +112,34 @@ it("mounts only the destination paragraph and types, undoes and redoes there", a
     expect(editor.state.doc.childCount).toBe(1);
     editor.view.focus();
     editor.commands.setTextSelection(3);
-    const ready = performance.now();
-    let keydown = 0;
-    let updated = 0;
+    mark("ready");
     editor.view.dom.addEventListener(
       "keydown",
       () => {
-        keydown = performance.now();
+        mark("keydown");
       },
       { once: true, capture: true },
     );
     editor.once("update", () => {
-      updated = performance.now();
+      mark("updated");
     });
     await userEvent.keyboard("x");
     await expect.poll(() => f.read().document.source, { interval: 5 }).toBe(changed);
-    expect(keydown).toBeGreaterThan(0);
-    expect(updated).toBeGreaterThanOrEqual(keydown);
+    expect(events).toContain("keydown");
+    expect(events.indexOf("updated")).toBeGreaterThan(events.indexOf("keydown"));
+    expect(events.indexOf("published")).toBeGreaterThan(events.indexOf("keydown"));
     expect(editor.state.doc.textContent).toBe("Twxin.");
+    // Timings are diagnostic only. Assert event ordering independently of machine load.
+    const elapsed = (from: string, to: string) => {
+      const name = "range-" + from + "-" + to;
+      const measure = performance.measure(name, "range-" + from, "range-" + to);
+      performance.clearMeasures(name);
+      return measure.duration;
+    };
     console.info("Range timings (ms)", {
-      jumpToReady: ready - jump,
-      keyToEditorUpdate: updated - keydown,
-      keyToOwner: published - keydown,
+      jumpToReady: elapsed("jump", "ready"),
+      keyToEditorUpdate: elapsed("keydown", "updated"),
+      keyToOwner: elapsed("keydown", "published"),
     });
     expect(editor.commands.undo()).toBe(true);
     await expect.poll(() => f.read().document.source).toBe(f.initial);
@@ -154,10 +164,11 @@ it("mounts only the destination paragraph and types, undoes and redoes there", a
     expect(f.writes).toHaveLength(4);
     expect(f.index.entries.filter((e) => e.materialized)).toHaveLength(3);
   } finally {
+    for (const name of events) performance.clearMarks("range-" + name);
     for (const key of keys) {
       clearVisualDraft(key);
       clearTypingDraft(key);
     }
     container.remove();
   }
-}, 30000);
+});

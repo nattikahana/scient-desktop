@@ -3,7 +3,7 @@ import { Schema } from "@tiptap/pm/model";
 import { EditorState, type Plugin } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { expect, it } from "vite-plus/test";
-import { LatexPagedPresentation, latexPagedKey } from "./latexPagedPresentation";
+import { LatexPagedPresentation, latexPagedKey } from "./scientTeX/latexPagedPresentation";
 
 it("planned negative offsets map only to retained paragraphs", () => {
   const schema = new Schema({

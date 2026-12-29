@@ -5,7 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { isMacKeyboard } from "../keyboard/keys";
 import { userEvent } from "vitest/browser";
 import { render } from "../../../test/render";
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import {
   holdLatexReadingFonts,
   readMountedLatexVisualTestEditor,

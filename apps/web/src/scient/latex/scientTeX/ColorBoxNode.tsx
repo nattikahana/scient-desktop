@@ -1,3 +1,4 @@
+import { SessionContent, SessionSlot } from "./SessionSlot";
 import { LatexColorBoxView } from "../LatexColorBoxView";
 import { LatexProsePreview } from "./ProseField";
 import { useContext, useRef, useState, type CSSProperties } from "react";
@@ -53,99 +54,111 @@ export function ColorBoxNode({
     if (typeof at === "number") enterLatexObjectBody(editor.view, at);
   };
   return (
-    <LatexColorBoxView
-      root={root}
-      breakable={layout.breakable}
-      split={node.firstChild?.attrs.layout?.kind === "boxRegion"}
-      boldTitle={layout.boldTitle}
-      style={
-        {
-          "--scient-box-background": latexColorCss(layout.colback),
-          "--scient-box-frame": latexColorCss(layout.colframe),
-          "--scient-box-title": latexColorCss(layout.coltitle),
-          "--scient-box-padding": layout.padding,
-          borderWidth: layout.frameHidden && !layout.borderColor ? "0px" : layout.borderWidth,
-          borderStyle: layout.borderStyle,
-          ...(layout.borderSide === "west"
-            ? { borderTopWidth: 0, borderRightWidth: 0, borderBottomWidth: 0 }
-            : {}),
-          borderColor: latexColorCss(layout.borderColor || layout.colframe),
-          borderRadius: layout.radius,
-          boxShadow: layout.shadow ? "1mm 1mm 1mm #00000040" : undefined,
-          textAlign: layout.alignment,
-        } as CSSProperties
-      }
-      title={
+    <SessionContent
+      value={[
+        <>
+          <LatexObjectToolbar
+            editor={editor}
+            root={root}
+            selected={selected}
+            label={gt`Box tools`}
+            name={gt({ context: "LaTeX colored box object" })`Box`}
+            position={gt({ context: "LaTeX colored box object" })`Box`}
+            inline
+          >
+            <LatexBoxControls
+              editable={editable}
+              hasTitle={hasTitle}
+              background={layout.colback}
+              border={layout.colframe}
+              borderWidth={layout.borderWidth}
+              radius={layout.radius}
+              padding={layout.padding}
+              breakable={layout.breakable}
+              palette={() => {
+                const colors = latexDocumentColors(context.source);
+                return { colors, valid: (value) => latexColorCss(value, colors) !== null };
+              }}
+              length={latexLayoutLength}
+              onOption={(name, value) =>
+                option(
+                  {
+                    background: "colback",
+                    border: "colframe",
+                    thickness: "boxrule",
+                    radius: "arc",
+                    padding: "boxsep",
+                    breakable: "breakable",
+                  }[name],
+                  value,
+                )
+              }
+              onTitle={() => {
+                if (!editable) return;
+                flushSync(() => setTitleEditing(true));
+                moveFocus(() => {
+                  const field = root.current?.querySelector<HTMLTextAreaElement>(
+                    ".scient-latex-color-box-title textarea",
+                  );
+                  return field && selectingField(field, 0);
+                });
+              }}
+            />
+          </LatexObjectToolbar>
+        </>,
         (hasTitle || titleEditing) && (
-          <LatexStatementTitle
-            label={gt`Box title`}
-            value={title}
-            preview={
+          <SessionContent
+            value={[
               <LatexProsePreview
+                key="title"
                 editor={editor}
                 source={node.attrs.titleSource ?? escapeText(title)}
-              />
-            }
-            editing={titleEditing}
-            editable={editable}
-            draftKey={draftKey && draftKey + ":title"}
-            onEditing={setTitleEditing}
-            onChange={(title) =>
-              updateAttributes({ title, titleSource: null, titleRemoved: title === "" })
-            }
-            onExit={enterBody}
-          />
-        )
-      }
+              />,
+            ]}
+          >
+            <LatexStatementTitle
+              label={gt`Box title`}
+              value={title}
+              preview={<SessionSlot />}
+              editing={titleEditing}
+              editable={editable}
+              draftKey={draftKey && draftKey + ":title"}
+              onEditing={setTitleEditing}
+              onChange={(title) =>
+                updateAttributes({ title, titleSource: null, titleRemoved: title === "" })
+              }
+              onExit={enterBody}
+            />
+          </SessionContent>
+        ),
+      ]}
     >
-      <LatexObjectToolbar
-        editor={editor}
+      <LatexColorBoxView
         root={root}
-        selected={selected}
-        label={gt`Box tools`}
-        name={gt({ context: "LaTeX colored box object" })`Box`}
-        position={gt({ context: "LaTeX colored box object" })`Box`}
-        inline
+        breakable={layout.breakable}
+        split={node.firstChild?.attrs.layout?.kind === "boxRegion"}
+        boldTitle={layout.boldTitle}
+        style={
+          {
+            "--scient-box-background": latexColorCss(layout.colback),
+            "--scient-box-frame": latexColorCss(layout.colframe),
+            "--scient-box-title": latexColorCss(layout.coltitle),
+            "--scient-box-padding": layout.padding,
+            borderWidth: layout.frameHidden && !layout.borderColor ? "0px" : layout.borderWidth,
+            borderStyle: layout.borderStyle,
+            ...(layout.borderSide === "west"
+              ? { borderTopWidth: 0, borderRightWidth: 0, borderBottomWidth: 0 }
+              : {}),
+            borderColor: latexColorCss(layout.borderColor || layout.colframe),
+            borderRadius: layout.radius,
+            boxShadow: layout.shadow ? "1mm 1mm 1mm #00000040" : undefined,
+            textAlign: layout.alignment,
+          } as CSSProperties
+        }
+        title={(hasTitle || titleEditing) && <SessionSlot index={1} />}
       >
-        <LatexBoxControls
-          editable={editable}
-          hasTitle={hasTitle}
-          background={layout.colback}
-          border={layout.colframe}
-          borderWidth={layout.borderWidth}
-          radius={layout.radius}
-          padding={layout.padding}
-          breakable={layout.breakable}
-          palette={() => {
-            const colors = latexDocumentColors(context.source);
-            return { colors, valid: (value) => latexColorCss(value, colors) !== null };
-          }}
-          length={latexLayoutLength}
-          onOption={(name, value) =>
-            option(
-              {
-                background: "colback",
-                border: "colframe",
-                thickness: "boxrule",
-                radius: "arc",
-                padding: "boxsep",
-                breakable: "breakable",
-              }[name],
-              value,
-            )
-          }
-          onTitle={() => {
-            if (!editable) return;
-            flushSync(() => setTitleEditing(true));
-            moveFocus(() => {
-              const field = root.current?.querySelector<HTMLTextAreaElement>(
-                ".scient-latex-color-box-title textarea",
-              );
-              return field && selectingField(field, 0);
-            });
-          }}
-        />
-      </LatexObjectToolbar>
-    </LatexColorBoxView>
+        <SessionSlot />
+      </LatexColorBoxView>
+    </SessionContent>
   );
 }

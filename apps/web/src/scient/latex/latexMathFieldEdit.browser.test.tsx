@@ -1,9 +1,9 @@
+import { editorOwner } from "./scientTeX/editorOwner";
 import { render as _fixtureRender, type Screen, act, fakeTimers } from "../../../test/render";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
-import { Editor } from "@tiptap/core";
 import type { MathfieldElement } from "mathlive";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
@@ -19,9 +19,9 @@ vi.mock("./mathFieldReadiness", async (importOriginal) => {
   };
 });
 
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
 import { mathReadingPreviewReady } from "./mathReadingPreview";
 import "./scient-latex.css";
 
@@ -32,8 +32,7 @@ const advanceAdmissionClock = async (ms = 32) => {
 const readers = (_fixture: _Fixture) => [
   ..._fixture.host.querySelectorAll<HTMLElement>("[data-math-reading-view]"),
 ];
-const editor = (_fixture: _Fixture) =>
-  (_fixture.host.querySelector(".tiptap") as HTMLElement & { editor: Editor }).editor;
+const editor = (_fixture: _Fixture) => editorOwner(_fixture.host.querySelector(".tiptap"))!;
 
 async function _cleanupFixture0(_fixture: _Fixture) {
   readiness.hold = false;

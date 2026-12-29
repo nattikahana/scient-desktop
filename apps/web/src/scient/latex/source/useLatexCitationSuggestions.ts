@@ -11,13 +11,13 @@ import {
   filterLibraryCitations,
   LIBRARY_BIBLIOGRAPHY_HINT,
   type LibraryCitationCandidate,
-} from "../sources/libraryCitations";
-import { useLibraryVersionStore } from "../sources/librarySourceRequest";
-import { useLibraryCitations } from "../sources/useLibraryCitations";
-import { bibliographyChoices } from "./latexAuthoringModel";
-import type { LatexCitationSuggestion } from "./latexCommandCompletion";
-import { refreshLatexCompletions } from "./latexTextCompletion";
-import { processVisualDocumentAsync } from "./visualProcessing";
+} from "../../sources/libraryCitations";
+import { useLibraryVersionStore } from "../../sources/librarySourceRequest";
+import { useLibraryCitations } from "../../sources/useLibraryCitations";
+import { bibliographyChoices } from "../latexAuthoringModel";
+import type { LatexCitationSuggestion } from "../latexCommandCompletion";
+import { refreshLatexCompletions } from "../latexTextCompletion";
+import { processVisualDocumentAsync } from "../scientTeX/visualProcessing";
 
 /** As the References panel: the first bibliography files a document links. */
 const FILE_LIMIT = 24;

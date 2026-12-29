@@ -9,20 +9,20 @@ import {
   paperZoom,
   resetNaturalMeasurement,
   withVisibleBlocks,
-} from "./latexNaturalMeasurement";
-import { planPagedFlow, type PagedPlan, type PagedUnit } from "./latexPagedFlow";
-import type { PageRules, DescribeBlock } from "./pageView";
-import { createPageWindow, pageWindowEnabled } from "./latexPageWindow";
-import { rangeEnabled, traceLive } from "./scientTeXSchedule";
-import { retainParagraphLines, type Measurement, type Part } from "./latexParagraphMeasurement";
-import { deferScrollReveals } from "./scientTeXReveals";
+} from "../latexNaturalMeasurement";
+import { planPagedFlow, type PagedPlan, type PagedUnit } from "../latexPagedFlow";
+import type { PageRules, DescribeBlock } from "../pageView";
+import { createPageWindow, pageWindowEnabled } from "../latexPageWindow";
+import { rangeEnabled, traceLive } from "../scientTeXSchedule";
+import { retainParagraphLines, type Measurement, type Part } from "../latexParagraphMeasurement";
+import { deferScrollReveals } from "../scientTeXReveals";
 import {
   passiveBoundary,
   applyPassivePageGaps,
   type PassiveBoundary,
-} from "./latexPassivePagination";
+} from "../latexPassivePagination";
 
-import { presentPagedSheets } from "./latexPagedSheets";
+import { presentPagedSheets } from "../latexPagedSheets";
 
 interface Region {
   readonly node: DocumentNode;
@@ -36,7 +36,7 @@ interface Entry {
   readonly measurement: Measurement;
   readonly region?: Region | undefined;
 }
-import { latexSpacingShift } from "./latexSpacingShift";
+import { latexSpacingShift } from "../latexSpacingShift";
 import {
   latexPagedKey,
   orderedPageRanges,
@@ -44,8 +44,8 @@ import {
   type PagedLayoutProgress,
   type PageGeometry,
   type Presentation,
-} from "./latexPagedGeometry";
-export { latexPagedKey, visualPageAt } from "./latexPagedGeometry";
+} from "../latexPagedGeometry";
+export { latexPagedKey, visualPageAt } from "../latexPagedGeometry";
 
 function readsInPlace(describe: DescribeBlock, node: DocumentNode, view: EditorView) {
   return (

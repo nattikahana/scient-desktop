@@ -1,6 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import type { LatexEditTracker } from "./latexEditTracker";
+import type { LatexEditTracker } from "./scientTeX/latexEditTracker";
 import { latexPendingPositions } from "./latexPendingMarks";
 
 /**

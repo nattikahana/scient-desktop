@@ -18,9 +18,9 @@ import {
   type LatexKeptRuns,
   type LatexFieldChange,
   type LatexProseEdit,
-} from "./latexEditRanges";
-import { LatexSourceStep, type LatexSourceHistory } from "./LatexSourceStep";
-import { latexProseEditBase } from "./latexVisualDocument";
+} from "../latexEditRanges";
+import { LatexSourceStep, type LatexSourceHistory } from "../LatexSourceStep";
+import { latexProseEditBase } from "../latexVisualDocument";
 
 /**
  * A field's change from `base` to `text`, published with the node's new value. A code field's

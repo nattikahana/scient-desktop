@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
 
 import { act, render } from "../../../test/render";
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import { latexPagedKey } from "./latexPagedGeometry";
 import {
   readMountedLatexVisualTestEditor,
@@ -16,14 +16,14 @@ import {
   useLatexVisualTestOwner,
 } from "./latexVisualTestOwner";
 import { waitForLatexVisualTestReadiness } from "./latexVisualTestReadiness";
-import { clearVisualDraft } from "./visualDrafts";
-import { clearTypingDraft } from "./visualTyping";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
+import { clearTypingDraft } from "./scientTeX/visualTyping";
 import {
   indexedDbDocumentInputs,
   visualInputKey,
 } from "../markdownEditor/persistence/documentInputCheckpoint";
-import { prepareVisualTypingRecovery } from "./visualTypingJournal";
-import { readStoredRecovery } from "./visualRecovery";
+import { prepareVisualTypingRecovery } from "./scientTeX/visualTypingJournal";
+import { readStoredRecovery } from "./scientTeX/visualRecovery";
 import { isMacKeyboard } from "../keyboard/keys";
 
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));

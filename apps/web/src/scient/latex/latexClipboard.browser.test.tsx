@@ -1,3 +1,4 @@
+import { editorOwner } from "./scientTeX/editorOwner";
 import type { ReactNode } from "react";
 
 import type { Editor } from "@tiptap/core";
@@ -1128,9 +1129,9 @@ it.each([
       await expect
         .poll(() => fixture.host.querySelector(`[data-table-cell="${cell}"]`))
         .not.toBeNull();
-      const field = fixture.host.querySelector<HTMLElement & { editor: Editor }>(
-        `[data-table-cell="${cell}"]`,
-      )!.editor;
+      const field = editorOwner(
+        fixture.host.querySelector<HTMLElement>(`[data-table-cell="${cell}"]`),
+      )!;
       let position = 0;
       field.state.doc.descendants((node, offset) => {
         if (node.isText && node.text!.includes("PrePost"))
@@ -1178,9 +1179,9 @@ it("refuses a table pasted into a cell or a caption, and keeps a pasted link the
     await expect
       .poll(() => fixture.host.querySelector(`[data-table-cell="${cell}"]`))
       .not.toBeNull();
-    const field = fixture.host.querySelector<HTMLElement & { editor: Editor }>(
-      `[data-table-cell="${cell}"]`,
-    )!.editor;
+    const field = editorOwner(
+      fixture.host.querySelector<HTMLElement>(`[data-table-cell="${cell}"]`),
+    )!;
     const paste = (plain: string, html: string) => {
       let position = 0;
       field.state.doc.descendants((node, offset) => {

@@ -1,10 +1,10 @@
 import type { ScientLatexToolchainReport } from "@t3tools/contracts/scientLatex";
-import { compilerSelection } from "./latexCompiler";
+import { compilerSelection } from "../latexCompiler";
 import { useEffect, useEffectEvent, useState } from "react";
-import { createMarkdownPersistenceTransport } from "../markdownEditor/persistence/markdownPersistenceTransport";
-import { markdownPersistenceRegistry } from "../markdownEditor/persistence/markdownPersistenceRegistry";
-import { readLatexToolchain } from "./client";
-import type { LatexBuildTarget } from "./latexBuildStore";
+import { createMarkdownPersistenceTransport } from "../../markdownEditor/persistence/markdownPersistenceTransport";
+import { markdownPersistenceRegistry } from "../../markdownEditor/persistence/markdownPersistenceRegistry";
+import { readLatexToolchain } from "../client";
+import type { LatexBuildTarget } from "../latexBuildStore";
 import { msg } from "gt-react";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 

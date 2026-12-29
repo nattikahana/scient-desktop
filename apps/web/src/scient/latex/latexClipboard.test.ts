@@ -15,7 +15,7 @@ import {
   latexSelectedBlocksSource,
   latexSelectionClipboard,
   latexSelectionHoldsProtectedSource,
-} from "./latexClipboard";
+} from "./scientTeX/latexClipboard";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
 const schema = new Schema({

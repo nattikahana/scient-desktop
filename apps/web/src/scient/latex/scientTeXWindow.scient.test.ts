@@ -1,8 +1,8 @@
 import { expect, it, vi } from "vite-plus/test";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { createRangePreparation, prepareFragment, projectInWorker } from "./scientTeXPreparation";
-import { processVisualDocument } from "./visualProcessing";
-import type { VisualProcessingRequest } from "./visualProcessingProtocol";
+import { processVisualDocument } from "./scientTeX/visualProcessing";
+import type { VisualProcessingRequest } from "./scientTeX/visualProcessingProtocol";
 import { rangeFixture } from "./scientTeXRangeFixture";
 import { createScientTeXWindow } from "./scientTeXWindow";
 

@@ -1,12 +1,12 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { processVisualDocument } from "../visualProcessing";
+import { processVisualDocument } from "./visualProcessing";
 import { warmMathReadingPreview } from "./mathReadingPreview";
 import { retainEquationDatabase } from "../equationCheckpoint";
-import { restoreHeldKeys } from "../visualRecovery";
-import { prepareVisualTypingRecovery, type JournalOffer } from "../visualTypingJournal";
+import { restoreHeldKeys } from "./visualRecovery";
+import { prepareVisualTypingRecovery, type JournalOffer } from "./visualTypingJournal";
 import { visualProjectionCache } from "../visualProjectionCache";
 import { projectLatexVisualDocument, type LatexVisualDocument } from "../latexVisualDocument";
-import type { LatexVisualEditorProps } from "../LatexVisualEditor";
+import type { LatexVisualEditorProps } from "./LatexVisualEditor";
 
 /** Projects in this thread when no worker is available; null when the source cannot be projected. */
 function projectWithoutWorker(source: string, setup: string): LatexVisualDocument | null {

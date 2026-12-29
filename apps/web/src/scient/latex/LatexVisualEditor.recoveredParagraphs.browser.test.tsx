@@ -1,3 +1,4 @@
+import { editorOwner } from "./scientTeX/editorOwner";
 import { render as _fixtureRender } from "../../../test/render";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { Editor, JSONContent } from "@tiptap/core";
@@ -13,12 +14,12 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 vi.mock("../sources/client", () => ({ readScientSources: mocks.readScientSources }));
 
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
-import { readStartupRecovery, readStoredRecovery } from "./visualRecovery";
-import { clearTypingDraft, retainTypingDraft } from "./visualTyping";
-import { clearVisualDraft } from "./visualDrafts";
+import { readStartupRecovery, readStoredRecovery } from "./scientTeX/visualRecovery";
+import { clearTypingDraft, retainTypingDraft } from "./scientTeX/visualTyping";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
 import "./scient-latex.css";
 
 // A retained typing draft names none of its blocks. Reopened, a block it inserted must never
@@ -86,7 +87,7 @@ async function open(stack: AsyncDisposableStack, source: string) {
     await _fixtureRender(<Harness initial={source} />, { container, router: false }),
   );
   await expect.poll(() => container.querySelector<HTMLElement>(".tiptap")).toBeTruthy();
-  mounted = (container.querySelector(".tiptap") as unknown as { editor: Editor }).editor;
+  mounted = editorOwner(container.querySelector(".tiptap"))!;
   return view;
 }
 

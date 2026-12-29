@@ -5,7 +5,7 @@ import {
   compareRecoveredSource,
   isRecoveryUnstored,
   type LatexVisualRecovery,
-} from "../visualRecovery";
+} from "./visualRecovery";
 const displayLines = (lines: readonly string[]) =>
   lines.map((line) => line.replace(/\r$/u, "") || " ").join("\n");
 

@@ -1,5 +1,5 @@
 import { LRUCache } from "~/lib/lruCache";
-import type { LatexVisualDocument } from "./latexVisualDocument";
+import type { LatexVisualDocument } from "../latexVisualDocument";
 import type { JSONContent } from "@tiptap/core";
 import type { VisualChangeDelta, VisualChangeInput } from "./visualProcessingProtocol";
 

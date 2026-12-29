@@ -1,7 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
-import type { LatexVisualDocument, LatexVisualDocumentChange } from "./latexVisualDocument";
-import type { LatexReferenceChoice } from "./latexAuthoringModel";
-import type { LatexBlockOrigins } from "./latexBlockOrigins";
+import type { LatexVisualDocument, LatexVisualDocumentChange } from "../latexVisualDocument";
+import type { LatexReferenceChoice } from "../latexAuthoringModel";
+import type { LatexBlockOrigins } from "../latexBlockOrigins";
 
 export type VisualProcessingInput =
   | { kind: "project"; source: string; setupSource: string; fragment?: "edit" | "preview" }

@@ -1,16 +1,16 @@
+import { editorOwner } from "./scientTeX/editorOwner";
 import { render as _fixtureRender, type Screen } from "../../../test/render";
 import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { useState, type ReactNode } from "react";
 
-import type { Editor } from "@tiptap/core";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vitest/browser";
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
-import { LatexVisualEditor } from "./LatexVisualEditor";
-import { clearVisualDraft } from "./visualDrafts";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
+import { clearVisualDraft } from "./scientTeX/visualDrafts";
 import "./scient-latex.css";
 
 let source = "";
@@ -55,16 +55,13 @@ async function mount(_fixture: _Fixture, input: string) {
   }
   await _fixture.root0.rerender(<Harness />);
   await expect
-    .poll(
-      () =>
-        _fixture.host.querySelector<HTMLElement & { editor: Editor }>(
-          ".scient-latex-visual-document",
-        )?.editor,
+    .poll(() =>
+      editorOwner(_fixture.host.querySelector<HTMLElement>(".scient-latex-visual-document")),
     )
     .toBeTruthy();
-  const editor = _fixture.host.querySelector<HTMLElement & { editor: Editor }>(
-    ".scient-latex-visual-document",
-  )!.editor;
+  const editor = editorOwner(
+    _fixture.host.querySelector<HTMLElement>(".scient-latex-visual-document"),
+  )!;
   await expect
     .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
     .toBe(false);

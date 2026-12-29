@@ -4,7 +4,7 @@ import {
   indexedDbDocumentInputs,
   visualInputKey as keyFor,
   type DocumentInputCheckpoint,
-} from "../markdownEditor/persistence/documentInputCheckpoint";
+} from "../../markdownEditor/persistence/documentInputCheckpoint";
 import { serializedVisualDocumentParts } from "./visualDocumentJson";
 import {
   parkUnconvertedInput,

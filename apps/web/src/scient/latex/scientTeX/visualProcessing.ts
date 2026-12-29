@@ -3,7 +3,7 @@ import type {
   VisualProcessingOutput,
   VisualProcessingReply,
 } from "./visualProcessingProtocol";
-import type { LatexVisualDocument } from "./latexVisualDocument";
+import type { LatexVisualDocument } from "../latexVisualDocument";
 import { visualChangeDelta } from "./visualProcessingState";
 
 type Job = {

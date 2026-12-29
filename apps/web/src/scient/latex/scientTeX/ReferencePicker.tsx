@@ -1,7 +1,7 @@
 import { referenceLabel } from "./referenceLabel";
 import { ReferencePicker } from "../LatexReferenceDialog";
 import { useGT, useMessages } from "gt-react";
-import { processVisualDocument, processVisualDocumentAsync } from "../visualProcessing";
+import { processVisualDocument, processVisualDocumentAsync } from "./visualProcessing";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { memo, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";

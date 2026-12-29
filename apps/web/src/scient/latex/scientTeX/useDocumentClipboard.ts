@@ -11,7 +11,7 @@ import {
   latexSelectedBlocksSource,
   latexSelectionClipboard,
   latexSelectionHoldsProtectedSource,
-} from "../latexClipboard";
+} from "./latexClipboard";
 import { latexVisualNodeSignature } from "../latexVisualDocument";
 import { type JSONContent } from "@tiptap/core";
 import { useLayoutEffect, useRef } from "react";
@@ -25,7 +25,7 @@ import {
 } from "@tiptap/pm/model";
 import { type EditorView } from "@tiptap/pm/view";
 import { pasteInsideLatexWrapper } from "../latexWrapperTyping";
-import { latexEditsAfter } from "../latexEditTracker";
+import { latexEditsAfter } from "./latexEditTracker";
 import { AfterDisplayCaret } from "../latexObjectCaret";
 import { latexSourceLineEnding } from "../latexBlockConversion";
 import {
@@ -58,7 +58,7 @@ import type { DocumentSession } from "./useDocumentSession";
 import type { ProjectionAdapter } from "./useProjection";
 import type { Writing } from "./useWriting";
 import type { DocumentCommands } from "./useDocumentCommands";
-import type { LatexVisualEditorProps } from "../LatexVisualEditor";
+import type { LatexVisualEditorProps } from "./LatexVisualEditor";
 import type { EditorProps } from "@tiptap/pm/view";
 
 export function useDocumentClipboard(

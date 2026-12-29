@@ -1,3 +1,4 @@
+import { editorOwner } from "./editorOwner";
 import { type Editor } from "@tiptap/core";
 import { type RefObject } from "react";
 import { Selection } from "@tiptap/pm/state";
@@ -7,7 +8,7 @@ export function focusInlineField(
   field: HTMLElement | null | undefined,
   at: "start" | "end" | number,
 ) {
-  const inner = (field as (HTMLElement & { editor?: Editor }) | null | undefined)?.editor;
+  const inner = editorOwner(field);
   if (inner && !inner.isDestroyed) {
     const { doc } = inner.state;
     inner.view.dispatch(
@@ -32,7 +33,7 @@ export function focusInlineFieldVertically(
   direction: -1 | 1,
   left: number,
 ) {
-  const inner = (field as (HTMLElement & { editor?: Editor }) | null | undefined)?.editor;
+  const inner = editorOwner(field);
   if (!inner || inner.isDestroyed) return focusInlineField(field, direction < 0 ? "end" : "start");
   const { view } = inner;
   const near = () => {

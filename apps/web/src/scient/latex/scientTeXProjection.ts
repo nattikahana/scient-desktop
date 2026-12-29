@@ -1,6 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
-import { latexEditsAfter } from "./latexEditTracker";
+import { latexEditsAfter } from "./scientTeX/latexEditTracker";
 import { latexPreambleEnd } from "./latexSourceSyntax";
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import type { LatexVisualDocument, LatexVisualDocumentChange } from "./latexVisualDocument";
@@ -8,7 +8,7 @@ import { literalPatch } from "./scientTeXFragment";
 import { projectTree } from "./scientTeXDocument";
 import { changedBlock, type Change } from "./scientTeXEdit";
 import { replaceBlock } from "./scientTeXTree";
-import { visualBlockJson } from "./visualDocumentJson";
+import { visualBlockJson } from "./scientTeX/visualDocumentJson";
 
 function plain(node: JSONContent | undefined, text: string) {
   const child = node?.content?.[0];

@@ -468,38 +468,39 @@ describe("block-ending commands", () => {
 
   // An edit in the paragraph after a block-ending command never joins the command or hands it
   // a star or option: the command keeps its bytes and the paragraph shows what was typed.
-  it("keeps every block-ending command whole under edits in the paragraph after it", () => {
-    const forms = [
-      ...[
-        "\\maketitle",
-        "\\maketitle*",
-        "\\maketitle[3]",
-        "\\maketitle% page\n[3]",
-        "\\maketitle\n[3]",
-        "\\maketitle{}",
-      ].map((command) => [command, "scrartcl"] as const),
-      ...["\\maketitle", "\\maketitle*", "\\maketitle[3]"].map(
-        (command) => [command, "article"] as const,
-      ),
-      ...["\\tableofcontents", "\\tableofcontents*", "\\listoffigures*"].map(
-        (command) => [command, "memoir"] as const,
-      ),
-      ...["\\newpage", "\\clearpage{}", "\\par", "\\vfill", "\\smallskip"].map(
-        (command) => [command, "article"] as const,
-      ),
-    ];
-    const typed: readonly ((text: string) => string)[] = [
-      (text) => text.slice(1),
-      (text) => text.slice(2),
-      (text) => text.slice(text.indexOf(" ") + 1),
-      () => "X",
-      (text) => `X${text}`,
-      (text) => `*${text}`,
-      (text) => `[4]${text}`,
-    ];
-    const joined =
-      /\\(?:maketitle|tableofcontents|listoffigures|newpage|clearpage|par|vfill|smallskip)[A-Za-z@]/u;
-    for (const [command, documentClass] of forms)
+  const forms = [
+    ...[
+      "\\maketitle",
+      "\\maketitle*",
+      "\\maketitle[3]",
+      "\\maketitle% page\n[3]",
+      "\\maketitle\n[3]",
+      "\\maketitle{}",
+    ].map((command) => [command, "scrartcl"] as const),
+    ...["\\maketitle", "\\maketitle*", "\\maketitle[3]"].map(
+      (command) => [command, "article"] as const,
+    ),
+    ...["\\tableofcontents", "\\tableofcontents*", "\\listoffigures*"].map(
+      (command) => [command, "memoir"] as const,
+    ),
+    ...["\\newpage", "\\clearpage{}", "\\par", "\\vfill", "\\smallskip"].map(
+      (command) => [command, "article"] as const,
+    ),
+  ];
+  it.each(forms)(
+    "keeps %s whole in %s under edits in the following paragraph",
+    (command, documentClass) => {
+      const typed: readonly ((text: string) => string)[] = [
+        (text) => text.slice(1),
+        (text) => text.slice(2),
+        (text) => text.slice(text.indexOf(" ") + 1),
+        () => "X",
+        (text) => `X${text}`,
+        (text) => `*${text}`,
+        (text) => `[4]${text}`,
+      ];
+      const joined =
+        /\\(?:maketitle|tableofcontents|listoffigures|newpage|clearpage|par|vfill|smallskip)[A-Za-z@]/u;
       for (const separator of ["\n", " ", "\t", "\n\n", "%\n"])
         for (const paragraph of ["Body text.", "* Body.", "[2] Body."])
           for (const source of bothEndings(
@@ -534,7 +535,8 @@ describe("block-ending commands", () => {
               ).toContain(written.trim());
             }
           }
-  });
+    },
+  );
 });
 
 describe("the document's own commands", () => {

@@ -10,7 +10,7 @@ import {
   useLatexTableSelection,
   tableSelectionContains,
   type LatexTableSelection,
-} from "../useLatexTableSelection";
+} from "./useLatexTableSelection";
 import { LatexAuthoringContext } from "../latexObjectAuthoring";
 import {
   latexTableSelectionBounds,

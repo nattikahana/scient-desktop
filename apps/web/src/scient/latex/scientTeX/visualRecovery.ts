@@ -1,6 +1,6 @@
-import { heldKeys, recordGesture, retireHeldKey, type HeldKey } from "./equationCheckpoint";
-import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
-import { projectLatexVisualDocument } from "./latexVisualDocument";
+import { heldKeys, recordGesture, retireHeldKey, type HeldKey } from "../equationCheckpoint";
+import type { MarkdownPersistenceLease } from "../../markdownEditor/persistence/markdownPersistenceRegistry";
+import { projectLatexVisualDocument } from "../latexVisualDocument";
 import {
   assembledRevision,
   adoptPersistedVisualDraft,

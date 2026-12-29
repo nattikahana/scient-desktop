@@ -8,7 +8,7 @@ import {
   editAlgorithmSteps,
   type AlgorithmStepOperation,
 } from "./latexAlgorithmEditing";
-import { latexSelectionClipboard } from "./latexClipboard";
+import { latexSelectionClipboard } from "./scientTeX/latexClipboard";
 import {
   applyLatexVisualDocumentChange,
   projectLatexVisualDocument,

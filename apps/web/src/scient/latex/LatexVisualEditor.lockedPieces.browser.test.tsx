@@ -14,6 +14,33 @@ import "./scient-latex.css";
 
 const mount = (source: string) => mountVisual("browser-locked-pieces", source);
 
+it("keeps the session and protected syntax off document and cell elements", async () => {
+  const paper = doc(String.raw`Before.
+
+\begin{tabular}{ll}
+A & B \\
+\end{tabular}
+
+\begin{privateexample}
+Visible prose
+\end{privateexample}
+
+\mystery{neverPublishThis}
+
+After.`);
+  await using visual = await mount(paper);
+  const root = visual.editor.view.dom;
+  await vi.waitFor(() => expect(root.querySelector("[data-table-cell].ProseMirror")).toBeTruthy());
+  for (const element of [root, ...root.querySelectorAll(".ProseMirror")]) {
+    expect("editor" in element).toBe(false);
+  }
+  expect(root.querySelector("[raw],[data-raw],[data-source],[source]")).toBeNull();
+  expect(root.textContent).toContain("Visible prose");
+  expect(root.querySelector(".scient-latex-visual-raw")).toBeTruthy();
+  expect(root.outerHTML).not.toContain("neverPublishThis");
+  expect(visual.source).toBe(paper);
+});
+
 // Every kind of piece, all removed by one rule: the two keys take turns. After \twocolumn the
 // next paragraph is inside the column layout, so that piece is reached from the one before it.
 const pieces = [
@@ -81,5 +108,6 @@ describe("a small locked piece", () => {
     expect(transfer.getData("text/plain")).toBe(own);
     const html = new DOMParser().parseFromString(transfer.getData("text/html"), "text/html");
     expect(html.body.textContent).toBe(own);
+    expect(html.querySelector("[raw]")).toBeNull();
   });
 });

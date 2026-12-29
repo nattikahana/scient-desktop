@@ -1,3 +1,4 @@
+import { editorOwner } from "../scientTeX/editorOwner";
 import "~/i18n/initializeI18n";
 import { useLayoutEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -7,9 +8,9 @@ import { GTProvider } from "gt-react";
 import "~/index.css";
 import { DEFAULT_LOCALE } from "~/i18n/locales";
 import "../scient-latex.css";
-import { LatexVisualEditor, type LatexVisualOpenResult } from "../LatexVisualEditor";
+import { LatexVisualEditor, type LatexVisualOpenResult } from "../scientTeX/LatexVisualEditor";
 import { useLatexVisualTestOwner } from "../latexVisualTestOwner";
-import { clearVisualDraft } from "../visualDrafts";
+import { clearVisualDraft } from "../scientTeX/visualDrafts";
 import { pagedLayoutSettled } from "../latexPagedGeometry";
 import { latexBenchmarkDocument } from "./latexBenchmarkDocument";
 
@@ -91,10 +92,7 @@ const benchmark = {
     draftKeys = [];
   },
   editor(): Editor | null {
-    return (
-      (document.querySelector(".scient-latex-visual-document") as HTMLElement & { editor?: Editor })
-        ?.editor ?? null
-    );
+    return editorOwner(document.querySelector(".scient-latex-visual-document")) ?? null;
   },
   settled() {
     const editor = benchmark.editor();

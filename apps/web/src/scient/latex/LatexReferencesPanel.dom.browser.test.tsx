@@ -56,8 +56,8 @@ import {
 import { createMarkdownPersistenceTransport } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
 import { createMarkdownPersistenceGuards } from "~/scient/markdownEditor/persistence/useMarkdownPersistenceGuards";
 import { LatexReferencesPanel, type BibliographyDocument } from "./scientTeX/References";
-import { readStoredRecovery } from "./visualRecovery";
-import { readPersistedVisualDraft } from "./visualDrafts";
+import { readStoredRecovery } from "./scientTeX/visualRecovery";
+import { readPersistedVisualDraft } from "./scientTeX/visualDrafts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

@@ -1,13 +1,16 @@
 import { Schema } from "@tiptap/pm/model";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { indexedDbDocumentInputs } from "../markdownEditor/persistence/documentInputCheckpoint";
-import { createVisualTypingJournal, prepareVisualTypingRecovery } from "./visualTypingJournal";
+import {
+  createVisualTypingJournal,
+  prepareVisualTypingRecovery,
+} from "./scientTeX/visualTypingJournal";
 import {
   parseTypingDraft,
   readTypingDraft,
   retainTypingDraft,
   typingDraftIdentity,
-} from "./visualTyping";
+} from "./scientTeX/visualTyping";
 
 const schema = new Schema({
   nodes: { doc: { content: "paragraph*" }, paragraph: { content: "text*" }, text: {} },

@@ -13,7 +13,7 @@ import {
   projectLatexVisualDocument,
 } from "./latexVisualDocument";
 import { renameLatexLabel } from "./latexLabelAuthoring";
-import { latexSelectionClipboard } from "./latexClipboard";
+import { latexSelectionClipboard } from "./scientTeX/latexClipboard";
 import { latexDisplayWithoutComments } from "./latexFrontMatter";
 
 interface Entry {

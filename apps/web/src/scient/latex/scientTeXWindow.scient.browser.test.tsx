@@ -86,7 +86,7 @@ it.each([972, 3888, 7776])(
       },
       recoveryKey,
     );
-    const host = attachScientTeXInput(input, view);
+    const host = attachScientTeXInput(input, view.paragraphs);
     const observe = () => view.prepare(Math.floor(scroll.scrollTop / 20));
     scroll.addEventListener("scroll", observe);
     let busy = false;
@@ -103,7 +103,7 @@ it.each([972, 3888, 7776])(
           row.style.cssText = "display:block;height:20px";
           row.dataset.index = String(i);
           row.textContent = f.preview(i)!;
-          row.onclick = () => host.activate(i, 0, 2);
+          row.onclick = () => host.activate(i, 2);
           sheet.append(row);
         }
         return sheet;
@@ -113,7 +113,7 @@ it.each([972, 3888, 7776])(
       expect(chat.textContent).toBe("helloworld");
       busy = true;
       view.prepare(0);
-      expect(host.activate(0, 0, 2)).toBe(true);
+      expect(host.activate(0, 2)).toBe(true);
       timing?.jump();
       scroll.scrollTop = 29 * 640;
       const row = () => layer.querySelector<HTMLElement>('[data-index="' + target + '"]');

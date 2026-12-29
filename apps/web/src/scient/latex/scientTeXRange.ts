@@ -37,7 +37,7 @@ export function createScientTeXRangeEditor(
   let writing = false;
   let detached = false;
 
-  function open(position: number, prepared?: LatexVisualDocument, slot?: number) {
+  function open(position: number, prepared?: LatexVisualDocument, slot?: number | "paragraph") {
     // Blur may publish a pending change synchronously. Resolve the next
     // address only afterwards. Composition or refusal pins the active editor.
     if (writing || detached || (finish && !finish())) return null;
@@ -69,7 +69,17 @@ export function createScientTeXRangeEditor(
         (part) => part.role === "text" || part.role === "numerator" || part.role === "denominator",
       );
     let local = fragment;
-    if (slot !== undefined && !fields()[slot]) return null;
+    if (slot === "paragraph") {
+      const [part, extra] = fields();
+      if (
+        extra ||
+        part?.role !== "text" ||
+        part.from !== 0 ||
+        part.to !== source.length ||
+        fragment.entry.block.node.type !== "paragraph"
+      )
+        return null;
+    } else if (slot !== undefined && !fields()[slot]) return null;
     finish = null;
     const token = ++active;
     let snapshot = createLatexEditorSourceSnapshot(source, source);
@@ -153,6 +163,10 @@ export function createScientTeXRangeEditor(
     };
     return {
       id: original.id,
+      textId:
+        slot === "paragraph"
+          ? original.objects.find(({ part }) => part.role === "text")?.id
+          : undefined,
       mount: snapshot.id,
       registerFinishEditing(callback: (() => boolean) | null) {
         if (token === active) finish = callback;

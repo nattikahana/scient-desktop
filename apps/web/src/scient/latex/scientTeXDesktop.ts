@@ -146,10 +146,10 @@ export function attachDesktopRange(
       recoveryKey,
       publication,
     );
-    host = attachScientTeXInput(input, active);
+    host = attachScientTeXInput(input, active.paragraphs);
     input.setCustomValidity("");
     input.disabled = false;
-    if (!host.activate(position, 0, at.parentOffset)) {
+    if (!host.activate(position, at.parentOffset)) {
       finish();
       return;
     }

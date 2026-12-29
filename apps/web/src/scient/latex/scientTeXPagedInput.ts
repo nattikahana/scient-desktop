@@ -52,7 +52,7 @@ export function attachPagedRange(
     doc.childCount !== editor.blockCount
   )
     return null;
-  const host = attachScientTeXInput(input, window);
+  const host = attachScientTeXInput(input, window.paragraphs);
   const current = () =>
     !view.isDestroyed &&
     !view.editable &&
@@ -64,7 +64,7 @@ export function attachPagedRange(
     if (!current()) return false;
     const at = plainParagraphAtPoint(view, left, top);
     if (!at || editor.preview(at.index(0)) !== at.parent.textContent) return false;
-    return host.activate(at.index(0), 0, at.parentOffset);
+    return host.activate(at.index(0), at.parentOffset);
   }
 
   const prepare = () => {

@@ -1,0 +1,29 @@
+/** The first Visual document is a window onto one editable paragraph.
+ * Offsets count UTF-16 units in the displayed field. IDs are opaque. */
+interface TextTarget {
+  readonly revision: string;
+  readonly objectId: string;
+  readonly occurrenceId: string;
+  readonly field: "text";
+}
+
+export interface ParagraphView extends TextTarget {
+  readonly kind: "paragraph";
+  readonly text: string;
+  readonly actions: readonly ["replaceText"];
+}
+
+export interface ReplaceText extends TextTarget {
+  readonly kind: "replaceText";
+  readonly from: number;
+  readonly to: number;
+  readonly text: string;
+  readonly composing: boolean;
+}
+
+/** A new view acknowledges a draft. Only the session can confirm a write. */
+export interface ParagraphPort {
+  open(position: number): ParagraphView | null;
+  replace(edit: ReplaceText): ParagraphView | null;
+  close(): boolean;
+}

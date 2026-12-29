@@ -7,8 +7,12 @@ import { createRangePreparation, prepareFragment } from "./scientTeXPreparation"
 import { parkUnappliedInput, removeRecovery, type LatexVisualRecovery } from "./visualRecovery";
 import type { ScientTeXRangeEditor } from "./scientTeXRange";
 import type { LatexVisualDocument } from "./latexVisualDocument";
+import { createParagraphPort } from "./scientTeX/paragraph";
+import type { ReplaceText } from "./scientTeX/view";
 
 type Published = (position: number, outcome: LatexVisualEditOutcome) => void;
+
+let nextView = 0;
 
 // The input owns its draft until the project writer acknowledges the exact
 // revision. Worker results are disposable suggestions, never write authority.
@@ -36,8 +40,10 @@ export function createScientTeXWindow(
     const field = range.fields[slot]!;
     let saved = range.snapshot.source.slice(field.from, field.to);
     let draft = saved;
+    let single: ReplaceText | undefined;
     let composing = false;
     let pending: { cancel?: () => void } | undefined;
+    const mount = ++nextView;
     let version = 0;
     let checkpoint: LatexVisualRecovery | null = null;
     const interaction = recoveryKey && randomUUID();
@@ -60,12 +66,16 @@ export function createScientTeXWindow(
 
     function apply(doc?: LatexVisualDocument) {
       const snapshot = range.snapshot;
-      const patch = latexOwnedSourcePatch(
-        snapshot.source,
-        field.from,
-        field.from + saved.length,
-        draft,
-      );
+      // Keep the exact caret for an insertion among identical characters.
+      // A burst may have changed multiple ranges relative to the saved text.
+      const patch = single
+        ? latexOwnedSourcePatch(
+            snapshot.source,
+            field.from + single.from,
+            field.from + single.to,
+            single.text,
+          )
+        : latexOwnedSourcePatch(snapshot.source, field.from, field.from + saved.length, draft);
       if (!patch) return true;
       const outcome = range.commit(
         { snapshot, edit: { source: snapshot.source, patches: [patch] } },
@@ -73,6 +83,7 @@ export function createScientTeXWindow(
       );
       if (outcome.accepted) {
         saved = draft;
+        single = undefined;
         recoverable();
       }
       publish(position, outcome);
@@ -116,8 +127,9 @@ export function createScientTeXWindow(
       cancel();
       return saved === draft || apply();
     }
-    function input(value: string, inComposition = false) {
+    function input(value: string, inComposition = false, edit?: ReplaceText) {
       if (closed || active?.input !== input) return;
+      single = draft === saved && edit ? { ...edit } : undefined;
       draft = value;
       composing = inComposition;
       version++;
@@ -128,6 +140,11 @@ export function createScientTeXWindow(
     }
     range.registerFinishEditing(flush);
     return {
+      objectId: range.textId,
+      occurrenceId: range.id,
+      get revision() {
+        return mount + "/" + version;
+      },
       get value() {
         return draft;
       },
@@ -145,13 +162,13 @@ export function createScientTeXWindow(
     };
   }
 
-  function open(position: number, slot = 0) {
+  function open(position: number, slot: number | "paragraph" = 0) {
     if (closed) return null;
     const source = editor.preview(position);
     if (source === undefined) return null;
     const range = editor.open(position, preparation.get(source), slot);
     if (!range) return null;
-    active = bind(range, position, slot);
+    active = bind(range, position, slot === "paragraph" ? 0 : slot);
     return active;
   }
 
@@ -161,7 +178,18 @@ export function createScientTeXWindow(
     preparation.dispose();
     active = undefined;
   }
+  function close() {
+    if (active && !active.flush()) return false;
+    dispose();
+    return true;
+  }
+
   return {
+    paragraphs: createParagraphPort(
+      (position) => !!open(position, "paragraph"),
+      () => active,
+      close,
+    ),
     prepare,
     open,
     dispose,
@@ -170,10 +198,6 @@ export function createScientTeXWindow(
     },
     flush: () => active?.flush() ?? true,
     revert: () => active?.revert() ?? true,
-    close() {
-      if (active && !active.flush()) return false;
-      dispose();
-      return true;
-    },
+    close,
   };
 }

@@ -110,7 +110,8 @@ export function loadLatexVisualDocument(
   let cancelled = false;
   let frame = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const budget = editor.view.dom.hasAttribute("data-stable-opening") ? openingBudget() : null;
+  const dom = editor.view.dom;
+  const budget = dom.hasAttribute("data-stable-opening") ? openingBudget() : null;
   const listeners = new AbortController();
   const finish = (complete: boolean) => {
     listeners.abort();
@@ -183,12 +184,19 @@ export function loadLatexVisualDocument(
     const elapsed = performance.now() - started;
     previousMs = elapsed;
     loaded += characters;
-    if (characters > 0) costPerCharacter = (costPerCharacter + elapsed / characters) / 2;
+    // A throttled slice can pay the whole view update cost for one tiny block.
+    // Use full-speed slices to estimate how much fits after typing stops.
+    if (characters > 0 && (!budget || slice === "normal"))
+      costPerCharacter = (costPerCharacter + elapsed / characters) / 2;
     if (complete) finish(true);
     else schedule();
   };
-  const schedule = () => {
+  const schedule = (first = false) => {
     frame = requestAnimationFrame(() => {
+      // The composer can gain focus before the loader subscribes. Give its
+      // first key the same bounded pause as a click during loading.
+      if (first && budget && dom.ownerDocument.activeElement?.closest("[data-composer-rich-text]"))
+        budget.notify(performance.now());
       timer = setTimeout(step, 0);
     });
   };
@@ -198,7 +206,6 @@ export function loadLatexVisualDocument(
     });
   } else {
     if (budget) {
-      const dom = editor.view.dom;
       const notify = (event: Event) => {
         if (!dom.contains(event.target as Node)) budget.notify(performance.now());
       };
@@ -209,7 +216,7 @@ export function loadLatexVisualDocument(
         });
       }
     }
-    schedule();
+    schedule(true);
   }
   const cancel = () => {
     listeners.abort();

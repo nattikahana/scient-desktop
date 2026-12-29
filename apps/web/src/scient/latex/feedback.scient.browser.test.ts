@@ -4,7 +4,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { expect, it, vi } from "vite-plus/test";
 import { latexOpeningPlan, loadLatexVisualDocument } from "./latexProgressiveLoading";
 
-it("yields to adjacent input but completes once before editing and releases its listeners", () => {
+function openingEditor() {
   const plan = latexOpeningPlan({
     type: "doc",
     content: Array.from({ length: 250 }, (_, i) => ({
@@ -13,9 +13,37 @@ it("yields to adjacent input but completes once before editing and releases its 
     })),
   });
   const editor = new Editor({ extensions: [StarterKit], content: plan.content });
+  editor.view.dom.setAttribute("data-stable-opening", "");
+  return { editor, plan };
+}
+
+it("protects an already focused composer once, then loads while focus stays there", () => {
+  const { editor, plan } = openingEditor();
+  const composer = document.createElement("textarea");
+  composer.setAttribute("data-composer-rich-text", "true");
+  document.body.append(composer);
+  try {
+    composer.focus();
+    using _timers = fakeTimers();
+    const loader = loadLatexVisualDocument(editor, plan, { onDone: vi.fn() });
+    try {
+      vi.advanceTimersByTime(200);
+      expect(editor.state.doc.childCount).toBe(plan.end);
+      vi.advanceTimersByTime(300);
+      expect(editor.state.doc.childCount).toBeGreaterThan(plan.end);
+    } finally {
+      loader.cancel();
+    }
+  } finally {
+    composer.remove();
+    editor.destroy();
+  }
+});
+
+it("yields to adjacent input but completes once before editing and releases its listeners", () => {
+  const { editor, plan } = openingEditor();
   const done = vi.fn();
   try {
-    editor.view.dom.setAttribute("data-stable-opening", "");
     using _timers = fakeTimers();
     using listen = vi.spyOn(document, "addEventListener");
     const loader = loadLatexVisualDocument(editor, plan, { onDone: done });

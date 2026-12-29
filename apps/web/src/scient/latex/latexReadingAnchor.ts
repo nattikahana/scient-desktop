@@ -8,7 +8,7 @@ import {
   latexPagedKey,
   pagedLayoutProgress,
   pagedLayoutSettled,
-  pagedPositionAtPoint,
+  readingLineAtPoint,
   readLatexVisibleReadingTarget,
   type PageGeometry,
 } from "./latexPagedGeometry";
@@ -198,33 +198,18 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             const { element, left, top: y } = target;
             // The line itself: within a long paragraph, content above it can
             // grow while the paragraph's top stays put.
-            let position: number | null = null;
-            if (
-              !element.matches(
-                ".node-latexDisplayMath,.node-latexRichPreview,.node-latexRawBlock,.scient-latex-footnotes",
-              )
+            const line = element.matches(
+              ".node-latexDisplayMath,.node-latexRichPreview,.node-latexRawBlock,.scient-latex-footnotes",
             )
-              try {
-                position = pagedPositionAtPoint(view, left, y);
-                if (position !== null) {
-                  const line = view.coordsAtPos(position);
-                  const tolerance = Math.max(4, (line.bottom - line.top) / 2);
-                  // A page margin/gap can hit-test to distant text; that text is not the reading line.
-                  if (y < line.top - tolerance || y > line.bottom + tolerance) position = null;
-                }
-              } catch {
-                position = null;
-              }
+              ? null
+              : (target.lineAtEdge ?? readingLineAtPoint(view, left, y));
             anchor = {
-              position,
+              position: line?.position ?? null,
               element,
-              offset: 0,
+              offset: (line?.top ?? element.getBoundingClientRect().top) - box.top,
               scrollTop: scroll.scrollTop,
-              scale: paperZoom(view, paper),
+              scale: target.zoom,
             };
-            const top = anchorTop();
-            if (top === null) anchor = null;
-            else anchor.offset = top - box.top;
           };
           anchorAbove = () => capture(true);
           /** Where the anchored line is now, in viewport coordinates. */

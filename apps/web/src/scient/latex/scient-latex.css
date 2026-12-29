@@ -135,6 +135,10 @@
   border-radius: 0.375rem;
 }
 
+.scient-tex-range:disabled {
+  visibility: hidden;
+}
+
 .scient-tex-range:invalid {
   border-color: var(--destructive);
 }

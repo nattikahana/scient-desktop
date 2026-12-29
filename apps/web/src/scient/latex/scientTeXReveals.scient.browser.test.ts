@@ -67,6 +67,35 @@ it("keeps pagination out of a native edit until the original deadline", () => {
   }
 });
 
+it("yields an existing pass to its own field and chat with a bounded wait", () => {
+  using _timers = fakeTimers();
+  const paper = fixture();
+  const other = fixture();
+  const chat = document.createElement("div");
+  chat.className = "composer-tiptap";
+  document.body.append(chat);
+  try {
+    const pause = paper.queue.createInputYield();
+    other.field.dispatchEvent(new Event("input"));
+    expect(pause()).toBe(false);
+    paper.field.dispatchEvent(new Event("input"));
+    expect(pause()).toBe(true);
+    for (let i = 0; i < 10; i++) {
+      vi.advanceTimersByTime(100);
+      chat.dispatchEvent(new KeyboardEvent("keydown"));
+      expect(pause()).toBe(i < 9);
+    }
+    const next = paper.queue.createInputYield();
+    expect(next()).toBe(true);
+    vi.advanceTimersByTime(120);
+    expect(next()).toBe(false);
+  } finally {
+    paper.dispose();
+    other.dispose();
+    chat.remove();
+  }
+});
+
 it("lets a new source pass absorb pending work and drops work on destruction", () => {
   using _timers = fakeTimers();
   const paper = fixture();

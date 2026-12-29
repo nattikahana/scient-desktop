@@ -108,7 +108,30 @@ it.each([false, true])(
       const pos = editor.state.doc.child(0).nodeSize + 3;
       await expect.poll(() => pagedLayoutSettled(editor.view)).toBe(true);
       const box = editor.view.coordsAtPos(pos);
-      const field = () => container.querySelector<HTMLInputElement>(".scient-tex-range");
+      const field = () => container.querySelector<HTMLInputElement>(".scient-tex-range:enabled");
+      const parked = container.querySelector<HTMLInputElement>(".scient-tex-range:disabled");
+      if (native) {
+        // The page shifted between the pointer event and the caret hit test.
+        editor.view.focus();
+        const miss = editor.view.dom.firstElementChild!;
+        const press = new MouseEvent("mousedown", {
+          bubbles: true,
+          cancelable: true,
+          altKey: true,
+          clientX: box.left,
+          clientY: (box.top + box.bottom) / 2,
+        });
+        miss.dispatchEvent(press);
+        expect(press.defaultPrevented).toBe(true);
+        expect(field()?.readOnly).toBe(true);
+        expect(document.activeElement).toBe(field());
+        await userEvent.keyboard("xy");
+        expect(editor.state.doc.textContent).not.toContain("xy");
+        expect(writes).toBe(0);
+        expect(readStoredRecovery(key)).toBeNull();
+        await userEvent.keyboard("{Escape}");
+        expect(field()).toBeNull();
+      }
       document.elementFromPoint(box.left, (box.top + box.bottom) / 2)!.dispatchEvent(
         new MouseEvent("mousedown", {
           bubbles: true,
@@ -120,6 +143,7 @@ it.each([false, true])(
       );
       if (native) {
         expect(field()).toBeTruthy();
+        expect(field()).toBe(parked);
         expect(document.activeElement).toBe(field());
         expect(field()!.selectionStart).toBe(2);
         // Switching to a different control must not pull focus back when
@@ -152,6 +176,8 @@ it.each([false, true])(
         expect(current.document.source).toBe(edited);
         expect(field()).toBeNull();
         expect(targets).toEqual([at, at + 1]);
+        expect(parked?.disabled).toBe(true);
+        expect(parked?.value).toBe("");
         const marks = performance.getEntriesByName("live:range-owner") as PerformanceMark[];
         expect(marks.map((mark) => mark.detail)).toEqual([
           [true, true],

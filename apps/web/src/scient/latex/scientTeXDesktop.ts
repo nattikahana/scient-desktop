@@ -43,36 +43,33 @@ export function attachDesktopRange(
   input.className = "scient-tex-range";
   input.setAttribute("aria-label", m(msg("ScientTeX paragraph")));
   input.autocomplete = "off";
+  // Mount once. Adding a flex child immediately before focus can force
+  // the whole paper to lay out while the first key is waiting.
+  input.disabled = true;
+  workspace.append(input);
+  const publication = createEditorBackgroundTask();
   let active: ReturnType<typeof createScientTeXWindow> | undefined;
   let host: ReturnType<typeof attachScientTeXInput> | undefined;
 
   function finish() {
-    // Removing a focused field synchronously fires blur again.
-    if (!host) return true;
-    if (!host.close()) return false;
+    // Disabling the field can synchronously fire blur again.
+    if (input.disabled) return true;
+    if (host && !host.close()) return false;
     host = undefined;
     active = undefined;
-    input.remove();
+    input.disabled = true;
+    input.value = "";
+    input.setCustomValidity("");
     return true;
   }
 
-  const press = (event: MouseEvent) => {
-    if (
-      !event.altKey ||
-      event.button ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.defaultPrevented ||
-      !view.editable ||
-      view.composing ||
-      !finish()
-    )
-      return;
+  const open = (event: MouseEvent) => {
     const doc = projection();
     const at = doc && plainParagraphAtPoint(view, event.clientX, event.clientY);
     if (!doc || !at || doc.blocks.length !== view.state.doc.childCount) return;
     const position = at.index(0);
+    if (!(event.target instanceof Node) || !view.nodeDOM(at.before(1))?.contains(event.target))
+      return;
     const block = doc.blocks[position];
     if (!block || block.source !== at.parent.textContent) return;
     const start = at.start();
@@ -142,25 +139,48 @@ export function attachDesktopRange(
       },
       undefined,
       recoveryKey,
-      createEditorBackgroundTask(),
+      publication,
     );
     host = attachScientTeXInput(input, active);
     input.setCustomValidity("");
-    workspace.append(input);
+    input.disabled = false;
     if (!host.activate(position, 0, at.parentOffset)) {
       finish();
       return;
     }
+    traceLive("range-focus", [position, at.parentOffset]);
+    return true;
+  };
+
+  const press = (event: MouseEvent) => {
+    if (
+      !event.altKey ||
+      event.button ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.defaultPrevented ||
+      !view.editable ||
+      view.composing
+    )
+      return;
+    // A moving page can put a gap or a different block under the pointer.
+    // Never let the following keys fall through to an unrelated Visual caret.
     event.preventDefault();
     event.stopPropagation();
-    traceLive("range-focus", [position, at.parentOffset]);
+    if (!finish() || open(event)) return;
+    input.readOnly = true;
+    input.value = m(msg("Click a plain paragraph with Alt held to try again."));
+    input.disabled = false;
+    input.focus({ preventScroll: true });
+    traceLive("range-miss", []);
   };
 
   input.addEventListener("keydown", (event) => {
     if (event.isComposing || (event.key !== "Escape" && event.key !== "Enter")) return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.key === "Escape" && !active?.revert()) return;
+    if (event.key === "Escape" && active && !active.revert()) return;
     if (finish()) root.focus({ preventScroll: true });
   });
   const blur = (event: FocusEvent) => {
@@ -170,8 +190,12 @@ export function attachDesktopRange(
       active?.dirty &&
       event.relatedTarget instanceof Element &&
       !workspace.contains(event.relatedTarget)
-    )
+    ) {
+      // The first chat keys can arrive before the paragraph's quiet timer.
+      // Keep the original deadline. Explicit saves still flush immediately.
+      if (event.relatedTarget.closest(".composer-tiptap")) publication.waitForDeadline();
       return;
+    }
     finish();
   };
   input.addEventListener("blur", blur);

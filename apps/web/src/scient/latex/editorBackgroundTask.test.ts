@@ -49,3 +49,25 @@ it("runs nothing once canceled", () => {
   vi.advanceTimersByTime(5_000);
   expect(work).not.toHaveBeenCalled();
 });
+
+it("keeps the first edit's deadline on a chat switch and resets it on reuse", () => {
+  const task = createEditorBackgroundTask();
+  const publish = vi.fn();
+  task.schedule(publish);
+  vi.advanceTimersByTime(90);
+  task.schedule(publish);
+  task.waitForDeadline();
+  vi.advanceTimersByTime(909);
+  expect(publish).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(A_PAINT);
+  expect(publish).toHaveBeenCalledOnce();
+
+  task.schedule(publish);
+  task.waitForDeadline();
+  task.cancel();
+  task.schedule(publish);
+  vi.advanceTimersByTime(120 + A_PAINT);
+  expect(publish).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(1000);
+  expect(publish).toHaveBeenCalledTimes(2);
+});

@@ -752,14 +752,17 @@ export const LatexPagedPresentation = Extension.create<{
             { node: DocumentNode; measurement: Measurement; layout: unknown; previous: unknown }
           >();
           const schedule = (cancel = true) => {
-            // A source or setup pass already includes every deferred reveal.
-            reveals?.cancel();
             progress.pending = true;
             if (!cancel && running) {
               refresh = true;
               return;
             }
             refresh = false;
+            // Reveals and preview completions can arrive during a pass.
+            // Coalesce their follow-up too, without pausing a partial layout.
+            if (!cancel && !frame && previousPlan && reveals?.defer()) return;
+            // Source and setup passes absorb pending work immediately.
+            reveals?.cancel();
             epoch++;
             if (!frame && !disposed) frame = requestAnimationFrame(start);
           };
@@ -1950,12 +1953,10 @@ export const LatexPagedPresentation = Extension.create<{
               frame = requestAnimationFrame(start);
               return;
             }
-            // Loading mutates the document every frame. Wait before requesting
-            // geometry, otherwise the waiting loop lays out each growing slice.
-            // Width observation resumes hidden panes and DOM-only tests.
-            if (!canMeasure()) return;
             const generation = epoch;
             const iterator = work(view.state.doc, generation);
+            const yieldToInput = previousPlan && reveals?.createInputYield();
+            let started = false;
             running = true;
             const resume = () => {
               frame = 0;
@@ -1966,19 +1967,24 @@ export const LatexPagedPresentation = Extension.create<{
                 start();
                 return;
               }
+              if (yieldToInput?.()) {
+                frame = requestAnimationFrame(resume);
+                return;
+              }
               // React can detach the paper before Tiptap destroys its view. Hidden panes
               // also lose geometry between yields; width observation starts a fresh pass.
               if (!canMeasure()) {
                 iterator.return();
                 running = false;
                 // A hide/show within one rendering update may not emit a width change.
-                schedule();
+                if (started) schedule();
                 return;
               }
+              started = true;
               if (!iterator.next().done) frame = requestAnimationFrame(resume);
               else {
                 running = false;
-                if (refresh) schedule();
+                if (refresh) schedule(false);
               }
             };
             resume();
@@ -1993,9 +1999,7 @@ export const LatexPagedPresentation = Extension.create<{
               );
               visibilityRevision++;
               progress.visibility.set(element, { skipped: false, reveal: visibilityRevision });
-              if (reveals && !running && !frame && previousPlan && reveals.defer())
-                progress.pending = true;
-              else schedule(false);
+              schedule(false);
               return true;
             } catch {
               /* A replaced view no longer owns a document position. */
@@ -2011,7 +2015,7 @@ export const LatexPagedPresentation = Extension.create<{
           const { signal } = listeners;
           const reveals =
             import.meta.env.DEV && rangeEnabled()
-              ? deferScrollReveals(view.dom, () => schedule(false), signal)
+              ? deferScrollReveals(view.dom, () => schedule(), signal)
               : null;
           view.dom.addEventListener("scient-latex-math-preview", invalidate, { signal });
           view.dom.addEventListener("scient-latex-content-resized", invalidate, { signal });

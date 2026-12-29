@@ -174,6 +174,21 @@ export function pagedPositionAtPoint(view: EditorView, left: number, top: number
 const ANCHOR_BLOCK =
   "p, li, h1, h2, h3, h4, h5, h6, .node-latexDisplayMath, .node-latexRichPreview, .node-latexRawBlock, .scient-latex-footnotes";
 
+/** Ignore distant text selected by the browser from a page margin or gap. */
+export function readingLineAtPoint(view: EditorView, left: number, y: number) {
+  try {
+    const position = pagedPositionAtPoint(view, left, y);
+    if (position === null) return null;
+    const line = view.coordsAtPos(position);
+    const tolerance = Math.max(4, (line.bottom - line.top) / 2);
+    return y >= line.top - tolerance && y <= line.bottom + tolerance
+      ? { position, top: line.top }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Page margins and column gutters must not hide the first visible reading line. */
 export function readLatexVisibleReadingTarget(
   view: EditorView,
@@ -193,24 +208,14 @@ export function readLatexVisibleReadingTarget(
     (!element.closest('[data-layout="sourceColumns"]') || element.closest(ANCHOR_BLOCK));
   // Text at the top edge is the reading line itself: anchoring a
   // later line would let rewrapping above it move the top line.
-  const readsText = () => {
-    if (!usable(view.dom.ownerDocument.elementFromPoint(left, y))) return false;
-    try {
-      const position = pagedPositionAtPoint(view, left, y);
-      if (position === null) return false;
-      const line = view.coordsAtPos(position);
-      const tolerance = Math.max(4, (line.bottom - line.top) / 2);
-      return y >= line.top - tolerance && y <= line.bottom + tolerance;
-    } catch {
-      return false;
-    }
-  };
+  let hit = view.dom.ownerDocument.elementFromPoint(left, y);
   // The planner already knows the visible line origins. Page margins
   // and column gutters must not make hit testing reveal dozens of
   // otherwise skipped blocks while searching for the first line.
   const geometry = latexPagedKey.getState(view.state)?.geometry;
   const zoom = paperZoom(view, paper);
-  if (geometry?.length && !readsText()) {
+  const lineAtEdge = geometry?.length && usable(hit) ? readingLineAtPoint(view, left, y) : null;
+  if (geometry?.length && !lineAtEdge) {
     const top = (y - paper.top) / zoom;
     const bottom = (box.bottom - paper.top) / zoom;
     const first = firstVisiblePageLine(geometry, top, bottom);
@@ -220,13 +225,13 @@ export function readLatexVisibleReadingTarget(
         if (line.bottom > box.top && line.top < box.bottom) {
           left = (line.left + line.right) / 2;
           y = Math.max(box.top + 1, (line.top + line.bottom) / 2);
+          hit = view.dom.ownerDocument.elementFromPoint(left, y);
         }
       } catch {
         // Replaced atom views retain the ordinary hit-test fallback.
       }
     }
   }
-  let hit = view.dom.ownerDocument.elementFromPoint(left, y);
   // A page margin or column gutter has no text at the viewport edge.
   // Anchor the first visible content below it rather than dropping the anchor.
   if (!usable(hit)) {
@@ -249,5 +254,5 @@ export function readLatexVisibleReadingTarget(
   while (block.parentElement !== view.dom) block = block.parentElement!;
   const inner = hit.closest(ANCHOR_BLOCK);
   const element = inner && block.contains(inner) ? inner : block;
-  return { block, element, left, top: y };
+  return { block, element, left, top: y, lineAtEdge, zoom };
 }

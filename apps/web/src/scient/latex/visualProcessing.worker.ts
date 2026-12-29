@@ -1,4 +1,4 @@
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { applyLatexVisualDocumentChange, compileScientTeX } from "./latexVisualDocument";
 import { bibliographyChoices, documentReferenceChoices } from "./latexAuthoringModel";
 import {
   visualChangeReply,
@@ -21,7 +21,7 @@ self.addEventListener("message", (event: MessageEvent<VisualProcessingRequest>) 
   const reply: VisualProcessingReply = { id, output: null };
   try {
     if (input.kind === "project") {
-      const projection = projectLatexVisualDocument(input.source, 0, input.setupSource);
+      const projection = compileScientTeX(input.source, 0, input.setupSource);
       const projectionBytes = state.sizeOf(projection);
       reply.output = { kind: "project", projection, projectionBytes };
       // Nearby fragments are cached by the window. Retaining them here

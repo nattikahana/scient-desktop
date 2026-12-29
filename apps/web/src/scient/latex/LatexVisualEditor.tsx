@@ -410,11 +410,7 @@ import {
   handleLatexObjectClick,
   preserveLatexCaret,
 } from "./latexObjectCaret";
-import {
-  singleMathReferenceLabel,
-  withMathReferenceLabel,
-  withMathNumbering,
-} from "./latexMathNumbering";
+import { compileEquation, labelEquation, toggleNumbering } from "./scientTeX/equation";
 import {
   alignedMathBody,
   isAlignedMath,
@@ -516,7 +512,7 @@ import { latexCounterStepAttributes } from "./latexListCounters";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
 import { latexDisplayMathKind } from "./latexDisplayMathKinds";
 import { mathFieldKeptInside, narrowMathFieldEdit } from "./latexMathFieldEdit";
-import { latexPreambleEnd, latexWithoutComments } from "./latexSourceSyntax";
+import { latexPreambleEnd } from "./latexSourceSyntax";
 import { LatexTitleView } from "./LatexTitleView";
 import { LatexTableToolbar } from "./LatexTableToolbar";
 import { LatexFigureToolbar } from "./LatexFigureToolbar";
@@ -525,12 +521,7 @@ import { LatexCodeControls } from "./LatexCodeControls";
 import { LatexListControls } from "./LatexListControls";
 import { renameLatexLabel } from "./latexLabelAuthoring";
 import { latexDisplayWithoutComments } from "./latexFrontMatter";
-import {
-  editLatexTable,
-  type LatexTableAction,
-  latexTableColumnTypes,
-  latexTableRulePresentation,
-} from "./latexTableAuthoring";
+import { editLatexTable, type LatexTableAction } from "./latexTableAuthoring";
 import {
   LatexAuthoringContext,
   LatexDocumentAuthoring,
@@ -552,11 +543,7 @@ import {
 } from "./latexKeyboardLift";
 import { latexItemOpenersKept } from "./latexItemOwners";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
-import {
-  latexKeyWithoutComments,
-  latexLabelReferenced,
-  latexRepeatsLabel,
-} from "./latexLabelAuthoring";
+import { latexKeyWithoutComments, latexRepeatsLabel } from "./latexLabelAuthoring";
 import {
   LATEX_ITEMS_CLIPBOARD,
   latexCarriedItemsEdit,
@@ -614,7 +601,9 @@ import {
 } from "./latexVisualLayout";
 import "katex/dist/katex-swap.min.css";
 import { ScientTooltip } from "~/scient/presentation/ScientTooltip";
-import { latexGraphicsOptions, latexGraphicsLength, latexGraphicsPaths } from "./latexGraphics";
+import { compileTable, tableRules, lockedCellPreview } from "./scientTeX/grid";
+import { latexGraphicsPaths } from "./latexGraphics";
+import { compileGraphic } from "./scientTeX/graphic";
 import { latexDocumentLinkColors } from "./latexDocumentLinks";
 import { paperZoom } from "./latexNaturalMeasurement";
 import { pagedSheetAt, pagedSheetTop } from "./latexPagedSheets";
@@ -643,14 +632,10 @@ import {
   latexVisualLayoutProfile,
   latexVisualScientificSource,
   latexVisualTableSource,
-  latexVisualTablePresentation,
   latexVisualFloatHasCaption,
-  latexVisualTableFormatting,
   latexTableSelectionBounds,
-  latexVisualMathSource,
   serializeLatexVisualBlock,
   latexVisualTableCellsClipboard,
-  parseLatexVisualMathSource,
   parseStructuredMathEnvironment,
   projectLatexVisualDocument,
   prepareLatexDocumentTitle,
@@ -666,7 +651,6 @@ import {
   latexRomanNumber,
   LATEX_HEADING_STYLES,
   panelCaptionParts,
-  type LatexTableCellLayout,
   type LatexFigurePanel,
   type LatexVisualDocument,
   type LatexVisualMathAttributes,
@@ -1423,62 +1407,37 @@ function LatexMathView({
     activeMath.update(next);
   });
 
-  const numbered = latexDisplayMathKind(attributes.environment)?.numbered === true;
-  const equationSource = latexVisualMathSource(attributes, display);
-  const referenceLabel = display ? singleMathReferenceLabel(equationSource) : null;
+  const { numbered, referenceLabel, numberingProtected } = compileEquation(attributes, display);
   const structureRestriction =
     attributes.numberingSource && referenceLabel === null
       ? gt`Edit imported row numbering in Source to preserve its labels and tags.`
       : null;
-  const numberingProtected = Boolean(
-    attributes.numberingSource && withMathNumbering(equationSource, !numbered) === null,
-  );
-  // Numbering and labels must edit the live equation, including the field's last keystroke.
-  const flushEquationSource = () => {
+  // Flush before deciding what to change. A pending keystroke can replace the equation.
+  const flushEquation = () => {
     if (!mathField.current?.flush()) return null;
     const position = getPos();
     const current = position === undefined ? null : editor.state.doc.nodeAt(position);
-    if (!current) return null;
-    return latexVisualMathSource({ ...current.attrs, tex: String(current.attrs.tex ?? "") }, true);
+    if (!current || current.type !== node.type || current.attrs.lockedSource) return null;
+    return compileEquation({ ...current.attrs, tex: String(current.attrs.tex ?? "") }, true);
   };
   const changeNumbering = () => {
     if (sourceError || numberingProtected) return;
-    const source = flushEquationSource();
-    if (source === null) return;
-    // An equation without a number has nothing to refer to: its label goes with the
-    // number, unless the text still refers to it.
-    const paper = completionContext.current.referenceSource?.() ?? "";
-    if (numbered && referenceLabel && latexLabelReferenced(paper, referenceLabel)) {
+    const equation = flushEquation();
+    if (!equation) return;
+    const change = toggleNumbering(equation, completionContext.current.referenceSource?.() ?? "");
+    if (!change) return;
+    if (change.kind === "referenced") {
       setShortcutHint(gt`The text refers to this equation. Remove those references first.`);
-      return;
-    }
-    const plain = numbered && referenceLabel ? withMathReferenceLabel(source, "") : source;
-    const next = plain === null ? null : withMathNumbering(plain, !numbered);
-    const parsed = next === null ? null : parseLatexVisualMathSource(next, true);
-    if (parsed) {
-      updateAttributes({ numbering: null, numberingSource: null, environment: null, ...parsed });
+    } else if (change.kind === "attributes") {
+      updateAttributes(change.attributes);
       setSourceError(null);
-    } else {
-      // Existing align/gather blocks retain their row structure and numbering scope.
-      const environment = attributes.environment;
-      changeType(
-        environment && /^(?:align|gather|multline|flalign)$/u.test(environment)
-          ? `environment:${environment}*`
-          : environment && /^(?:align|gather|multline|flalign)\*$/u.test(environment)
-            ? `environment:${environment.slice(0, -1)}`
-            : numbered
-              ? "display-bracket"
-              : "environment:equation",
-      );
-    }
+    } else changeType(change.type);
   };
   const changeReferenceLabel = (label: string) => {
     if (sourceError || label === referenceLabel) return;
-    const source = flushEquationSource();
-    if (source === null) return;
-    const next = withMathReferenceLabel(source, label);
-    const parsed = next === null ? null : parseLatexVisualMathSource(next, true);
-    if (parsed) updateAttributes({ numbering: null, numberingSource: null, ...parsed });
+    const equation = flushEquation();
+    const next = equation && labelEquation(equation, label);
+    if (next) updateAttributes(next);
   };
 
   const structureActions = mathContext
@@ -2214,13 +2173,12 @@ function LatexInlineCommandView({
     focusBesideCommand(editor, getPos(), direction > 0 ? node.nodeSize : 0);
   };
   if (name === "includegraphics" && imageWorkspace) {
-    const options = latexGraphicsOptions(linkText);
     return (
       <NodeViewWrapper as="span" className="scient-latex-inline-image" contentEditable={false}>
         <LatexFigureImage
           alt={argument}
           path={argument}
-          width={options?.width ?? ""}
+          width=""
           options={linkText}
           workspace={imageWorkspace}
         />
@@ -2885,10 +2843,6 @@ function normalizeFigurePath(sourceRelativePath: string, figurePath: string): st
   return normalized.length > 0 ? normalized.join("/") : null;
 }
 
-function visualFigureWidth(width: string): string | undefined {
-  return latexGraphicsLength(width) ?? undefined;
-}
-
 function LatexFigureImage(props: {
   readonly alt: string;
   readonly path: string;
@@ -2965,8 +2919,8 @@ function LatexFigureImage(props: {
       element.removeEventListener("scient-latex-preview-retry", retry);
     };
   };
-  const graphics = latexGraphicsOptions(props.options ?? "");
-  const trimIdentity = JSON.stringify(graphics?.trim ?? null);
+  const graphics = compileGraphic(props.width, props.options);
+  const trimIdentity = JSON.stringify(graphics.trim ?? null);
   const [physical, setPhysical] = useState<{
     url: string;
     size: { width: number; height: number } | null;
@@ -2992,31 +2946,25 @@ function LatexFigureImage(props: {
     return () => controller.abort();
   }, [imageUrl, trimIdentity]);
   const style: CSSProperties = {
-    width: visualFigureWidth(props.width || graphics?.width || ""),
-    height:
-      graphics?.height && !graphics.keepAspectRatio
-        ? (latexGraphicsLength(graphics.height) ?? undefined)
-        : undefined,
-    maxHeight:
-      graphics?.height && graphics.keepAspectRatio
-        ? (latexGraphicsLength(graphics.height) ?? undefined)
-        : undefined,
+    width: graphics.width,
+    height: graphics.keepAspectRatio ? undefined : graphics.height,
+    maxHeight: graphics.keepAspectRatio ? graphics.height : undefined,
     // An automatic width lets max-height constrain the box without stretching the photo.
-    ...(graphics?.keepAspectRatio && graphics.height && intrinsic?.url === imageUrl
+    ...(graphics.keepAspectRatio && graphics.height && intrinsic?.url === imageUrl
       ? {
           width: "auto",
-          maxWidth: visualFigureWidth(props.width || graphics.width),
+          maxWidth: graphics.width,
           aspectRatio: `${intrinsic.width} / ${intrinsic.height}`,
         }
       : {}),
   };
-  if (graphics?.trim && physical?.url === imageUrl && physical.size) {
+  if (graphics.trim && physical?.url === imageUrl && physical.size) {
     const [left, bottom, right, top] = graphics.trim as [number, number, number, number];
     const width = physical.size.width - left - right;
     const height = physical.size.height - top - bottom;
     if (width > 0 && height > 0 && imageUrl && !timedOut) {
-      const preferred = visualFigureWidth(props.width || graphics.width) ?? `${width}in`;
-      const limit = graphics.height && latexGraphicsLength(graphics.height);
+      const preferred = graphics.width ?? `${width}in`;
+      const limit = graphics.height;
       return (
         <svg
           ref={attachPreview}
@@ -3050,7 +2998,7 @@ function LatexFigureImage(props: {
       );
     }
   }
-  if (!graphics?.trim && imageUrl !== null && failedUrl !== imageUrl && !timedOut)
+  if (!graphics.trim && imageUrl !== null && failedUrl !== imageUrl && !timedOut)
     return (
       <img
         ref={attachPreview}
@@ -3074,7 +3022,7 @@ function LatexFigureImage(props: {
     asset._tag === "Failure" ||
     failedUrl !== null ||
     timedOut ||
-    Boolean(graphics?.trim && physical?.url === imageUrl && !physical.size);
+    Boolean(graphics.trim && physical?.url === imageUrl && !physical.size);
   return (
     <div
       ref={attachPreview}
@@ -3219,20 +3167,20 @@ function LatexRichPreviewView({
   const itemIds = Array.isArray(node.attrs.itemIds)
     ? (node.attrs.itemIds as unknown[]).map(String)
     : [];
-  const rows = Array.isArray(node.attrs.rows)
-    ? (node.attrs.rows as unknown[]).filter(Array.isArray).map((row) => row.map(String))
-    : [];
-  const rowIds = Array.isArray(node.attrs.rowIds)
-    ? (node.attrs.rowIds as unknown[]).map(String)
-    : [];
-  const columnIds = Array.isArray(node.attrs.columnIds)
-    ? (node.attrs.columnIds as unknown[]).map(String)
-    : [];
-  const columnAlignments = Array.isArray(node.attrs.columnAlignments)
-    ? (node.attrs.columnAlignments as unknown[]).map((alignment) =>
-        alignment === "center" || alignment === "right" ? alignment : "left",
-      )
-    : [];
+  const {
+    rows,
+    rowIds,
+    columnIds,
+    columnAlignments,
+    tablePresentation,
+    tableFormatting,
+    tableColumnKinds,
+    mixedTableColumns,
+    tableLayout,
+    tableCellLocked,
+    tableCells,
+    types: columnTypes,
+  } = compileTable(node.attrs, tablePreamble);
   const caption = String(node.attrs.caption ?? "");
   const removeEmptyCaption = () => {
     if (!editor.isEditable || node.attrs.editable !== true || editor.isDestroyed) return;
@@ -3253,18 +3201,6 @@ function LatexRichPreviewView({
   const editable = editorEditable && structureEditable;
   const controlsVisible = kind === "table" ? objectActive : selected || objectActive;
   const tableEditable = kind === "table" && structureEditable;
-  const tablePresentation = latexVisualTablePresentation(
-    String(node.attrs.raw ?? ""),
-    tablePreamble,
-  );
-  const tableFormatting = latexVisualTableFormatting(node.toJSON());
-  const tableColumnKinds = node.attrs.tableCanonical
-    ? (rows[0]?.map(() => (node.attrs.tableKind === "stretch" ? "flexible" : "natural")) ?? [])
-    : tablePresentation.columnKinds;
-  const mixedTableColumns =
-    node.attrs.tableKind === "stretch" &&
-    tableColumnKinds.includes("flexible") &&
-    tableColumnKinds.includes("natural");
   // A row or column removed under the selected cell moves the selection inside the table.
   const tableShape = `${kind}:${rows.length}:${rows[0]?.length ?? ""}`;
   const [clampedTableShape, setClampedTableShape] = useState<string | null>(null);
@@ -3318,19 +3254,6 @@ function LatexRichPreviewView({
     element.addEventListener("scient-latex-pagination-table", paginate);
     return () => element.removeEventListener("scient-latex-pagination-table", paginate);
   }, [longtable]);
-  const tableLayout = (sourceMeta?.tableLayout ?? []) as (LatexTableCellLayout | null)[][];
-  // Cells whose source the field cannot hold render read-only; the rest of the table stays editable.
-  const lockedTableCells = (sourceMeta?.lockedCells ?? null) as (string | null)[][] | null;
-  const tableCellLocked = (row: number, column: number) =>
-    typeof lockedTableCells?.[row]?.[column] === "string";
-  const tableCells = rows.flatMap((row, r) =>
-    row.flatMap((_cell, c) => {
-      const layout = tableLayout[r]?.[c];
-      return (!layout || (layout.row === r && layout.column === c)) && !tableCellLocked(r, c)
-        ? [{ row: r, column: c }]
-        : [];
-    }),
-  );
   const tableNumber = useLatexReferenceState(kind === "table" ? editor : null, (current) => {
     const position = getPos();
     return current && typeof position === "number"
@@ -3795,7 +3718,7 @@ function LatexRichPreviewView({
   // Structural and formatting edits count the document's defined columns and
   // never rewrite a cell the table shows as source.
   const tableEditOptions = {
-    types: latexTableColumnTypes(tablePreamble),
+    types: columnTypes,
     locked: (_cell: string, row: number, column: number) => tableCellLocked(row, column),
   };
   const changeTableAxis = (
@@ -5218,14 +5141,7 @@ function LatexRichPreviewView({
                           return null;
                         const format = tableFormatting[rowIndex]?.[cellIndex];
                         const columnKind = tableColumnKinds[cellIndex] ?? "natural";
-                        const topRule = latexTableRulePresentation(
-                          layout?.topRule,
-                          layout?.topWidth,
-                        );
-                        const bottomRule = latexTableRulePresentation(
-                          layout?.bottomRule,
-                          layout?.bottomWidth,
-                        );
+                        const { topRule, bottomRule } = tableRules(layout);
                         const justified =
                           !node.attrs.tableCanonical &&
                           (layout
@@ -5268,11 +5184,7 @@ function LatexRichPreviewView({
                         };
                         const content = tableCellLocked(rowIndex, cellIndex) ? (
                           <LatexProsePreview
-                            // A threeparttable note marker prints as a superscript label.
-                            source={latexWithoutComments(cell).replace(
-                              /\\tnote\s*\{([^{}]*)\}/gu,
-                              "\\textsuperscript{$1}",
-                            )}
+                            source={lockedCellPreview(cell)}
                             editor={editor}
                             rootSource={tablePreamble}
                           />

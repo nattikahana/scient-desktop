@@ -1,4 +1,4 @@
-import { projectLatexVisualDocument, type LatexVisualDocument } from "./latexVisualDocument";
+import { compileScientTeX, type LatexVisualDocument } from "./latexVisualDocument";
 import { fragmentCandidate } from "./scientTeXFragment";
 import { processVisualDocument } from "./visualProcessing";
 import { createVisualProjectionCache } from "./visualProjectionCache";
@@ -28,7 +28,7 @@ export const prepareFragment: typeof projectInWorker = (source, receive, kind) =
   const task = setTimeout(() => {
     let projection: LatexVisualDocument | null = null;
     try {
-      projection = projectLatexVisualDocument(source);
+      projection = compileScientTeX(source);
     } catch {
       // Keep the draft available if the parser cannot read it.
     }

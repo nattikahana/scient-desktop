@@ -1,5 +1,5 @@
 import type { LatexTableCellLayout } from "./latexVisualDocument";
-import { latexTableRulePresentation } from "./latexTableAuthoring";
+import { tableRules } from "./scientTeX/grid";
 import type { Editor } from "@tiptap/core";
 import { LatexProsePreview } from "./LatexProsePreview";
 
@@ -54,8 +54,7 @@ export function LatexLongTableBand({
           {row.map((text, column) => {
             const layout = band.layout[rowIndex]?.[column];
             if (layout && (layout.row !== rowIndex || layout.column !== column)) return null;
-            const topRule = latexTableRulePresentation(layout?.topRule, layout?.topWidth);
-            const bottomRule = latexTableRulePresentation(layout?.bottomRule, layout?.bottomWidth);
+            const { topRule, bottomRule } = tableRules(layout);
             return (
               <td
                 // oxlint-disable-next-line react/no-array-index-key -- Column coordinates own merged-cell layout; equal text is not a cell identity.

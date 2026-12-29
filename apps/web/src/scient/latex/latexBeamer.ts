@@ -1127,7 +1127,9 @@ function scientific(
   };
 }
 
-function project(source: string, shape: Container, hooks: LatexBeamerHooks): JSONContent {
+type BeamerReader = Pick<LatexBeamerHooks, "project" | "parseInline">;
+
+function project(source: string, shape: Container, hooks: BeamerReader): JSONContent {
   const content = shape.slots.flatMap((slot): JSONContent | JSONContent[] => {
     const value = slot.type === "inherited" ? slot.value : source.slice(slot.from, slot.to);
     if (slot.type === "body") return hooks.project(value);
@@ -1412,7 +1414,7 @@ export function parseLatexBeamerBlock(
   source: string,
   depth: number,
   beamer: LatexBeamerSetup,
-  hooks: LatexBeamerHooks,
+  hooks: BeamerReader,
 ): JSONContent | null {
   if (depth >= 32) return null;
   // What the deck's mode does not print, or might not, stays exact locked source.

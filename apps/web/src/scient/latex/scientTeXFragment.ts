@@ -5,7 +5,7 @@ import {
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import {
   latexSourceEditKeepsLocks,
-  projectLatexVisualDocument,
+  compileScientTeX,
   type LatexVisualDocument,
 } from "./latexVisualDocument";
 import { Entry } from "./scientTeXIdentity";
@@ -35,7 +35,7 @@ export function readFragment(
   prepared?: LatexVisualDocument,
 ) {
   if (!fragmentCandidate(source)) return null;
-  const doc = prepared ?? projectLatexVisualDocument(source);
+  const doc = prepared ?? compileScientTeX(source);
   const [block] = doc.blocks;
   if (
     doc.source !== source ||

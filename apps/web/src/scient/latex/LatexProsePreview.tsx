@@ -6,12 +6,11 @@ import {
   latexReferencePresentation,
   navigateToEquation,
 } from "./latexEquationReferences";
-import { projectLatexVisualDocument } from "./latexVisualDocument";
+import { compilePreview } from "./scientTeX/preview";
 import { LATEX_CANVAS_TEXT_MARKS } from "./latexTextFormatting";
 import { latexDirectionMark } from "./latexLanguage";
 import type { JSONContent } from "@tiptap/core";
-import { latexColorCss, latexDocumentColors } from "./latexColorBoxes";
-import { latexDocumentMathSetup } from "./latexDocumentMacros";
+import { latexColorCss } from "./latexColorBoxes";
 import { installMathReadingPreview, mathReadingPreview } from "./mathReadingPreview";
 import { msg } from "gt-react";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
@@ -23,18 +22,8 @@ export function appendLatexProsePreview(
   editor?: Editor,
   rootSource?: string,
 ) {
-  const projection = projectLatexVisualDocument(source, 0, rootSource ?? source);
-  const content = projection.content.content ?? [];
-  const supported = (node: JSONContent): boolean =>
-    ["text", "hardBreak", "latexInlineMath"].includes(String(node.type)) ||
-    (!!editor &&
-      node.type === "latexInlineCommand" &&
-      (["ref", "eqref"].includes(String(node.attrs?.name)) ||
-        (node.attrs?.name === "cite" && /^\\cite\{[^{}]+\}$/u.test(String(node.attrs.raw))))) ||
-    ((node.type === "paragraph" ||
-      (node.type === "latexScientific" && node.attrs?.layout?.kind === "contentGroup")) &&
-      (node.content ?? []).every(supported));
-  if (projection.rawBlocks || !content.every(supported)) {
+  const preview = compilePreview(source, !!editor, rootSource);
+  if (!preview) {
     element.dataset.sourceFallback = "true";
     element.textContent = source;
     return;
@@ -42,8 +31,7 @@ export function appendLatexProsePreview(
   delete element.dataset.sourceFallback;
   const fragment = document.createDocumentFragment();
   const cancel: (() => void)[] = [];
-  const setup = latexDocumentMathSetup(rootSource ?? source);
-  const colors = latexDocumentColors(rootSource ?? source);
+  const { content, macros, colors } = preview;
   let disposed = false;
   const append = (parent: globalThis.Node, node: JSONContent) => {
     if (node.type === "paragraph") {
@@ -75,7 +63,7 @@ export function appendLatexProsePreview(
         "[data-math-preview-content]",
       )!;
       cancel.push(
-        mathReadingPreview(tex, false, setup.macros, colors, (markup) => {
+        mathReadingPreview(tex, false, macros, colors, (markup) => {
           if (disposed) return;
           if (markup === null) content.textContent = tex;
           else content.innerHTML = markup;

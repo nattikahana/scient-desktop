@@ -28,7 +28,9 @@ export function openingBudget(pending = pendingInput) {
     next(now: number, previousMs: number) {
       const cheap = previousMs < 16;
       const deadline = burstStart + (cheap ? COMPOSER_PROGRESS_MS : 1_000);
-      if (now - last < 200 && now < deadline) return "yield";
+      // A paced keystroke can land just after 200 ms when painting is slow.
+      // Keep that gap quiet too, subject to the same progress deadlines.
+      if (now - last < 300 && now < deadline) return "yield";
       if (!deferred && pending()) {
         deferred = true;
         return "yield";

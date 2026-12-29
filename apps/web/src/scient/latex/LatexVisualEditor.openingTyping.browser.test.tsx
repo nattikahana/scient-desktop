@@ -429,6 +429,35 @@ describe("typing while a long document loads", () => {
     expect(caret.anchorOffset).toBe("Line0000 ".length);
   });
 
+  it("keeps the first key at the clicked word in a skipped block after loading", async (context) => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    // This jump persists a reading position. Other cases open at the title.
+    await using mounted = await mountVisual(LINES, context, "settled-jump", false);
+    await waitForLatexVisualTestReadiness(mounted.container, context, "before a jump");
+    const root = mounted.editor.view.dom;
+    const line = [...root.querySelectorAll<HTMLElement>(":scope > p")].find((el) =>
+      el.textContent?.startsWith("Line0100 "),
+    )!;
+    line.scrollIntoView({ block: "center" });
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    const text = walker.nextNode()!;
+    const range = document.createRange();
+    range.setStart(text, "Line0100 ".length);
+    range.setEnd(text, "Line0100 a".length);
+    const box = range.getBoundingClientRect();
+    const x = box.left + 1,
+      y = box.top + box.height / 2;
+    // Simulate Chromium hit-testing a block before its descendants have painted.
+    const skipped = document.createElement("style");
+    skipped.textContent =
+      ".scient-latex-visual-document > p:not([data-latex-measure]):not([data-latex-caret]) { content-visibility: hidden; }";
+    document.head.append(skipped);
+    using _skipped = { [Symbol.dispose]: () => skipped.remove() };
+    expect(document.elementFromPoint(x, y)).toBe(line);
+    await batch([...click(x, y), ...typing("XYZ")]);
+    await expect.poll(() => mounted.shown.source).toBe(LINES.replace("Line0100 ", "Line0100 XYZ"));
+  });
+
   it("types where a click placed the caret, though blocks load above it", async (context) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await reopenMidway(context, { drawn: true });

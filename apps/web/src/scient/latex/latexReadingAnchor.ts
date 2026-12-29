@@ -409,16 +409,18 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             observer.flush();
             unobserved(() => target.removeAttribute("data-latex-measure"));
           };
-          // Right after scrolling an opening slice into view, Chromium can hit the
-          // paragraph but report offset zero for every word until its next paint.
+          // Right after a jump Chromium can hit a skipped block but report offset
+          // zero for every word until its next paint, even after pagination ends.
           // Render the pointed block until the next frame: the browser places a press's caret, and
           // ProseMirror reads a drop, only after this listener and its microtasks have run.
           const revealTarget = (event: Event) => {
-            if (!view.dom.hasAttribute("data-latex-loading")) return;
             let block = event.target instanceof Element ? event.target : null;
             while (block && block !== view.dom && block.parentElement !== view.dom)
               block = block.parentElement;
             if (!block || block === view.dom || block.hasAttribute("data-latex-measure")) return;
+            // A hit inside a descendant means the outer block was already drawn.
+            // During opening also protect nested targets as slices arrive.
+            if (event.target !== block && !view.dom.hasAttribute("data-latex-loading")) return;
             const target = block;
             unobserved(() => target.setAttribute("data-latex-measure", ""));
             requestAnimationFrame(() => {

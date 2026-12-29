@@ -141,6 +141,68 @@ function checkLocalDependencies(name: string, seen: Set<string>, via: string[] =
   }
 }
 
+it("runs the substitute workspace with only display components, browser controls and test tooling", () => {
+  const seen = new Set<string>();
+  checkLocalDependencies("scientTeXWorkspaceFake.scient.browser.test.ts", seen);
+  const external = new Set([
+    "gt-react",
+    "react",
+    "react-dom",
+    "react-dom/client",
+    "mathlive/static.css?inline",
+    "vite-plus/test",
+    "vitest/browser",
+    "~/scient/bidi/englishInterfaceMessages",
+  ]);
+  expect(seen).toEqual(
+    new Set([
+      "scientTeXWorkspaceFake.scient.browser.test.ts",
+      "scientTeXWorkspace.testkit.tsx",
+      "scientTeXInput.ts",
+      "scientTeX/view.ts",
+      "VisualWorkspace.tsx",
+      "VisualPaper.tsx",
+      "latexOpeningPresentation.tsx",
+      "TableSurface.tsx",
+      "LatexLongTableBand.tsx",
+      "LatexProsePreview.tsx",
+      "mathReadingNodeView.ts",
+      "mathReadingPreview.ts",
+      "mathLanguageStyles.ts",
+    ]),
+  );
+  // The message helper is outside this directory. Check its imports as well.
+  seen.add("../bidi/englishInterfaceMessages.ts");
+  for (const file of seen) {
+    const text = read(file);
+    expect(text, file).not.toMatch(
+      /\b(?:fetch|XMLHttpRequest|WebSocket|Worker|FileReader|showOpenFilePicker|indexedDB|localStorage|sessionStorage|desktopBridge|nativeApi)\b/u,
+    );
+    const { staticImports, staticExports, dynamicImports } = inspect(file, text);
+    expect(dynamicImports, file).toHaveLength(0);
+    expect(
+      staticExports.some((e) => e.entries.some((item) => item.moduleRequest)),
+      file,
+    ).toBe(false);
+    for (const { moduleRequest, entries } of staticImports) {
+      const path = moduleRequest.value;
+      if (
+        path.startsWith("./") &&
+        !path.includes("..") &&
+        file !== "../bidi/englishInterfaceMessages.ts"
+      ) {
+        if (path === "./scientTeX/view")
+          expect(
+            entries.every((e) => e.isType),
+            file,
+          ).toBe(true);
+        continue;
+      }
+      expect(external.has(path), file + " imports " + path).toBe(true);
+    }
+  }
+});
+
 it("keeps object controls and previews independent of editor nodes and document services", () => {
   const ui = new Set([
     "gt-react",

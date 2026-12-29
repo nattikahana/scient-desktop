@@ -17,7 +17,7 @@ export function createScientTeXWindow(
   publish: Published,
   project = prepareFragment,
   recoveryKey?: string,
-  publication?: ReturnType<typeof createEditorBackgroundTask>,
+  publication?: Pick<ReturnType<typeof createEditorBackgroundTask>, "schedule" | "cancel">,
 ) {
   const preparation = createRangePreparation(project);
   let active: ReturnType<typeof bind> | undefined;

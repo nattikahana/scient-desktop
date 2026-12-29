@@ -12604,7 +12604,9 @@ function LatexVisualEditorReady(
       task.schedule(remember);
     };
     scroll.addEventListener("scroll", scrolled, { passive: true });
-    scroll.addEventListener("scrollend", remember);
+    // Chromium can emit scrollend on every jump. The experimental field
+    // keeps the scheduled read and still flushes it on unmount.
+    if (!rangeEnabled()) scroll.addEventListener("scrollend", remember);
     return () => {
       scroll.removeEventListener("scroll", scrolled);
       scroll.removeEventListener("scrollend", remember);

@@ -39,5 +39,10 @@ export function createEditorBackgroundTask(quietMs = 120, maximumWaitMs = 1000) 
     due = Math.min(now + quietMs, deadline);
     if (timer === undefined && !cancelPaint) timer = setTimeout(wake, Math.ceil(due - now));
   };
-  return { schedule, cancel };
+  // Give a higher-priority edit the rest of this burst without moving
+  // the original deadline or starting another timer.
+  const waitForDeadline = () => {
+    if (deadline !== null) due = deadline;
+  };
+  return { schedule, cancel, waitForDeadline };
 }

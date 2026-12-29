@@ -36,6 +36,7 @@ export function pausableTasks({ createEditorBackgroundTask }: Tasks): Tasks {
           quiet.schedule(run);
         },
         cancel,
+        waitForDeadline: quiet.waitForDeadline,
       };
     },
   };

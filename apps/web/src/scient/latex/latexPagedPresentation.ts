@@ -19,6 +19,8 @@ import {
 import { appendLatexProsePreview } from "./LatexProsePreview";
 import { latexRunningPageFields, latexRunningPageStyle } from "./latexPageLayouts";
 import { createPageWindow, pageWindowEnabled } from "./latexPageWindow";
+import { rangeEnabled } from "./scientTeXSchedule";
+import { deferScrollReveals } from "./scientTeXReveals";
 import { latexBlockFootnotes, latexEquationReferencesKey } from "./latexEquationReferences";
 import { documentLayoutSettings } from "./latexDocumentLayoutSettings";
 import { latexPreambleEnd } from "./latexSourceSyntax";
@@ -750,6 +752,8 @@ export const LatexPagedPresentation = Extension.create<{
             { node: DocumentNode; measurement: Measurement; layout: unknown; previous: unknown }
           >();
           const schedule = (cancel = true) => {
+            // A source or setup pass already includes every deferred reveal.
+            reveals?.cancel();
             progress.pending = true;
             if (!cancel && running) {
               refresh = true;
@@ -1989,7 +1993,9 @@ export const LatexPagedPresentation = Extension.create<{
               );
               visibilityRevision++;
               progress.visibility.set(element, { skipped: false, reveal: visibilityRevision });
-              schedule(false);
+              if (reveals && !running && !frame && previousPlan && reveals.defer())
+                progress.pending = true;
+              else schedule(false);
               return true;
             } catch {
               /* A replaced view no longer owns a document position. */
@@ -2003,6 +2009,10 @@ export const LatexPagedPresentation = Extension.create<{
           };
           const listeners = new AbortController();
           const { signal } = listeners;
+          const reveals =
+            import.meta.env.DEV && rangeEnabled()
+              ? deferScrollReveals(view.dom, () => schedule(false), signal)
+              : null;
           view.dom.addEventListener("scient-latex-math-preview", invalidate, { signal });
           view.dom.addEventListener("scient-latex-content-resized", invalidate, { signal });
           const visibilityChanged = (event: Event) => {

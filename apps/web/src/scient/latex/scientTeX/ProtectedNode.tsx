@@ -5,7 +5,7 @@ import type { NodeViewProps } from "@tiptap/react";
 import { useContext, useId } from "react";
 import { NodeSelection } from "@tiptap/pm/state";
 import { CodeXml } from "lucide-react";
-import { coordinateSketch, figureSummary } from "../LatexDrawingPreview";
+import { coordinateSketch, figureSummary } from "./drawing";
 import { readProtectedBlock } from "../latexReadingBlock";
 import { LatexSourcePieceContext } from "./SourcePieceNode";
 import { LatexProsePreview } from "./ProseField";

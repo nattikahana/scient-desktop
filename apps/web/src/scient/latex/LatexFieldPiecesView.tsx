@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ComponentProps, type ComponentPropsWithoutRef } from "react";
-import type { LatexFieldPiece } from "./latexFieldPieces";
+import type { FieldPiece as LatexFieldPiece } from "./scientTeX/view";
 import { LatexTextField, replaceLatexFieldDraft } from "./LatexTextField";
 
 // Chromium's insertText emits input without beforeinput. Give the field's input history
@@ -40,12 +40,16 @@ export function LatexFieldPiecesView({
   // A typed line break, once written, splits its field: the text after it is the field after
   // the break's own piece, and the caret moves there.
   const line = useRef<HTMLSpanElement>(null);
-  const split = useRef<{ index: number; count: number; tail: number } | null>(null);
+  const split = useRef<{ index: number; count: number; tail: number; before: string } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the caret into the field a written line break made, once its pieces are drawn
   useLayoutEffect(() => {
     const broken = split.current;
+    // Focus and selection updates can reproject the same display values before
+    // the writer accepts the break. Only consume it on a changed field.
+    if (!broken || (pieces.length === broken.count && pieces[broken.index]?.text === broken.before))
+      return;
     split.current = null;
-    if (!broken || broken.count >= pieces.length || pieces[broken.index + 1]?.text !== "\n") return;
+    if (broken.count >= pieces.length || pieces[broken.index + 1]?.text !== "\n") return;
     const fields = line.current?.querySelectorAll<HTMLTextAreaElement>("textarea");
     const at = (index: number) =>
       [...(fields ?? [])].find((item) => item.dataset.frontMatterPiece === String(index));
@@ -87,6 +91,7 @@ export function LatexFieldPiecesView({
               insertText(event.currentTarget, text.replace(/[\t ]*(?:\r\n?|\n)[\t ]*/gu, " "));
             }}
             onValueChange={(text, _fieldId, kept) => {
+              split.current = null;
               if (text.includes("\n")) {
                 const element = line.current?.querySelector<HTMLTextAreaElement>(
                   `textarea[data-front-matter-piece="${index}"]`,
@@ -94,6 +99,7 @@ export function LatexFieldPiecesView({
                 split.current = {
                   index,
                   count: pieces.length,
+                  before: piece.text,
                   tail: text.length - (element?.selectionEnd ?? text.length),
                 };
               }

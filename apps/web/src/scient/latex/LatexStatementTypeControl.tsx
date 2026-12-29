@@ -1,30 +1,16 @@
-import type { Editor } from "@tiptap/core";
-import { useEditorState } from "@tiptap/react";
-import { latexEquationReferencesKey } from "./latexEquationReferences";
 import { DockMenu } from "../writing/dockChrome";
 import { LatexRadioChoices } from "./LatexFooterSubmenu";
 import { useGT } from "gt-react";
 
 /** Conversion choices use definitions already available in this document. */
 export function LatexStatementTypeControl(props: {
-  editor: Editor;
+  options: readonly { value: string; label: string }[];
   environment: string;
   disabled: boolean;
   onChange: (environment: string) => void;
 }) {
   const gt = useGT();
-  const declarations = useEditorState({
-    editor: props.editor,
-    selector: ({ editor }) => latexEquationReferencesKey.getState(editor.state)?.environments ?? [],
-  });
-  const options = (declarations ?? [])
-    .filter((item) => item.kind === "theorem" || item.name === props.environment)
-    .map((item) => ({ value: item.name, label: item.title || item.name }));
-  if (!options.some((option) => option.value === props.environment))
-    options.push({
-      value: props.environment,
-      label: props.environment[0]!.toUpperCase() + props.environment.slice(1),
-    });
+  const { options } = props;
   return (
     <DockMenu
       label={gt`Scientific statement type`}

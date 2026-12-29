@@ -51,7 +51,7 @@ import { useAdmission } from "./scientTeX/useAdmission";
 import { useOwnerUpdates } from "./scientTeX/useOwnerUpdates";
 import { useDocumentActions } from "./scientTeX/useDocumentActions";
 
-import { LocalArtworkContext } from "./LatexLocalSourcePanel";
+import { LocalArtworkContext } from "./ArtworkTools";
 
 import { GapCursor } from "@tiptap/pm/gapcursor";
 import { fieldNavigation } from "./latexFieldNavigation";
@@ -82,7 +82,7 @@ import {
   setLatexFontSize,
   stepLatexFontSize,
 } from "./latexFontCommands";
-import { LatexDirectionMenuItems } from "./LatexDirectionMenuItems";
+import { LatexDirectionMenuItems } from "./scientTeX/DirectionTools";
 import { LatexStructuredSelection } from "./latexStructuredSelection";
 import { latexSelectionCommand, runLatexSelectionCommand } from "./latexSelectionSession";
 
@@ -261,20 +261,20 @@ import "../markdownEditor/scient-markdown-editor.css";
 import { useLatexCitationOpener, type LatexCitationOpener } from "./useLatexCitationOpener";
 import { isCitationOpenClick, latexCitationOpenItems, latexQuoteBefore } from "./latexCitationOpen";
 
-import { type BibliographyDetails, type ReferenceFileCallbacks } from "./LatexReferencesPanel";
+import { type BibliographyDetails, type ReferenceFileCallbacks } from "./scientTeX/References";
 import { LatexFigureInsertDialog } from "./LatexFigureInsertDialog";
 import { LatexResultPicker } from "../results/LatexResultPicker";
 import { LatexFigureWidthHandle } from "./LatexFigureWidthHandle";
 import { compilePanel } from "./scientTeX/panel";
 import { LatexPanelSketch } from "./LatexPanelSketch";
 import { LatexFigureArtwork } from "./LatexFigureArtwork";
-import { LatexTikzArtwork } from "./LatexTikzView";
+import { LatexTikzArtwork } from "./scientTeX/Artwork";
 import { ColorBoxNode } from "./scientTeX/ColorBoxNode";
 import {
   LatexAlgorithmView,
   LatexAlgorithmLine,
   LatexAlgorithmComment,
-} from "./LatexAlgorithmView";
+} from "./scientTeX/AlgorithmNode";
 import { LatexBlockSwitchView, LatexEnvironmentContainerView } from "./scientTeX/EnvironmentNode";
 import { latexColorCss, latexColorBoxOpening } from "./latexColorBoxes";
 import { LatexInlineField } from "./scientTeX/LatexInlineField";
@@ -286,12 +286,13 @@ import {
 import { LatexWritingKeys } from "./latexWritingKeys";
 import { LatexBlockJoin, LatexSourcePieceKeys } from "./latexSourcePieces";
 import { withOccurrenceKeys } from "./latexOccurrenceKeys";
-import { coordinateSketch, drawingPreview } from "./LatexDrawingPreview";
+import { coordinateSketch, drawingPreview } from "./scientTeX/drawing";
 import { LatexSourcePieceContext, LatexSourcePieceView } from "./scientTeX/SourcePieceNode";
 
 import { LatexProseCompletion } from "./latexProseCompletion";
 import { LatexCommandContext } from "./LatexCompletionContext";
-import { LatexProsePreview } from "./scientTeX/ProseField";
+import { DocumentOutline, VisualPaper } from "./VisualPaper";
+import { appendLatexProsePreview, LatexProsePreview } from "./scientTeX/ProseField";
 
 import { uploadLatexImage } from "./imageUpload";
 import {
@@ -334,7 +335,7 @@ import { alignedMathBody } from "./latexMathLayout";
 
 import { type ProjectRecovery } from "./visualRecovery";
 
-import { LatexObjectToolbar } from "./LatexObjectToolbar";
+import { LatexObjectToolbar } from "./scientTeX/ObjectTools";
 import { ReplacementImages } from "./scientTeX/FigureTools";
 import { relativeLatexImagePath } from "./figureSource";
 import { latexProseCaretOffset } from "./latexProseCaret";
@@ -342,7 +343,7 @@ import { LatexFooterLabel } from "./LatexFooterLabel";
 import { LatexLinkAddress } from "./LatexLinkAddress";
 import { CitationTools } from "./scientTeX/CitationTools";
 import { ReferenceTools } from "./scientTeX/ReferenceTools";
-import { LatexStatementToolbar } from "./LatexStatementToolbar";
+import { LatexStatementToolbar } from "./scientTeX/StatementTools";
 import { LatexStatementTitle } from "./LatexStatementTitle";
 import { HeadingTools } from "./scientTeX/HeadingTools";
 import { LatexHeadingNumberButton } from "./LatexHeadingNumberButton";
@@ -374,7 +375,7 @@ import {
 
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
 import { latexPreambleEnd } from "./latexSourceSyntax";
-import { LatexTitleView } from "./LatexTitleView";
+import { TitleNode } from "./scientTeX/TitleNode";
 import { FigureTools } from "./scientTeX/FigureTools";
 import { LayoutTools } from "./scientTeX/LayoutTools";
 import { CodeTools } from "./scientTeX/CodeTools";
@@ -454,6 +455,12 @@ const LATEX_LETTER_LINES = new Set(["opening", "closing", "cc", "encl", "ps"]);
  * An object that knows where the caret is inside it (a table knows its cell)
  * tells the footer, which otherwise sees only that the object is selected.
  */
+// Keep the editable mount stable across zoom and selection changes.
+const PaperDocument = createContext<ReactNode>(null);
+function MountDocument() {
+  return useContext(PaperDocument);
+}
+
 const LatexFooterPositionContext = createContext<(position: string | null) => void>(() => {});
 
 /** Inserts a formula and opens its field in this task, so the next keys type into it. */
@@ -1902,7 +1909,7 @@ function LatexRichPreviewView({
   };
   if (kind === "title") {
     return (
-      <LatexTitleView
+      <TitleNode
         node={node}
         updateAttributes={updateAttributes}
         editor={editor}
@@ -5563,6 +5570,12 @@ function LatexVisualEditorReady(props: SessionProps) {
   useDocumentRestore(session, writing, props, editor, startup, endLoading, queueTyping);
 
   const fieldContext = {
+    trackChange: (element: HTMLElement | null) => {
+      const owner =
+        element?.closest<import("@tiptap/core").TiptapEditorHTMLElement>(".ProseMirror")?.editor;
+      const before = owner?.state.doc;
+      return () => !!owner && owner.state.doc !== before;
+    },
     reportDraft,
     saveError: props.sourceError ?? notice,
     commit: context.commit,
@@ -7797,7 +7810,7 @@ function LatexVisualEditorReady(props: SessionProps) {
   const searchBar = find.open ? (
     <ScientFindBar controller={find.controller} snapshot={find.snapshot} />
   ) : null;
-  const { localAction, localPanel, artwork, localOpen } = useLocalPanel(
+  const { localAction, localPanel, artwork, localOpen, setOutlet } = useLocalPanel(
     session,
     props,
     editor,
@@ -7939,6 +7952,7 @@ function LatexVisualEditorReady(props: SessionProps) {
                     <LatexFooterPositionContext value={setObjectPosition}>
                       <LatexMathEditingContext value={activeMath}>
                         <LatexDraftContext value={fieldContext}>
+                          {localPanel}
                           <div
                             className={
                               props.stableOpening ? "scient-latex-opening-stack" : undefined
@@ -8367,164 +8381,102 @@ function LatexVisualEditorReady(props: SessionProps) {
                                 data-references={referencesOpen || undefined}
                               >
                                 {navigationOpen ? (
-                                  <aside
-                                    className="scient-latex-document-navigation"
-                                    aria-label={gt`Document navigation`}
-                                  >
-                                    <div className="scient-latex-navigation-section">
-                                      <strong>
-                                        <T context="document navigation section">Document</T>
-                                      </strong>
-                                      <span>
-                                        {props.relativePath?.split(/[\\/]/u).at(-1) ??
-                                          gt`LaTeX document`}
-                                      </span>
-                                    </div>
-                                    <nav data-document-outline="" aria-label={gt`Document outline`}>
-                                      <div className="scient-latex-navigation-heading">
-                                        <T>Outline</T>
-                                      </div>
-                                      {outline.length === 0 ? (
-                                        <p>
-                                          <T>Add headings to build an outline.</T>
-                                        </p>
-                                      ) : (
-                                        outline.map((heading, index) => (
-                                          <button
-                                            key={`${heading.position}-${heading.title}`}
-                                            onClick={() => {
-                                              if (!editor || !commitTyping()) return;
-                                              const current = latexNavigationEntries(
-                                                editor.state.doc,
-                                              )[index];
-                                              if (
-                                                !current ||
-                                                editor.state.doc !== outlineDoc ||
-                                                current.position !== heading.position ||
-                                                current.title !== heading.title
+                                  <DocumentOutline
+                                    file={props.relativePath?.split(/[\\/]/u).at(-1)}
+                                    items={outline.map((heading, id) => {
+                                      const text = heading.source;
+                                      return {
+                                        id,
+                                        level: heading.level,
+                                        label: text
+                                          ? ""
+                                          : heading.title ||
+                                            (heading.untitled ? gt`Untitled heading` : ""),
+                                        draw: text
+                                          ? (element: HTMLSpanElement) =>
+                                              appendLatexProsePreview(
+                                                element,
+                                                text,
+                                                undefined,
+                                                context.outlineContext.rootSource,
                                               )
-                                                return;
-                                              editor
-                                                .chain()
-                                                .focus()
-                                                .setTextSelection(current.position + 1)
-                                                .scrollIntoView()
-                                                .run();
-                                            }}
-                                            style={
-                                              {
-                                                "--outline-level": heading.level,
-                                              } as CSSProperties
-                                            }
-                                            type="button"
-                                          >
-                                            {heading.source ? (
-                                              <LatexProsePreview
-                                                source={heading.source}
-                                                {...context.outlineContext}
-                                              />
-                                            ) : (
-                                              heading.title ||
-                                              (heading.untitled ? gt`Untitled heading` : "")
-                                            )}
-                                          </button>
-                                        ))
-                                      )}
-                                    </nav>
-                                  </aside>
+                                          : undefined,
+                                      };
+                                    })}
+                                    navigate={(id) => {
+                                      if (
+                                        !editor ||
+                                        !commitTyping() ||
+                                        editor.state.doc !== outlineDoc
+                                      )
+                                        return;
+                                      const current = outline[id];
+                                      if (!current) return;
+                                      editor
+                                        .chain()
+                                        .focus()
+                                        .setTextSelection(current.position + 1)
+                                        .scrollIntoView()
+                                        .run();
+                                    }}
+                                  />
                                 ) : null}
-                                <div
-                                  className="scient-latex-visual-scroll"
-                                  data-latex-notice={visualNotice ? "" : undefined}
-                                  ref={visualScroll}
-                                  tabIndex={-1}
-                                  style={
-                                    {
-                                      "--scient-zoomed-page":
-                                        zoomMode === "fit" ? "100%" : `${shownWidth * zoom}px`,
-                                      "--scient-reader-page-inset": `${PDF_FIT_WIDTH_PADDING / 2}px`,
-                                    } as CSSProperties
+                                <PaperDocument
+                                  value={
+                                    <LatexDocumentMathContext value={documentMathSetup.macros}>
+                                      <LatexLanguageContext value={documentLanguage.main}>
+                                        <EditorContent editor={editor} />
+                                      </LatexLanguageContext>
+                                    </LatexDocumentMathContext>
                                   }
                                 >
-                                  <div
-                                    ref={zoomFrame}
-                                    className="scient-latex-page-zoom-frame"
-                                    style={{
-                                      width: zoomMode === "fit" ? "100%" : shownWidth * zoom,
+                                  <VisualPaper
+                                    visualNotice={!!visualNotice}
+                                    visualScroll={visualScroll}
+                                    zoomFrame={zoomFrame}
+                                    paperStage={paperStage}
+                                    zoom={zoom}
+                                    fit={zoomMode === "fit"}
+                                    inset={PDF_FIT_WIDTH_PADDING / 2}
+                                    shownWidth={shownWidth}
+                                    paperStyle={paperStyle as CSSProperties}
+                                    direction={
+                                      documentLanguage.directionKnown
+                                        ? documentLanguage.direction
+                                        : "auto"
+                                    }
+                                    language={
+                                      !documentLanguage.resolved
+                                        ? undefined
+                                        : documentLanguage.main === "hebrew"
+                                          ? "he"
+                                          : documentLanguage.main === "english"
+                                            ? "en"
+                                            : undefined
+                                    }
+                                    indentAfterHeading={layout.indentAfterHeading}
+                                    documentClass={layout.documentClass}
+                                    titlePage={!!titlePage}
+                                    onDrop={(event) => {
+                                      if (
+                                        event.defaultPrevented ||
+                                        !event.dataTransfer.types.includes("Files")
+                                      )
+                                        return;
+                                      const view = editor?.view;
+                                      if (!view || !view.editable) return;
+                                      event.preventDefault();
+                                      const position =
+                                        view.posAtCoords({
+                                          left: event.clientX,
+                                          top: event.clientY,
+                                        })?.pos ?? view.state.doc.content.size;
+                                      if (!handleImageTransfer(view, event.dataTransfer, position))
+                                        setNotice(gt`Drop a PNG or JPEG image into the document.`);
                                     }}
-                                  >
-                                    <div
-                                      ref={paperStage}
-                                      className="scient-latex-page-stage"
-                                      style={
-                                        {
-                                          ...paperStyle,
-                                          width: shownWidth,
-                                          transform: `scale(${zoom})`,
-                                        } as CSSProperties
-                                      }
-                                    >
-                                      <div
-                                        className="scient-latex-visual-paper"
-                                        dir={
-                                          documentLanguage.directionKnown
-                                            ? documentLanguage.direction
-                                            : "auto"
-                                        }
-                                        lang={
-                                          !documentLanguage.resolved
-                                            ? undefined
-                                            : documentLanguage.main === "hebrew"
-                                              ? "he"
-                                              : documentLanguage.main === "english"
-                                                ? "en"
-                                                : undefined
-                                        }
-                                        data-indent-after-heading={layout.indentAfterHeading}
-                                        data-document-class={layout.documentClass}
-                                        data-title-page={titlePage || undefined}
-                                        onDragOver={(event) => {
-                                          if (!event.dataTransfer.types.includes("Files")) return;
-                                          event.preventDefault();
-                                          event.dataTransfer.dropEffect = "copy";
-                                        }}
-                                        onDrop={(event) => {
-                                          if (
-                                            event.defaultPrevented ||
-                                            !event.dataTransfer.types.includes("Files")
-                                          )
-                                            return;
-                                          const view = editor?.view;
-                                          if (!view || !view.editable) return;
-                                          event.preventDefault();
-                                          const position =
-                                            view.posAtCoords({
-                                              left: event.clientX,
-                                              top: event.clientY,
-                                            })?.pos ?? view.state.doc.content.size;
-                                          if (
-                                            !handleImageTransfer(view, event.dataTransfer, position)
-                                          )
-                                            setNotice(
-                                              gt`Drop a PNG or JPEG image into the document.`,
-                                            );
-                                        }}
-                                      >
-                                        <LatexDocumentMathContext value={documentMathSetup.macros}>
-                                          <LatexLanguageContext value={documentLanguage.main}>
-                                            <EditorContent editor={editor} />
-                                          </LatexLanguageContext>
-                                        </LatexDocumentMathContext>
-                                      </div>
-                                    </div>
-                                    {/* Keep the page stage's sibling list stable as the selection
-                                      moves between document and equation. */}
-                                    <div
-                                      className="scient-latex-selection-host"
-                                      aria-hidden="true"
-                                    />
-                                  </div>
-                                </div>
+                                    Mount={MountDocument}
+                                  />
+                                </PaperDocument>
                                 <DocumentReferencesPanel
                                   owner={props}
                                   open={referencesOpen}
@@ -8570,9 +8522,8 @@ function LatexVisualEditorReady(props: SessionProps) {
                                 className="scient-latex-workspace-dock"
                                 hidden={!localOpen}
                                 style={paperColors as CSSProperties}
-                              >
-                                {localPanel}
-                              </div>
+                                ref={setOutlet}
+                              />
                               {visualNotice}
                               {readerHost ? null : searchBar}
                               {readerHost ? (

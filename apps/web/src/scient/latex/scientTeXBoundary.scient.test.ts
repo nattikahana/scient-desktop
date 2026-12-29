@@ -135,6 +135,8 @@ function checkLocalDependencies(name: string, seen: Set<string>, via: string[] =
         NodeFS.existsSync(new URL(file, root)) && NodeFS.statSync(new URL(file, root)).isFile(),
     );
     if (!target) throw new Error(description + " cannot resolve " + request);
+    if (/^(?:source|scientTeX)\//u.test(target))
+      expect(target, description).toBe("scientTeX/view.ts");
     checkLocalDependencies(target, seen, path);
   }
 }
@@ -239,6 +241,61 @@ it("keeps pagination, insertion, settings, recovery and search controls free of 
     expect(text, name).not.toMatch(
       /\b(?:attrs|setupSource|rootSource|currentSource|preamble|onSource|readLiveProject|getSource|postMessage)\b|\bsource\s*:\s*string/u,
     );
+  }
+});
+
+it("isolates title, bibliography, drawing and selection views from document adapters", () => {
+  const seen = new Set<string>();
+  for (const name of [
+    "LatexTitleView.tsx",
+    "LatexFieldPiecesView.tsx",
+    "LatexReferencesPanel.tsx",
+    "LatexReferenceDialog.tsx",
+    "LatexTikzView.tsx",
+    "LatexDrawingPreview.tsx",
+    "LatexLocalSourcePanel.tsx",
+    "ArtworkTools.tsx",
+    "VisualPaper.tsx",
+    "LatexAlgorithmView.tsx",
+    "LatexAlgorithmControls.tsx",
+  ]) {
+    checkLocalDependencies(name, seen);
+    expect(read(name), name).not.toMatch(
+      /\b(?:attrs|raw|setupSource|rootSource|currentSource|preamble(?=\s*[:.}])|readLiveProject|editorSnapshot|getSource|postMessage|NodeViewProps|NodeViewRendererProps)\b|\bsource\s*:\s*string/u,
+    );
+  }
+});
+
+// The project, document, Source and workspace hosts are tracked individually below.
+// Discover every other presentation entry, including newly introduced helpers.
+it("checks every standalone presentation component and its local dependencies", () => {
+  const seen = new Set<string>();
+  const hosts = new Set([
+    "LatexProjectVisualEditor.tsx",
+    "LatexVisualEditor.tsx",
+    "LatexVisualSourcePane.tsx",
+    "ScientLatexSurface.tsx",
+  ]);
+  for (const name of NodeFS.readdirSync(root)) {
+    if (
+      !name.endsWith(".tsx") ||
+      /\.(?:test|bench|fixture|testkit)\./u.test(name) ||
+      hosts.has(name)
+    )
+      continue;
+    checkLocalDependencies(name, seen);
+  }
+  for (const name of seen) {
+    const text = read(name);
+    expect(text, name).not.toMatch(
+      /\b(?:NodeViewProps|NodeViewRendererProps|EditorState|EditorView|EditorContent|Editor|useEditorState|TiptapEditorHTMLElement|JSONContent|readLiveProject|getSource|currentSource|postMessage|editorSnapshot)\b|\.editor\b|\bsource\s*:\s*string/u,
+    );
+    for (const { moduleRequest, entries } of inspect(name, text).staticImports) {
+      if (!moduleRequest.value.startsWith("@tiptap/")) continue;
+      expect(moduleRequest.value, name).toBe("@tiptap/react");
+      for (const entry of entries)
+        expect(["NodeViewContent", "NodeViewWrapper"], name).toContain(entry.importName.name);
+    }
   }
 });
 

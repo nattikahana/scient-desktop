@@ -4,10 +4,11 @@ import { useContext, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import { type NodeViewProps } from "@tiptap/react";
 import { moveFocus, selectingField } from "../../writing/menuCommand";
-import { LatexObjectToolbar } from "../LatexObjectToolbar";
+import { LatexObjectToolbar } from "./ObjectTools";
 import { LatexStatementTitle } from "../LatexStatementTitle";
 import { LatexBoxControls } from "../LatexBoxControls";
-import { latexColorCss, latexColorBoxOpening } from "../latexColorBoxes";
+import { latexLayoutLength } from "../latexPageLayouts";
+import { latexDocumentColors, latexColorCss, latexColorBoxOpening } from "../latexColorBoxes";
 import {
   LatexAuthoringContext,
   editLatexObjectSource,
@@ -115,7 +116,24 @@ export function ColorBoxNode({
           radius={layout.radius}
           padding={layout.padding}
           breakable={layout.breakable}
-          onOption={option}
+          palette={() => {
+            const colors = latexDocumentColors(context.source);
+            return { colors, valid: (value) => latexColorCss(value, colors) !== null };
+          }}
+          length={latexLayoutLength}
+          onOption={(name, value) =>
+            option(
+              {
+                background: "colback",
+                border: "colframe",
+                thickness: "boxrule",
+                radius: "arc",
+                padding: "boxsep",
+                breakable: "breakable",
+              }[name],
+              value,
+            )
+          }
           onTitle={() => {
             if (!editable) return;
             flushSync(() => setTitleEditing(true));

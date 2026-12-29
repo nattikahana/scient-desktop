@@ -1005,7 +1005,7 @@ function strictListingPresentation(
     numberBlankLines: bool("numberblanklines", true),
   };
 }
-export type LatexListingPresentation = NonNullable<ReturnType<typeof strictListingPresentation>>;
+export type LatexListingPresentation = import("./scientTeX/view").ListingPresentation;
 
 /**
  * fancyvrb (`Verbatim`) and minted presentation from local options. Pygments styles, colors and escapes are

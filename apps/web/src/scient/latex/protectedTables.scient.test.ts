@@ -1,7 +1,7 @@
 import { compilePanel } from "./scientTeX/panel";
 import { compileGraph } from "./scientTeX/graph";
 import { expect, it } from "vite-plus/test";
-import { coordinateSketch, drawingPreview } from "./LatexDrawingPreview";
+import { coordinateSketch, drawingPreview } from "./scientTeX/drawing";
 
 const pre = String.raw`\newcommand{\pattern}[4]{% mesh pattern
   \raisebox{0.6ex}{

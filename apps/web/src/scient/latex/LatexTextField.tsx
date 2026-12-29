@@ -8,7 +8,6 @@ import {
   useState,
   type ComponentPropsWithoutRef,
 } from "react";
-import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import { msg } from "gt-react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
@@ -20,16 +19,12 @@ import { latexProseBeforeInput, latexProseCompositionEnd } from "./latexProseInp
 import { createEditorBackgroundTask } from "./editorBackgroundTask";
 import { installLatexTextSelectionSession } from "./latexTextSelectionSession";
 import { createLatexFieldJournal } from "./latexFieldJournal";
-import {
-  latexKeptAll,
-  latexKeptEnds,
-  latexKeptThrough,
-  type LatexKeptRuns,
-} from "./latexEditRanges";
+import { latexKeptAll, latexKeptEnds, latexKeptThrough, type LatexKeptRuns } from "./textRuns";
 
 export const LatexDraftContext = createContext<{
   reportDraft: (id: string, pending: boolean, cell?: HTMLElement) => void;
   undo: (redo: boolean) => void;
+  trackChange?: (element: HTMLElement | null) => () => boolean;
   commit?: (change: () => void | boolean) => boolean;
   saveError?: string | null;
 }>({
@@ -226,12 +221,11 @@ export function LatexTextField({
     }
     // A handler may return without writing (an invalid label, an unwritable literal): only a
     // changed document shows the editor took the text.
-    const editor = field.current?.closest<TiptapEditorHTMLElement>(".ProseMirror")?.editor;
-    const doc = editor?.state.doc;
+    const changed = trackChange?.(field.current);
     if (commit(change)) {
       // The value echoing this text arrives with the next render. Until then nothing here is
       // unfinished, so Save and Build that finish input in this task may proceed.
-      if (pending.current === entry && editor && editor.state.doc !== doc) {
+      if (pending.current === entry && changed?.()) {
         pending.current = { ...entry, published: true };
         reportDraft(id, false);
       }
@@ -258,7 +252,7 @@ export function LatexTextField({
     return installLatexTextSelectionSession(element);
   }, []);
   const id = useId();
-  const { reportDraft, undo, commit } = useContext(LatexDraftContext);
+  const { reportDraft, undo, commit, trackChange } = useContext(LatexDraftContext);
   /**
    * Publishes the pending draft as its own step before an undo. The document has it at
    * once, so the draft is settled here: the undo's text is then adopted as any other.

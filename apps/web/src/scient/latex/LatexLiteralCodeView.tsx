@@ -3,8 +3,8 @@ import { HighlightStyle, LanguageDescription, type Language } from "@codemirror/
 import { languages } from "@codemirror/language-data";
 import { highlightTree, tags } from "@lezer/highlight";
 import { LatexTextField, restoredLatexFieldDraft } from "./LatexTextField";
-import type { LatexKeptRuns } from "./latexEditRanges";
-import type { LatexListingPresentation } from "./latexLiteral";
+import type { LatexKeptRuns } from "./textRuns";
+import type { ListingPresentation as LatexListingPresentation } from "./scientTeX/view";
 import { T, useGT, Var } from "gt-react";
 
 const highlighting = HighlightStyle.define([

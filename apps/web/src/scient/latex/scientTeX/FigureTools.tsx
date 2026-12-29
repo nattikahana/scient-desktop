@@ -13,7 +13,7 @@ import {
 import { DockCommandItem, DockMenu } from "../../writing/dockChrome";
 import { LatexContextMenuForm } from "../LatexContextMenuForm";
 import { latexEquationReferencesKey } from "../latexEquationReferences";
-import { LatexObjectToolbar } from "../LatexObjectToolbar";
+import { LatexObjectToolbar } from "./ObjectTools";
 import { useLatexActionNotice } from "../latexObjectAuthoring";
 import { relativeLatexImagePath } from "../figureSource";
 import { uploadLatexImage } from "../imageUpload";

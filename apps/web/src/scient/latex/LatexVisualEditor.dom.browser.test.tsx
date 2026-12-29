@@ -1384,7 +1384,7 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(tex(expected.replace(" First", " ZFirst")));
   });
 
-  it("shows a REVTeX switch as source and still saves the author beside it", async (testContext) => {
+  it("shows a protected REVTeX switch by meaning and still saves the author beside it", async (testContext) => {
     await using _fixture = await setup(testContext);
     documentClass = "revtex4-2";
     const body = "\\title{T}\n\\author{Ann}\n\\noaffiliation\n\\maketitle\nBody.";
@@ -1395,7 +1395,9 @@ describe("writing editor source transactions", () => {
     ).toEqual(["Document title", "Document author"]);
     expect(
       [...block.querySelectorAll(".scient-latex-field-source")].map((piece) => piece.textContent),
-    ).toEqual(["\\noaffiliation"]);
+    ).toEqual(["No affiliation"]);
+    expect(block.textContent).not.toContain("\\noaffiliation");
+    expect(block.querySelector("button")?.textContent).toBe("Open in Source");
     const author = block.querySelector<HTMLTextAreaElement>(
       "textarea[aria-label='Document author']",
     )!;
@@ -1862,14 +1864,13 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(original.replace("{Long Title}", "{Long TitleX}"));
   });
 
-  it("draws a grouped title as written, with no field that adds another", async (testContext) => {
+  it("shows the grouped title without its command, with no field that adds another", async (testContext) => {
     await using _fixture = await setup(testContext);
     await mount(_fixture, "\\maketitle\nBody.", "{\\title{Long Title}}\n\\author{Ann}\n");
     const original = current;
     const block = _fixture.container.querySelector<HTMLElement>(".scient-latex-title-preview")!;
-    expect(block.querySelector("[data-front-matter='title']")?.textContent).toContain(
-      "\\title{Long Title}",
-    );
+    expect(block.querySelector("[data-front-matter='title']")?.textContent).toContain("Long Title");
+    expect(block.textContent).not.toContain("\\title{");
     await act(() =>
       block.dispatchEvent(new CustomEvent("scient-latex-edit-title", { detail: "title" })),
     );

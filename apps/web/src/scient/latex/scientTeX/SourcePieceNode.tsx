@@ -14,6 +14,7 @@ import {
 import { LATEX_SOURCE_PIECE_EDIT_EVENT } from "../latexSourcePieces";
 
 export const LatexSourcePieceContext = createContext<{
+  readonly revealTitle: () => void;
   readonly reveal: (position: number, original: string) => void;
   readonly open: (position: number, original: string) => boolean;
 } | null>(null);

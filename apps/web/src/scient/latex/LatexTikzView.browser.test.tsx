@@ -29,9 +29,10 @@ vi.mock("~/lib/runtime", () => ({
 vi.mock("~/state/session", () => ({ readPreparedConnection: () => ({}) }));
 vi.mock("../pdf/pdfRuntime", () => ({ startPdfDocumentLoad: captured.pdfLoads }));
 
-import { LatexTikzArtwork as Artwork } from "./LatexTikzView";
+import { LatexTikzArtwork as Artwork } from "./scientTeX/Artwork";
 import { useState, type ComponentProps } from "react";
-import { LatexLocalSourcePanel, LocalArtworkContext } from "./LatexLocalSourcePanel";
+import { LatexLocalSourcePanel } from "./source/SelectionEditor";
+import { LocalArtworkContext } from "./ArtworkTools";
 
 function LatexTikzArtwork(props: ComponentProps<typeof Artwork>) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
@@ -186,6 +187,7 @@ it("requires a new action whenever any preview input changes", async () => {
     await expect.poll(() => panel.textContent).toContain("this is not a sandbox");
     await act(() => vi.advanceTimersByTimeAsync(200));
     expect(captured.requests).toEqual([]);
+    expect(panel.textContent).not.toContain(original.source);
     await runPreview(panel);
     await vi.waitFor(() => expect(captured.requests).toHaveLength(1));
     expect(captured.requests[0]).toMatchObject({
@@ -195,6 +197,10 @@ it("requires a new action whenever any preview input changes", async () => {
       workspaceRoot: original.cwd,
       relativePath: original.relativePath,
     });
+    await expect.poll(() => panel.textContent).toContain("Drawing preview unavailable.");
+    expect(panel.textContent).not.toContain("Synthetic compiler response");
+    await root.rerender(<LatexTikzArtwork {...original} label="New label" />);
+    expect(panel.querySelector("button")?.textContent).toBe("Run drawing preview again");
     // One mount walks every input; each starts from a freshly admitted original.
     for (const [index, field] of (
       ["source", "preamble", "relativePath", "cwd", "environmentId", "algorithmNumber"] as const

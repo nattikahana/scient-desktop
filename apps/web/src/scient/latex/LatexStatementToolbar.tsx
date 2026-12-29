@@ -1,16 +1,11 @@
-import type { RefObject } from "react";
-import type { Editor } from "@tiptap/core";
 import { dockButtonClass } from "../writing/dockChrome";
 import { LatexFooterLabel } from "./LatexFooterLabel";
-import { LatexObjectToolbar } from "./LatexObjectToolbar";
 import { LatexStatementTypeControl } from "./LatexStatementTypeControl";
 import { T, useGT } from "gt-react";
 
 /** Statement content stays on paper; its type and reference keys belong in the footer. */
-export function LatexStatementToolbar(props: {
-  editor: Editor;
-  root: RefObject<HTMLElement | null>;
-  selected: boolean;
+export function StatementControls(props: {
+  options: readonly { value: string; label: string }[];
   editable: boolean;
   environment: string;
   proof: boolean;
@@ -23,18 +18,11 @@ export function LatexStatementToolbar(props: {
 }) {
   const gt = useGT();
   return (
-    <LatexObjectToolbar
-      editor={props.editor}
-      root={props.root}
-      selected={props.selected}
-      label={props.proof ? gt`Proof tools` : gt`Statement tools`}
-      name={props.proof ? gt`Proof` : gt`Statement`}
-      position={props.environment}
-      inline
-    >
+    <>
+      {" "}
       {!props.proof && (
         <LatexStatementTypeControl
-          editor={props.editor}
+          options={props.options}
           environment={props.environment}
           disabled={!props.editable}
           onChange={props.onType}
@@ -60,6 +48,6 @@ export function LatexStatementToolbar(props: {
             onCommit={(value) => props.onLabel(label.id, value)}
           />
         ))}
-    </LatexObjectToolbar>
+    </>
   );
 }

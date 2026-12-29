@@ -1,6 +1,6 @@
 import { type Editor } from "@tiptap/core";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
-import { type BibliographyDetails } from "../LatexReferencesPanel";
+import { type BibliographyDetails } from "./References";
 import { hasLatexGuidance, latexGuidancePlaceholders } from "../latexGuidance";
 import { refreshMathReadingContext } from "./formulaAdmission";
 import { latexEquationReferences, latexEquationReferencesKey } from "../latexEquationReferences";

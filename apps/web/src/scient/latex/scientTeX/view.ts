@@ -177,3 +177,47 @@ export type ProseRun =
       fontWeight?: string | undefined;
       fontStyle?: string | undefined;
     };
+
+export interface FieldPiece {
+  readonly text: string;
+  readonly editable: boolean;
+  readonly edit?:
+    | { readonly base: string; readonly same: readonly (readonly [number, number, number])[] }
+    | undefined;
+}
+
+export interface TitleField {
+  readonly name: string;
+  readonly index: number;
+  readonly protected?: boolean;
+  readonly breaks: boolean;
+  readonly mark?: string | undefined;
+  readonly markAfter?: boolean | undefined;
+  readonly pieces: readonly FieldPiece[];
+}
+
+type ListingStyle = {
+  size: string;
+  color: string;
+  bold: boolean | null;
+  italic: boolean | null;
+  family: string;
+};
+export interface ListingPresentation {
+  basic: ListingStyle;
+  keyword: ListingStyle;
+  comment: ListingStyle;
+  string: ListingStyle;
+  number: ListingStyle;
+  language: string;
+  numbers: string;
+  frame: string;
+  captionPosition: string;
+  firstNumber: number;
+  step: number;
+  tabSize: number;
+  numberSep: string | undefined;
+  breakLines: boolean;
+  showStringSpaces: boolean;
+  numberBlankLines: boolean;
+}

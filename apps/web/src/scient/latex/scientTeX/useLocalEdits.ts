@@ -305,7 +305,13 @@ export function useLocalEdits(
     else if (props.onOpenSourceAt) props.onOpenSourceAt(from);
     else openBlockSource(position);
   });
-  const livePieces = { open: openPiece, reveal: revealPiece };
+  const livePieces = {
+    open: openPiece,
+    reveal: revealPiece,
+    revealTitle: () => {
+      if (commitTyping()) (props.onOpenRoot ?? props.onOpenSource)();
+    },
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the explicit piece edit to the keyboard extension's storage
   useEffect(() => {
     if (editor) return registerLatexSourcePieceApply(editor, applySourcePiece);

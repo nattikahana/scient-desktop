@@ -1,5 +1,5 @@
 import { T, useGT } from "gt-react";
-import { useContext, useId, useState } from "react";
+import { useId, useState } from "react";
 import { Input } from "~/components/ui/input";
 import { MenuCheckboxItem, MenuRadioGroup, MenuSeparator } from "~/components/ui/menu";
 import {
@@ -11,17 +11,19 @@ import {
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
 import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 import { LatexLengthField } from "./LatexLengthField";
-import { LatexAuthoringContext } from "./latexObjectAuthoring";
-import { latexColorCss, latexDocumentColors } from "./latexColorBoxes";
-import { latexLayoutLength } from "./latexPageLayouts";
 
-/** Literal document colors and xcolor mixtures retain their original source names. */
-function BoxColor(props: { label: string; value: string; onChange: (value: string) => void }) {
-  const { source } = useContext(LatexAuthoringContext);
-  const colors = latexDocumentColors(source);
+type Palette = { colors: Record<string, string>; valid: (value: string) => boolean };
+type Length = (value: string) => string | null;
+function BoxColor(props: {
+  palette: () => Palette;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const { colors, valid: validColor } = props.palette();
   const [value, setValue] = useState(props.value);
   const id = useId();
-  const valid = latexColorCss(value, colors) !== null;
+  const valid = validColor(value);
   return (
     <>
       <LatexContextMenuForm label={props.label}>
@@ -62,9 +64,14 @@ function BoxColor(props: { label: string; value: string; onChange: (value: strin
   );
 }
 
-function BoxDimension(props: { label: string; value: string; onChange: (value: string) => void }) {
+function BoxDimension(props: {
+  length: Length;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
   const [value, setValue] = useState(props.value);
-  const parsed = latexLayoutLength(value);
+  const parsed = props.length(value);
   const valid = Boolean(parsed && !parsed.endsWith("%"));
   return (
     <LatexContextMenuForm label={props.label} width="content">
@@ -82,7 +89,7 @@ function BoxDimension(props: { label: string; value: string; onChange: (value: s
   );
 }
 
-function BoxPadding(props: { value: string; onChange: (value: string) => void }) {
+function BoxPadding(props: { length: Length; value: string; onChange: (value: string) => void }) {
   const gt = useGT();
   const choices = [
     { value: "0mm", label: gt({ context: "box padding" })`None` },
@@ -91,14 +98,19 @@ function BoxPadding(props: { value: string; onChange: (value: string) => void })
     { value: "5mm", label: gt`Spacious` },
   ];
   const selected = choices.find(
-    (choice) => latexLayoutLength(choice.value) === latexLayoutLength(props.value),
+    (choice) => props.length(choice.value) === props.length(props.value),
   )?.value;
   return (
     <>
       <LatexRadioChoices value={selected ?? "custom"} options={choices} onChoose={props.onChange} />
       <MenuSeparator />
       <LatexFooterSubmenu label={gt({ context: "custom size" })`Custom`} contentSized>
-        <BoxDimension label={gt`Padding`} value={props.value} onChange={props.onChange} />
+        <BoxDimension
+          length={props.length}
+          label={gt`Padding`}
+          value={props.value}
+          onChange={props.onChange}
+        />
       </LatexFooterSubmenu>
     </>
   );
@@ -106,6 +118,8 @@ function BoxPadding(props: { value: string; onChange: (value: string) => void })
 
 /** Box content and its optional title edit on paper; only presentation belongs here. */
 export function LatexBoxControls(props: {
+  palette: () => Palette;
+  length: Length;
   editable: boolean;
   hasTitle: boolean;
   background: string;
@@ -114,7 +128,10 @@ export function LatexBoxControls(props: {
   radius: string;
   padding: string;
   breakable: boolean;
-  onOption: (name: string, value: string | null) => void;
+  onOption: (
+    name: "background" | "border" | "thickness" | "radius" | "padding" | "breakable",
+    value: string | null,
+  ) => void;
   onTitle: () => void;
 }) {
   const gt = useGT();
@@ -129,39 +146,42 @@ export function LatexBoxControls(props: {
       >
         <LatexFooterSubmenu label={gt`Background`}>
           <BoxColor
+            palette={props.palette}
             label={gt`Box background`}
             value={props.background}
-            onChange={(value) => props.onOption("colback", value)}
+            onChange={(value) => props.onOption("background", value)}
           />
         </LatexFooterSubmenu>
         <LatexFooterSubmenu label={gt({ context: "box border" })`Border`}>
-          <DockCommandItem onClick={() => props.onOption("boxrule", "0pt")}>
+          <DockCommandItem onClick={() => props.onOption("thickness", "0pt")}>
             <T>No border</T>
           </DockCommandItem>
           <MenuSeparator />
           <LatexFooterSubmenu label={gt({ context: "box border color" })`Color`}>
             <BoxColor
+              palette={props.palette}
               label={gt`Box border color`}
               value={props.border}
-              onChange={(value) => props.onOption("colframe", value)}
+              onChange={(value) => props.onOption("border", value)}
             />
           </LatexFooterSubmenu>
           <LatexFooterSubmenu label={gt`Thickness`} contentSized>
             <BoxDimension
+              length={props.length}
               label={gt`Thickness`}
               value={props.borderWidth}
-              onChange={(value) => props.onOption("boxrule", value)}
+              onChange={(value) => props.onOption("thickness", value)}
             />
           </LatexFooterSubmenu>
         </LatexFooterSubmenu>
         <LatexFooterSubmenu label={gt`Corners`}>
           <MenuRadioGroup value={rounded ? "rounded" : "square"}>
-            <DockCommandRadioItem value="square" onClick={() => props.onOption("arc", "0pt")}>
+            <DockCommandRadioItem value="square" onClick={() => props.onOption("radius", "0pt")}>
               <T context="box corners">Square</T>
             </DockCommandRadioItem>
             <DockCommandRadioItem
               value="rounded"
-              onClick={() => props.onOption("arc", rounded ? props.radius : "1mm")}
+              onClick={() => props.onOption("radius", rounded ? props.radius : "1mm")}
             >
               <T>Rounded</T>
             </DockCommandRadioItem>
@@ -169,14 +189,19 @@ export function LatexBoxControls(props: {
           <MenuSeparator />
           <LatexFooterSubmenu label={gt({ context: "custom size" })`Custom`} contentSized>
             <BoxDimension
+              length={props.length}
               label={gt`Radius`}
               value={props.radius}
-              onChange={(value) => props.onOption("arc", value)}
+              onChange={(value) => props.onOption("radius", value)}
             />
           </LatexFooterSubmenu>
         </LatexFooterSubmenu>
         <LatexFooterSubmenu label={gt`Padding`}>
-          <BoxPadding value={props.padding} onChange={(value) => props.onOption("boxsep", value)} />
+          <BoxPadding
+            length={props.length}
+            value={props.padding}
+            onChange={(value) => props.onOption("padding", value)}
+          />
         </LatexFooterSubmenu>
         <MenuSeparator />
         <MenuCheckboxItem

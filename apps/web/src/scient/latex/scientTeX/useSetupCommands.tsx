@@ -11,7 +11,7 @@ import {
   bibliographyChangePublished,
   mergeBibliographySourceEdit,
 } from "../latexBibliographyModel";
-import { type BibliographyDocument } from "../LatexReferencesPanel";
+import { type BibliographyDocument } from "./References";
 import { latexPreambleEnd } from "../latexSourceSyntax";
 import type { DocumentSession } from "./useDocumentSession";
 import type { DocumentCommands } from "./useDocumentCommands";

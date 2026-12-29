@@ -55,7 +55,7 @@ import {
 } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { createMarkdownPersistenceTransport } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
 import { createMarkdownPersistenceGuards } from "~/scient/markdownEditor/persistence/useMarkdownPersistenceGuards";
-import { LatexReferencesPanel, type BibliographyDocument } from "./LatexReferencesPanel";
+import { LatexReferencesPanel, type BibliographyDocument } from "./scientTeX/References";
 import { readStoredRecovery } from "./visualRecovery";
 import { readPersistedVisualDraft } from "./visualDrafts";
 
@@ -323,6 +323,31 @@ describe("References bibliography session", () => {
     expect(disk.source).toContain("Draft for A");
     expect(field(_fixture)).toBeNull();
     expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it("keeps unsupported manual commands in the entry editor and out of list labels", async () => {
+    await using _fixture = await setup();
+    const apply = vi.fn(() => true);
+    const command = "\\unknownTitle{Private}";
+    await mount(_fixture, "", [
+      {
+        id: "root",
+        path: "paper.tex",
+        source:
+          "\\begin{thebibliography}{99}\n\\bibitem{known} " + command + "\n\\end{thebibliography}",
+        kind: "bibitem",
+        readOnly: false,
+        apply,
+      },
+    ]);
+    const label = _fixture.host.querySelector(".scient-latex-references-list strong");
+    expect(label?.textContent).toBe("known");
+    expect(
+      _fixture.host.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Reference entry text"]',
+      )?.value,
+    ).toContain(command);
+    expect(apply).not.toHaveBeenCalled();
   });
 
   it("retains a manual draft when its document ID is reused for a different file path", async () => {

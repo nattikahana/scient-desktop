@@ -6,7 +6,7 @@ import { EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vitest/browser";
-import { LatexDirectionMenuItems } from "./LatexDirectionMenuItems";
+import { LatexDirectionMenuItems } from "./scientTeX/DirectionTools";
 import { TextMenu } from "../writing/TextMenu";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import "~/index.css";

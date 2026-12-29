@@ -1,6 +1,5 @@
 import { T, useGT, plural, part } from "gt-react";
-import { useContext, useState } from "react";
-import type { NodeViewProps } from "@tiptap/react";
+import { useState } from "react";
 import { Input } from "~/components/ui/input";
 import { MenuCheckboxItem, MenuRadioGroup, MenuSeparator } from "~/components/ui/menu";
 import {
@@ -9,17 +8,6 @@ import {
   DockMenu,
   dockButtonClass,
 } from "../writing/dockChrome";
-import {
-  LatexAuthoringContext,
-  editLatexObjectSource,
-  useLatexActionNotice,
-} from "./latexObjectAuthoring";
-import { setLatexEnvironmentOption } from "./latexObjectProperties";
-import {
-  latexLiteralBlock,
-  latexListingDefaults,
-  type LatexListingPresentation,
-} from "./latexLiteral";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
 import { LatexFooterLabel } from "./LatexFooterLabel";
 import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
@@ -90,49 +78,46 @@ function CodeFirstNumber(props: { value: number; onChange: (value: string) => vo
 
 /** Code edits on paper; language, appearance and reference keys use the shared footer. */
 export function LatexCodeControls({
-  node,
-  editor,
-  getPos,
-  updateAttributes,
+  settings,
   editable,
+  label,
+  captioned,
+  captionLocked,
   draftKey,
   onCaption,
-}: Pick<NodeViewProps, "node" | "editor" | "getPos" | "updateAttributes"> & {
+  change,
+  toggleNumbers,
+  fontSize,
+  language,
+  commitLabel,
+}: {
+  settings: {
+    language: string;
+    frame: string;
+    breakLines: boolean;
+    size: string;
+    tabSize: number;
+    numbers: string;
+    step: number;
+    firstNumber: number;
+    captionPosition: string;
+  };
   editable: boolean;
-  draftKey?: string | undefined;
+  label: string;
+  captioned: boolean;
+  captionLocked: boolean;
+  draftKey: string | undefined;
   onCaption: () => void;
+  change: (
+    property: "frame" | "wrap" | "tabSize" | "numbers" | "firstNumber" | "step" | "captionPosition",
+    value: string,
+  ) => void;
+  toggleNumbers: (checked: boolean) => void;
+  fontSize: (value: string) => void;
+  language: (value: string) => void;
+  commitLabel: (value: string) => void;
 }) {
   const gt = useGT();
-  const context = useContext(LatexAuthoringContext);
-  const report = useLatexActionNotice();
-  const settings = node.attrs.sourceMeta?.listingPresentation as LatexListingPresentation;
-  const option = (changes: Record<string, string | null>) => {
-    if (!editable || !editor.isEditable || !context.prepare()) return;
-    report(
-      editLatexObjectSource(editor, getPos(), context.source, (source) => {
-        let next = source;
-        for (const [name, value] of Object.entries(changes)) {
-          const changed = setLatexEnvironmentOption(next, "lstlisting", name, value);
-          if ("error" in changed) return changed;
-          next = changed.source;
-        }
-        return { source: next };
-      }),
-    );
-  };
-  const fontSize = (size: string) => {
-    const at = getPos();
-    const current = typeof at === "number" ? editor.state.doc.nodeAt(at) : null;
-    const style =
-      latexLiteralBlock(String(current?.attrs.raw ?? ""))?.options.get("basicstyle")?.value ??
-      latexListingDefaults(context.source)?.get("basicstyle") ??
-      "";
-    const next = style.replace(
-      /\\(?:tiny|scriptsize|footnotesize|small|normalsize|large|Large)\b\s*/gu,
-      "",
-    );
-    option({ basicstyle: `{${next}${size === "inherit" ? "" : `\\${size}`}}` });
-  };
   const sizes = [
     { value: "inherit", label: gt({ context: "font size: document default" })`Document` },
     { value: "tiny", label: gt({ context: "font size" })`Tiny` },
@@ -147,10 +132,6 @@ export function LatexCodeControls({
   if (!tabs.includes(settings.tabSize)) tabs.push(settings.tabSize);
   const intervals = [1, 2, 5, 10];
   if (!intervals.includes(settings.step)) intervals.push(settings.step);
-  const label = String(node.attrs.label ?? "");
-  const captioned = node.attrs.caption !== null;
-  // A caption kept as source has no field to open here.
-  const captionLocked = node.attrs.sourceMeta?.captionLocked === true;
   const numbered = settings.numbers !== "none" && settings.step > 0;
   return (
     <>
@@ -161,10 +142,7 @@ export function LatexCodeControls({
         disabled={!editable}
         chevron
       >
-        <CodeLanguage
-          value={settings.language}
-          onChange={(language) => option({ language: `{${language}}` })}
-        />
+        <CodeLanguage value={settings.language} onChange={language} />
       </DockMenu>
       <DockMenu
         label={gt`Code appearance`}
@@ -182,25 +160,25 @@ export function LatexCodeControls({
               { value: "topline", label: gt({ context: "code frame" })`Top` },
               { value: "bottomline", label: gt({ context: "code frame" })`Bottom` },
             ]}
-            onChoose={(frame) => option({ frame })}
+            onChoose={(frame) => change("frame", frame)}
           />
         </LatexFooterSubmenu>
         <MenuCheckboxItem
           variant="switch"
           checked={settings.breakLines}
           closeOnClick={false}
-          onCheckedChange={(checked) => option({ breaklines: String(checked) })}
+          onCheckedChange={(checked) => change("wrap", String(checked))}
         >
           <T>Wrap long lines</T>
         </MenuCheckboxItem>
         <LatexFooterSubmenu label={gt`Font size`}>
-          <LatexRadioChoices value={settings.basic.size} options={sizes} onChoose={fontSize} />
+          <LatexRadioChoices value={settings.size} options={sizes} onChoose={fontSize} />
         </LatexFooterSubmenu>
         <LatexFooterSubmenu label={gt`Tab width`}>
           <LatexRadioChoices
             value={String(settings.tabSize)}
             options={tabs.map((value) => ({ value: String(value), label: <>{value} spaces</> }))}
-            onChoose={(tabsize) => option({ tabsize })}
+            onChoose={(tabsize) => change("tabSize", tabsize)}
           />
         </LatexFooterSubmenu>
         <LatexFooterSubmenu label={gt`Line numbers`}>
@@ -208,12 +186,7 @@ export function LatexCodeControls({
             variant="switch"
             checked={numbered}
             closeOnClick={false}
-            onCheckedChange={(checked) =>
-              option({
-                numbers: checked ? (settings.numbers === "right" ? "right" : "left") : "none",
-                ...(checked && settings.step === 0 ? { stepnumber: "1" } : {}),
-              })
-            }
+            onCheckedChange={(checked) => toggleNumbers(checked)}
           >
             <T>Line numbers</T>
           </MenuCheckboxItem>
@@ -228,14 +201,14 @@ export function LatexCodeControls({
                 { value: "left", label: gt({ context: "line number position" })`Left` },
                 { value: "right", label: gt({ context: "line number position" })`Right` },
               ]}
-              onChoose={(numbers) => option({ numbers })}
+              onChoose={(numbers) => change("numbers", numbers)}
             />
           </LatexFooterSubmenu>
           <LatexFooterSubmenu label={gt`First number`} disabled={!numbered}>
             <CodeFirstNumber
               key={settings.firstNumber}
               value={settings.firstNumber}
-              onChange={(value) => option({ firstnumber: value })}
+              onChange={(value) => change("firstNumber", value)}
             />
           </LatexFooterSubmenu>
           <LatexFooterSubmenu label={gt`Number every`} disabled={!numbered}>
@@ -248,7 +221,7 @@ export function LatexCodeControls({
                     ? gt`Every line`
                     : gt`${plural({ count: value }, { one: part`Every ${{ count: value }} line`, other: part`Every ${{ count: value }} lines` })}`,
               }))}
-              onChoose={(stepnumber) => option({ stepnumber })}
+              onChoose={(stepnumber) => change("step", stepnumber)}
             />
           </LatexFooterSubmenu>
         </LatexFooterSubmenu>
@@ -259,7 +232,7 @@ export function LatexCodeControls({
               { value: "t", label: gt({ context: "caption position" })`Above` },
               { value: "b", label: gt({ context: "caption position" })`Below` },
             ]}
-            onChoose={(captionpos) => option({ captionpos })}
+            onChoose={(captionpos) => change("captionPosition", captionpos)}
           />
         </LatexFooterSubmenu>
       </DockMenu>
@@ -279,9 +252,7 @@ export function LatexCodeControls({
           draftKey={draftKey}
           disabled={!editable}
           rename={editable}
-          onCommit={(value) => {
-            if (editable && context.prepare()) updateAttributes({ label: value || null });
-          }}
+          onCommit={commitLabel}
         />
       )}
     </>

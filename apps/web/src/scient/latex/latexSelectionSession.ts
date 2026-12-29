@@ -528,3 +528,15 @@ export function runLatexSelectionCommand(
   // Repeated Select All at the outermost scope keeps that selection.
   return handled || command === "selectionScopeExpand";
 }
+
+export function latexContainerScope(element: HTMLElement): string[] {
+  const cells: string[] = [];
+  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+    const cell = node.dataset.tableCell;
+    if (cell && /^\d+-\d+$/u.test(cell)) {
+      const [row, column] = cell.split("-").map(Number);
+      cells.unshift("Table", `Cell (${row! + 1}, ${column! + 1})`);
+    }
+  }
+  return cells;
+}

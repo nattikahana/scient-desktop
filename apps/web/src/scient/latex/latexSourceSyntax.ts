@@ -25,11 +25,7 @@ export {
   type LatexSourceArgument,
 } from "@scientfactory/scient-document/latex";
 
-/** Whether `text` holds a blank line, where TeX ends a short argument, that `before` did not. */
-export function latexGainsBlankLine(text: string, before = ""): boolean {
-  const count = (value: string) => value.match(/\n[\t ]*(?=\r?\n)/gu)?.length ?? 0;
-  return count(text) > count(before);
-}
+export { gainsBlankLine as latexGainsBlankLine } from "./blankLines";
 
 export function latexSourcePatches(
   source: string,

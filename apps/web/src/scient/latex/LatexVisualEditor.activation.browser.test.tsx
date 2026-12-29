@@ -1052,8 +1052,8 @@ describe("Up and Down in a table cell", () => {
       "Table row 3 column 3|Xi|1",
       "Table row 4 column 3|l|1",
       "Table row 4 column 3|lY|2",
-      "Visual LaTeX document editor|Before.widecme\\unsupported{x}hXijklYAfter.|0",
-      "Visual LaTeX document editor|Before.widecme\\unsupported{x}hXijklYZAfter.|1",
+      "Visual LaTeX document editor|Before.widecmeProtected contenthXijklYAfter.|0",
+      "Visual LaTeX document editor|Before.widecmeProtected contenthXijklYZAfter.|1",
     ]);
     await caretIn("3-0");
     // Past the row the multirow cell covers into its owner, then the multicolumn cell's owner.
@@ -1061,8 +1061,8 @@ describe("Up and Down in a table cell", () => {
       "Table row 2 column 1|m|0",
       "Table row 1 column 1|wide|0",
       "Table row 1 column 1|Qwide|1",
-      "Visual LaTeX document editor|Before.Qwidecme\\unsupported{x}hXijklYZAfter.|7",
-      "Visual LaTeX document editor|Before.RQwidecme\\unsupported{x}hXijklYZAfter.|8",
+      "Visual LaTeX document editor|Before.QwidecmeProtected contenthXijklYZAfter.|7",
+      "Visual LaTeX document editor|Before.RQwidecmeProtected contenthXijklYZAfter.|8",
     ]);
     // The last key is in prose. Its local paint precedes publication to the owner.
     await expect

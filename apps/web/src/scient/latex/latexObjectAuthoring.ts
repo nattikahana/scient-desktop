@@ -1,6 +1,9 @@
+import { LatexActionNoticeContext, LabelActions } from "./visualActions";
+import { latexLabelInventory } from "./latexLabelAuthoring";
+export { useLatexActionNotice } from "./visualActions";
 import type { Editor } from "@tiptap/core";
 import { Selection } from "@tiptap/pm/state";
-import { createContext, createElement, useContext, type ContextType, type ReactNode } from "react";
+import { createContext, createElement, type ContextType, type ReactNode } from "react";
 import { projectLatexVisualDocument, serializeLatexVisualBlock } from "./latexVisualDocument";
 import { msg } from "gt-react";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
@@ -17,8 +20,6 @@ export const LatexAuthoringContext = createContext<{
   prepare: () => true,
 });
 
-const LatexActionNoticeContext = createContext<((message: string | null) => void) | null>(null);
-
 /** Source readers update independently of the stable notice callback. */
 export function LatexDocumentAuthoring({
   value,
@@ -30,14 +31,18 @@ export function LatexDocumentAuthoring({
   return createElement(
     LatexActionNoticeContext,
     { value: value.reportError ?? null },
-    createElement(LatexAuthoringContext, { value }, children),
+    createElement(
+      LabelActions,
+      {
+        value: {
+          available: (label: string) =>
+            !latexLabelInventory(value.source).targets.some((target) => target.key === label),
+          rename: value.renameLabel,
+        },
+      },
+      createElement(LatexAuthoringContext, { value }, children),
+    ),
   );
-}
-
-/** Object menus report action failures through the document's notice area. */
-export function useLatexActionNotice() {
-  const reportError = useContext(LatexActionNoticeContext);
-  return (message: string | null) => reportError?.(message || null);
 }
 
 /** One editor transaction, with fresh source ownership and the existing preservation gate. */

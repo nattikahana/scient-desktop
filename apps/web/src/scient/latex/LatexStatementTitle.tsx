@@ -1,15 +1,12 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import type { Editor } from "@tiptap/core";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { LatexTextField, restoredLatexFieldDraft } from "./LatexTextField";
-import { LatexProsePreview } from "./LatexProsePreview";
 import { latexProseCaretOffset } from "./latexProseCaret";
 import { useGT } from "gt-react";
 
 /** Optional object titles activate in the footer and edit at their printed location. */
 export function LatexStatementTitle(props: {
-  editor: Editor;
   value: string;
-  source: string;
+  preview: ReactNode;
   editing: boolean;
   editable: boolean;
   draftKey: string | undefined;
@@ -53,11 +50,7 @@ export function LatexStatementTitle(props: {
       }}
     >
       <span className="scient-latex-statement-title-text" aria-hidden={props.editing || undefined}>
-        {props.editing ? (
-          editingText || "\u200b"
-        ) : (
-          <LatexProsePreview source={props.source} editor={props.editor} />
-        )}
+        {props.editing ? editingText || "\u200b" : props.preview}
       </span>
       {props.editing && (
         <LatexTextField

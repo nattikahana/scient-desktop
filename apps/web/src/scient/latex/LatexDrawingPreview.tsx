@@ -2,7 +2,7 @@ import { graphSketch } from "./LatexGraphSketch";
 import { msg } from "gt-react";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { withOccurrenceKeys } from "./latexOccurrenceKeys";
-import { LatexProsePreview } from "./LatexProsePreview";
+import { LatexProsePreview } from "./scientTeX/ProseField";
 import { latexSourceArgument, latexWithoutComments } from "./latexSourceSyntax";
 
 // A schematic of explicit integer grid data only. Never interpret the

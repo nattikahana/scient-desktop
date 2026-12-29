@@ -10,8 +10,10 @@ import { clearVisualDraft } from "./visualDrafts";
 import "./scient-latex.css";
 
 const KEY = "browser-raw-block-reason";
-const SOURCE = "\\documentclass{article}\n\\begin{document}\n\\mystery{x}\n\\end{document}";
+const SOURCE =
+  "\\documentclass{article}\n\\begin{document}\n\\mystery{x}\n\nBetween.\n\n\\mystery{x}\n\\end{document}";
 
+const reveal = vi.fn();
 function Harness() {
   const owner = useLatexVisualTestOwner(SOURCE);
   return (
@@ -24,6 +26,7 @@ function Harness() {
       onOpenResult={() => {}}
       onEditingChange={() => {}}
       onOpenSource={() => {}}
+      onOpenSourceAt={reveal}
       onEdit={(request) => owner.edit(request, false)}
     />
   );
@@ -41,6 +44,13 @@ it("gives a source box's reason to keyboard and screen reader users", async () =
   const control = () =>
     container.querySelector<HTMLElement>(".scient-latex-visual-raw pre[role='button']");
   await expect.poll(control).toBeTruthy();
+  expect(control()!.textContent).toBe("Protected content");
+  expect(control()!.outerHTML).not.toContain("\\mystery");
+  const buttons = container.querySelectorAll<HTMLButtonElement>(".scient-latex-visual-raw button");
+  expect(buttons).toHaveLength(2);
+  expect(buttons[1]!.textContent).toBe("Open in Source");
+  buttons[1]!.click();
+  await expect.poll(() => reveal.mock.calls[0]?.[0]).toBe(SOURCE.lastIndexOf("\\mystery"));
   const reason = control()!.getAttribute("aria-description");
   expect(reason).toBeTruthy();
   // No sentence is added to the page: the reason shows only when asked for.

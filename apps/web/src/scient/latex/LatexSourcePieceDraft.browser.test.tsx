@@ -105,7 +105,9 @@ async function renderHarness(stack: AsyncDisposableStack) {
   document.body.append(container);
   stack.defer(() => container.remove());
   stack.use(await _fixtureRender(<Harness />, { container, router: false }));
-  await expect.element(page.getByRole("button", { name: /^LaTeX source / })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Select protected content" }))
+    .toBeVisible();
   // Not before it is initialized: opening then puts the caret at the start of the document.
   const editor = await vi.waitFor(() => {
     const mounted = readMountedLatexVisualTestEditor(container);
@@ -199,7 +201,7 @@ it("opens a chip with its current source and applies it after a save, also after
   await using stack = new AsyncDisposableStack();
   const { editor } = await renderHarness(stack);
   deliver(OUTSIDE);
-  const outsideChip = page.getByRole("button", { name: String.raw`LaTeX source \todo{outside}` });
+  const outsideChip = page.getByRole("button", { name: "Select protected content" });
   await expect.element(outsideChip).toBeVisible();
   let field = await openChip(editor);
   await expect.element(field).toHaveValue(String.raw`\todo{outside}`);

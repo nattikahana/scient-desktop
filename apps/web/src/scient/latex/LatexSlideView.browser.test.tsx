@@ -94,6 +94,9 @@ it("shows frames as slide cards with editable titles and moves between them by k
   expect(titles[0]!.closest("[contenteditable=false]")).toBeNull();
   expect(slides[1]!.querySelectorAll(".scient-latex-slide-block")).toHaveLength(2);
   expect(slides[1]!.querySelector('[data-latex-beamer="only"]')?.textContent).toBe("Shown later.");
+  expect(
+    slides[1]!.querySelector("[data-latex-beamer-prefix],[data-latex-beamer-suffix]"),
+  ).toBeNull();
   expect(slides[0]!.querySelector('[data-latex-beamer="alert"]')?.textContent).toBe("an alert");
 
   const directory = import.meta.env.VITE_SCIENT_LATEX_SLIDES_SCREENSHOTS;
@@ -270,7 +273,7 @@ it("lists in the contents only what the PDF lists", async () => {
   expect(visual.source).toBe(input);
 });
 
-it("shows a title page's source when the body sets its fields", async () => {
+it("protects a title page when the body sets its fields", async () => {
   const input = String.raw`\documentclass{beamer}
 \title{Real}
 \begin{document}
@@ -282,7 +285,9 @@ it("shows a title page's source when the body sets its fields", async () => {
   const piece = visual.container.querySelector<HTMLElement>(
     ".scient-latex-slide .scient-latex-beamer-piece",
   )!;
-  await expect.poll(() => piece.textContent).toBe("\\titlepage");
+  await expect.poll(() => piece.textContent).toBe("Protected content");
+  expect(piece.getAttribute("title")).toBeNull();
+  expect(visual.source).toBe(input);
   expect(piece.querySelector(".scient-latex-slide-titlepage")).toBeNull();
 });
 
@@ -680,7 +685,8 @@ it("shows an empty wrapper as a piece and removes it like one", async () => {
     await using visual = await mount(input);
     const { editor } = visual;
     const chip = visual.container.querySelector("[data-source-piece-chip]");
-    expect(chip?.textContent, wrapper).toContain(wrapper);
+    expect(chip?.textContent, wrapper).toBe("Protected content");
+    expect(visual.source).toBe(input);
     const piece = textRange(editor, "A\uFFFCB");
     await select(editor, piece.to - 1);
     await userEvent.keyboard("{Backspace}");
@@ -1283,8 +1289,7 @@ it("takes back refused deferred typing and the deletion that began a refused com
   }
 });
 
-// Re-check R48 as written: an emptied wrapper inside another shows the inner command.
-it("shows the inner command of a wrapper emptied inside another", async () => {
+it("protects the exact inner command when a nested wrapper is emptied", async () => {
   for (const [body, inner] of [
     ["A \\textcolor{red}{\\only<2>{AX}} end", "\\only<2>{}"],
     ["A \\colorbox{red}{\\alert{AX}} end", "\\alert{}"],
@@ -1295,13 +1300,14 @@ it("shows the inner command of a wrapper emptied inside another", async () => {
     await select(editor, textRange(editor, "AX"));
     await userEvent.keyboard("{Backspace}");
     await expectSource(visual, input.replace("{AX}", "{}"));
+    expect(visual.source).toContain(inner);
     await expect
       .poll(() => visual.container.querySelector("[data-source-piece-chip]")?.textContent)
-      .toContain(inner);
+      .toBe("Protected content");
   }
 });
 
-it("shows the innermost emptied command inside a field", async () => {
+it("protects an emptied nested command inside a field", async () => {
   const field = FIELDS[1];
   const input = field.make("A \\colorbox{red}{\\textcolor{blue}{AX}} end");
   await using visual = await mount(input);
@@ -1311,7 +1317,7 @@ it("shows the innermost emptied command inside a field", async () => {
   await expectSource(visual, input.replace("{AX}", "{}"));
   await expect
     .poll(() => inner.view.dom.querySelector("[data-source-piece-chip]")?.textContent)
-    .toContain("\\textcolor{blue}{}");
+    .toBe("Protected content");
 });
 
 /** Focus is deferred: keys go only once the editor has it, with this selection. */

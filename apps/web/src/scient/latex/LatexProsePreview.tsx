@@ -1,117 +1,67 @@
+import type { ProseRun } from "./scientTeX/view";
 import { paintFormula } from "./mathReadingNodeView";
-import { useEffectEvent, useLayoutEffect, useRef } from "react";
-import type { Editor } from "@tiptap/core";
-import { useEditorState } from "@tiptap/react";
-import {
-  latexEquationReferencesKey,
-  latexReferencePresentation,
-  navigateToEquation,
-} from "./latexEquationReferences";
-import { compilePreview } from "./scientTeX/preview";
-import { LATEX_CANVAS_TEXT_MARKS } from "./latexTextFormatting";
-import { latexDirectionMark } from "./latexLanguage";
-import type { JSONContent } from "@tiptap/core";
-import { latexColorCss } from "./latexColorBoxes";
 import { installMathReadingPreview } from "./mathReadingPreview";
-import { msg } from "gt-react";
-import { m } from "~/scient/bidi/englishInterfaceMessages";
-
-/** Small read-only prose projections share the source parser and never inject HTML. */
-export function appendLatexProsePreview(
+export function paintProse(
   element: HTMLElement,
-  source: string,
-  editor?: Editor,
-  rootSource?: string,
+  content: readonly ProseRun[],
+  draw: (id: string, complete: (markup: string | null) => void) => () => void,
+  navigate: (id: string, button: HTMLButtonElement) => void,
 ) {
-  const preview = compilePreview(source, !!editor, rootSource);
-  if (!preview) {
-    element.dataset.sourceFallback = "true";
-    element.textContent = source;
-    return;
-  }
-  delete element.dataset.sourceFallback;
   const fragment = document.createDocumentFragment();
   const cancel: (() => void)[] = [];
-  const { content, draw } = preview;
   let disposed = false;
-  const append = (parent: globalThis.Node, node: JSONContent) => {
-    if (node.type === "paragraph") {
-      for (const child of node.content ?? []) append(parent, child);
-      return;
-    }
-    if (node.type === "latexScientific") {
-      const wrapper = document.createElement("span");
-      const layout = node.attrs!.layout;
-      if (layout.size) wrapper.style.fontSize = `var(--scient-latex-size-${layout.size})`;
-      if (layout.points) wrapper.style.fontSize = `${(layout.points * 96) / 72.27}px`;
-      if (layout.weight) wrapper.style.fontWeight = String(layout.weight);
-      if (layout.fontStyle) wrapper.style.fontStyle = layout.fontStyle;
-      if (layout.color) wrapper.style.color = latexColorCss(layout.color) ?? "";
-      for (const child of node.content ?? []) append(wrapper, child);
+  const append = (parent: globalThis.Node, node: ProseRun) => {
+    if (node.kind === "group") {
+      const wrapper = document.createElement(node.tag ?? "span");
+      if (node.fontSize) wrapper.style.fontSize = node.fontSize;
+      if (node.fontWeight) wrapper.style.fontWeight = node.fontWeight;
+      if (node.fontStyle) wrapper.style.fontStyle = node.fontStyle;
+      if (node.style) wrapper.dataset.latexTextStyle = node.style;
+      if (node.color) wrapper.style.color = node.color;
+      if (node.direction) {
+        wrapper.dataset.latexDirectionMark = node.direction.name;
+        wrapper.dir = node.direction.dir;
+        if (node.direction.lang) wrapper.lang = node.direction.lang;
+      }
+      for (const child of node.children) append(wrapper, child);
       parent.appendChild(wrapper);
       return;
     }
-    let child: globalThis.Node =
-      node.type === "hardBreak"
-        ? document.createElement("br")
-        : document.createTextNode(node.text ?? "");
-    if (node.type === "latexInlineMath") {
+    if (node.kind === "formula") {
       const formula = document.createElement("span");
       formula.className = "scient-latex-math-preview";
       const content = installMathReadingPreview(formula).querySelector<HTMLElement>(
         "[data-math-preview-content]",
       )!;
       cancel.push(
-        draw(node.attrs!.id, (markup) => {
+        draw(node.id, (markup) => {
           if (disposed) return;
           paintFormula(formula, content, markup);
           content.dataset.mathPreviewReady = "true";
           formula.dispatchEvent(new CustomEvent("scient-latex-math-preview", { bubbles: true }));
         }),
       );
-      child = formula;
+      parent.appendChild(formula);
+      return;
     }
-    if (node.type === "latexInlineCommand" && editor) {
-      if (node.attrs?.name === "cite") {
-        parent.appendChild(document.createTextNode("[" + String(node.attrs.argument) + "]"));
-        return;
-      }
-      const key = String(node.attrs?.argument ?? "");
-      const target = latexEquationReferencesKey.getState(editor.state)?.labels.get(key);
+    if (node.kind === "reference") {
       const reference = document.createElement("button");
       reference.type = "button";
       reference.className = "scient-latex-inline-command";
-      const number = target?.number ?? "?";
-      reference.textContent = node.attrs?.name === "eqref" ? `(${number})` : number;
-      reference.dataset.latexProseText = `[${key}]`;
-      reference.setAttribute("aria-label", m(msg`Go to reference ${{ key }}`));
-      reference.disabled = !target;
+      reference.textContent = node.text;
+      reference.dataset.latexProseText = node.label;
+      reference.setAttribute("aria-label", node.accessibleName);
+      reference.disabled = node.disabled;
       reference.onclick = (event) => {
         event.stopPropagation();
-        const current = latexEquationReferencesKey.getState(editor.state)?.labels.get(key);
-        if (current) navigateToEquation(editor.view, current, reference);
+        navigate(node.id, reference);
       };
-      child = reference;
+      parent.appendChild(reference);
+      return;
     }
-    for (const mark of node.marks ?? []) {
-      const tag = { bold: "strong", italic: "em", underline: "u", code: "code" }[
-        mark.type as "bold" | "italic" | "underline" | "code"
-      ];
-      const wrapper = document.createElement(tag ?? "span");
-      const style = LATEX_CANVAS_TEXT_MARKS.find((item) => item.name === mark.type)?.style;
-      if (style) wrapper.dataset.latexTextStyle = style;
-      const direction = latexDirectionMark(mark.type);
-      if (mark.type === "latexColor")
-        wrapper.style.color = latexColorCss(String(mark.attrs?.color ?? "")) ?? "";
-      if (direction) {
-        wrapper.dataset.latexDirectionMark = direction.name;
-        wrapper.dir = direction.direction;
-        if (direction.language) wrapper.lang = direction.language === "hebrew" ? "he" : "en";
-      }
-      wrapper.append(child);
-      child = wrapper;
-    }
-    parent.appendChild(child);
+    parent.appendChild(
+      node.kind === "break" ? document.createElement("br") : document.createTextNode(node.text),
+    );
   };
   for (const node of content) append(fragment, node);
   element.replaceChildren(fragment);
@@ -119,31 +69,4 @@ export function appendLatexProsePreview(
     disposed = true;
     for (const stop of cancel) stop();
   };
-}
-
-export function LatexProsePreview({
-  source,
-  editor,
-  rootSource,
-}: {
-  source: string;
-  editor?: Editor;
-  rootSource?: string;
-}) {
-  const element = useRef<HTMLSpanElement>(null);
-  const references = useEditorState({
-    editor: editor ?? null,
-    selector: ({ editor: current }) => (current ? latexReferencePresentation(current.state) : null),
-  });
-  // Reference numbering changes repaint the preview.
-  const paintPreview = useEffectEvent((..._changes: readonly unknown[]) => {
-    if (element.current)
-      return appendLatexProsePreview(element.current, source, editor, rootSource);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- repaints the preview DOM node when the source or references change
-  useLayoutEffect(
-    () => paintPreview(source, editor, rootSource, references),
-    [source, editor, rootSource, references],
-  );
-  return <span ref={element} />;
 }

@@ -1,3 +1,6 @@
+import { LatexSourceAttributes } from "./scientTeX/BlockAttributes";
+import { FigureImage } from "./FigureImage";
+import { LatexRawBlockView } from "./scientTeX/ProtectedNode";
 import { TableNode } from "./scientTeX/TableNode";
 import { fieldByLabel, fieldSourceId, focusInlineField } from "./scientTeX/fieldTargets";
 import { LatexMathEditingContext, type ActiveMathEditor } from "./scientTeX/FormulaNode";
@@ -36,7 +39,7 @@ import { fieldNavigation } from "./latexFieldNavigation";
 import { LatexResultFileDigests, latexPlacedImageUrl } from "./latexResultFileDigests";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { createLayoutMarkers, isLayoutMarker, useLayoutMarkerLabels } from "./latexLayoutMarkers";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { resolvedLatexFontSize } from "./latexVisualLayout";
 import { useDocumentQuoteTarget } from "../annotations/documentQuoteTargets";
 import { latexQuote } from "../annotations/quoteFormat";
@@ -135,7 +138,6 @@ import {
 } from "./latexPagedPresentation";
 import { latexBlockNeighbours } from "./latexBlockNeighbours";
 import { LatexFootnotes } from "./latexFootnotes";
-import { latexLayoutLength } from "./latexPageLayouts";
 import { observeResize } from "~/lib/observeResize";
 import { useLatexReferenceState } from "./useLatexReferenceState";
 import {
@@ -204,7 +206,7 @@ import {
   LatexBeamerPieceView,
   LatexSlideCaret,
   LatexSlideView,
-} from "./LatexSlideView";
+} from "./scientTeX/SlideNode";
 import { LATEX_BEAMER_ATOM, isLatexSlideLayout } from "./latexBeamer";
 import { LatexDocumentSettings, type LatexDocumentSettingsSection } from "./LatexDocumentSettings";
 import { updateLatexDocumentSettingsSource } from "./latexDocumentSettingsSource";
@@ -259,16 +261,13 @@ import { LatexFigureWidthHandle } from "./LatexFigureWidthHandle";
 import { LatexPanelSketch } from "./LatexPanelSketch";
 import { LatexFigureArtwork } from "./LatexFigureArtwork";
 import { LatexTikzArtwork } from "./LatexTikzView";
-import { LatexColorBoxView } from "./LatexColorBoxView";
+import { ColorBoxNode } from "./scientTeX/ColorBoxNode";
 import {
   LatexAlgorithmView,
   LatexAlgorithmLine,
   LatexAlgorithmComment,
 } from "./LatexAlgorithmView";
-import {
-  LatexBlockSwitchView,
-  LatexEnvironmentContainerView,
-} from "./LatexEnvironmentContainerView";
+import { LatexBlockSwitchView, LatexEnvironmentContainerView } from "./scientTeX/EnvironmentNode";
 import { latexColorCss, latexDocumentColors, latexColorBoxOpening } from "./latexColorBoxes";
 import { LatexInlineField } from "./scientTeX/LatexInlineField";
 import {
@@ -283,13 +282,12 @@ import {
   registerLatexSourcePieceApply,
 } from "./latexSourcePieces";
 import { withOccurrenceKeys } from "./latexOccurrenceKeys";
-import { coordinateSketch, drawingPreview, figureSummary } from "./LatexDrawingPreview";
-import { readProtectedBlock } from "./latexReadingBlock";
-import { LatexSourcePieceContext, LatexSourcePieceView } from "./LatexSourcePiece";
+import { coordinateSketch, drawingPreview } from "./LatexDrawingPreview";
+import { LatexSourcePieceContext, LatexSourcePieceView } from "./scientTeX/SourcePieceNode";
 import { examAnswerReplacement } from "./latexExamBody";
 import { LatexProseCompletion } from "./latexProseCompletion";
 import { LatexCommandContext } from "./LatexCompletionContext";
-import { LatexProsePreview } from "./LatexProsePreview";
+import { LatexProsePreview } from "./scientTeX/ProseField";
 import { latexFigureSource } from "./figureSource";
 import { uploadLatexImage } from "./imageUpload";
 import {
@@ -350,16 +348,16 @@ import {
 import { reinstalledTypingContent } from "./visualTyping";
 
 import { LatexObjectToolbar } from "./LatexObjectToolbar";
-import { ReplacementImages } from "./LatexFigureToolbar";
+import { ReplacementImages } from "./scientTeX/FigureTools";
 import { relativeLatexImagePath } from "./figureSource";
 import { latexProseCaretOffset } from "./latexProseCaret";
 import { LatexFooterLabel } from "./LatexFooterLabel";
 import { LatexLinkAddress } from "./LatexLinkAddress";
 import { LatexCitationControls } from "./LatexCitationControls";
-import { LatexCrossReferenceControl } from "./LatexCrossReferenceControl";
+import { ReferenceTools } from "./scientTeX/ReferenceTools";
 import { LatexStatementToolbar } from "./LatexStatementToolbar";
 import { LatexStatementTitle } from "./LatexStatementTitle";
-import { LatexHeadingToolbar } from "./LatexHeadingToolbar";
+import { HeadingTools } from "./scientTeX/HeadingTools";
 import { LatexHeadingNumberButton } from "./LatexHeadingNumberButton";
 import { changeLatexList, selectedLatexListType, type LatexListType } from "./latexListEditing";
 import {
@@ -388,12 +386,6 @@ import {
   type LatexTextBlockEnvironment,
 } from "./latexTextBlockEnvironments";
 import {
-  latexListBullet,
-  latexListLabelPresentation,
-  latexListLead,
-  parseLatexListOptions,
-} from "./latexListOptions";
-import {
   latexEquationReferences,
   latexEquationReferencesKey,
   navigateToEquation,
@@ -401,20 +393,13 @@ import {
   navigateToFootnote,
 } from "./latexEquationReferences";
 
-import {
-  latexExamItemAttributes,
-  latexExamItemFromElement,
-  latexExamListAttributes,
-  latexExamHereAttributes,
-} from "./latexExamLists";
-import { latexCounterStepAttributes } from "./latexListCounters";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
 import { latexPreambleEnd } from "./latexSourceSyntax";
 import { LatexTitleView } from "./LatexTitleView";
-import { LatexFigureToolbar } from "./LatexFigureToolbar";
-import { LatexLayoutControls } from "./LatexLayoutControls";
-import { LatexCodeControls } from "./LatexCodeControls";
-import { LatexListControls } from "./LatexListControls";
+import { FigureTools } from "./scientTeX/FigureTools";
+import { LayoutTools } from "./scientTeX/LayoutTools";
+import { CodeTools } from "./scientTeX/CodeTools";
+import { ListTools } from "./scientTeX/ListTools";
 import { renameLatexLabel } from "./latexLabelAuthoring";
 import { latexDisplayWithoutComments } from "./latexFrontMatter";
 import { LatexAuthoringContext, LatexDocumentAuthoring } from "./latexObjectAuthoring";
@@ -496,184 +481,6 @@ import {
   type LatexVisualDocument,
   type LatexVisualMathAttributes,
 } from "./latexVisualDocument";
-
-const LatexSourceAttributes = Extension.create({
-  name: "latexSourceAttributes",
-  addGlobalAttributes() {
-    return [
-      {
-        types: ["paragraph"],
-        attributes: {
-          latexNoIndent: {
-            default: false,
-            parseHTML: (element) => element.hasAttribute("data-latex-noindent"),
-            renderHTML: (attrs) => (attrs.latexNoIndent ? { "data-latex-noindent": "true" } : {}),
-          },
-        },
-      },
-      {
-        types: ["heading"],
-        // A heading's authored source for copy and paste; a split part cannot claim it.
-        attributes: { latexSource: { default: null, rendered: false, keepOnSplit: false } },
-      },
-      {
-        types: ["paragraph", "heading", "bulletList", "orderedList", "blockquote"],
-        attributes: {
-          // A label, like a star, is one heading's: the paragraph Enter starts below has neither.
-          referenceLabel: { default: null, rendered: false, keepOnSplit: false },
-          sourceId: { default: null, rendered: false },
-          latexCommand: {
-            default: null,
-            renderHTML: (attributes: Record<string, unknown>) => {
-              // Live conversions have no parsed command, and changing a heading
-              // level can retain its old one. Render the level saved to LaTeX.
-              const command = LATEX_HEADING_STYLES.find(
-                (style) => style.level === attributes.level,
-              )?.command;
-              return command ? { "data-latex-command": command } : {};
-            },
-          },
-          unnumbered: {
-            default: false,
-            rendered: true,
-            keepOnSplit: false,
-            renderHTML: (attributes: Record<string, unknown>) =>
-              attributes.unnumbered === true ? { "data-latex-unnumbered": "" } : {},
-          },
-        },
-      },
-      {
-        types: ["bulletList", "orderedList"],
-        attributes: { sourceMeta: { default: null, rendered: false } },
-      },
-      {
-        types: ["listItem"],
-        attributes: {
-          sourceMeta: {
-            default: null,
-            // \item[label] shows its authored marker instead of a bullet or number.
-            renderHTML: (attributes: Record<string, unknown>) => {
-              const label = (attributes.sourceMeta as { itemLabel?: unknown } | null)?.itemLabel;
-              return typeof label === "string" ? { "data-latex-item-label": label } : {};
-            },
-          },
-        },
-      },
-      {
-        // The exam class's questions, parts and choices: their labels and points.
-        types: ["orderedList"],
-        attributes: {
-          latexExamList: {
-            default: null,
-            renderHTML: (attributes: Record<string, unknown>) =>
-              latexExamListAttributes(attributes.latexExamList),
-          },
-          // Numbers that are not proved (an unread counter value, a resumed list) are left out.
-          latexListNumbers: {
-            default: null,
-            renderHTML: (attributes: Record<string, unknown>) =>
-              typeof attributes.latexListNumbers === "string"
-                ? { "data-latex-list-numbers": attributes.latexListNumbers }
-                : {},
-          },
-        },
-      },
-      {
-        types: ["listItem"],
-        attributes: {
-          latexExamItem: {
-            default: null,
-            // A new item made by splitting one has no points or correct answer of its own.
-            keepOnSplit: false,
-            parseHTML: latexExamItemFromElement,
-            renderHTML: (attributes: Record<string, unknown>) =>
-              latexExamItemAttributes(attributes.latexExamItem),
-          },
-          // A counter command before the item numbers it as TeX does.
-          latexCounterStep: {
-            default: null,
-            keepOnSplit: false,
-            renderHTML: (attributes: Record<string, unknown>) =>
-              latexCounterStepAttributes(attributes.latexCounterStep),
-          },
-          // Labels and answers that hold at this item's opener but not where its list opens,
-          // and numbers not proved from this item on.
-          latexExamHere: {
-            default: null,
-            keepOnSplit: false,
-            renderHTML: (attributes: Record<string, unknown>) =>
-              latexExamHereAttributes(attributes.latexExamHere),
-          },
-          latexItemNumbers: {
-            default: null,
-            keepOnSplit: false,
-            renderHTML: (attributes: Record<string, unknown>) =>
-              attributes.latexItemNumbers ? { "data-latex-item-numbers": "unknown" } : {},
-          },
-        },
-      },
-      {
-        types: ["orderedList", "bulletList"],
-        attributes: {
-          resume: { default: false, rendered: false },
-          latexListOptions: {
-            default: null,
-            renderHTML: (attributes: Record<string, unknown>) => {
-              const options = parseLatexListOptions(String(attributes.latexListOptions ?? ""));
-              const label = options?.label ? latexListLabelPresentation(options.label) : null;
-              const bullet = options?.label && !label ? latexListBullet(options.label) : null;
-              const spacing = Object.entries(options?.layout ?? {})
-                .map(([key, value]) => `--scient-latex-local-${key}: ${latexLayoutLength(value)}`)
-                .join("; ");
-              return {
-                ...(label ? { "data-latex-list-style": label.style } : {}),
-                ...(label?.font ? { "data-latex-list-font": label.font } : {}),
-                ...(bullet === null ? {} : { "data-latex-list-marker": "" }),
-                style: [
-                  spacing,
-                  label
-                    ? `--scient-latex-list-prefix: ${JSON.stringify(label.prefix)}; --scient-latex-list-suffix: ${JSON.stringify(label.suffix)}`
-                    : "",
-                  bullet === null ? "" : `--scient-latex-list-marker: ${JSON.stringify(bullet)}`,
-                ]
-                  .filter(Boolean)
-                  .join("; "),
-              };
-            },
-          },
-          // A conditional before the first item, drawn as its own source above the items.
-          latexListLeadPieces: {
-            default: null,
-            renderHTML: (attributes: Record<string, unknown>) =>
-              Array.isArray(attributes.latexListLeadPieces)
-                ? { "data-latex-list-lead-source": attributes.latexListLeadPieces.join("\n") }
-                : {},
-          },
-          // Setup before the first item runs after the options: its spacing wins. Its counter
-          // commands number the first item (`latexCounterStep`).
-          latexListLead: {
-            default: null,
-            renderHTML: (attributes: Record<string, unknown>) => {
-              const pieces = (attributes.latexListLeadPieces as string[] | null) ?? [];
-              const lead = latexListLead(
-                pieces.reduce(
-                  (rest, piece) => rest.replace(piece, ""),
-                  String(attributes.latexListLead ?? ""),
-                ),
-              );
-              if (!lead) return {};
-              return {
-                style: Object.entries(lead.layout)
-                  .map(([key, value]) => `--scient-latex-local-${key}: ${latexLayoutLength(value)}`)
-                  .join("; "),
-              };
-            },
-          },
-        },
-      },
-    ];
-  },
-});
 
 /** The letter class's lines in a letter, drawn where they stand. */
 const LATEX_LETTER_LINES = new Set(["opening", "closing", "cc", "encl", "ps"]);
@@ -1546,7 +1353,7 @@ function LatexInlineCommandView({
           />
         )}
         {isCrossReference && (
-          <LatexCrossReferenceControl
+          <ReferenceTools
             editor={referenceEditor}
             command={name}
             value={argument}
@@ -1577,120 +1384,6 @@ function LatexInlineCommandView({
           />
         )}
       </LatexObjectToolbar>
-    </NodeViewWrapper>
-  );
-}
-
-function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
-  const pieces = useContext(LatexSourcePieceContext);
-  const gt = useGT();
-  const messages = useMessages();
-  const raw = String(node.attrs.raw ?? "");
-  const caption = figureSummary(raw);
-  const reading = caption ? null : protectedPreview(raw);
-  const regions = caption ? scientificParts(raw) : [];
-  const sketches = (() => {
-    if (!caption) return null;
-    const pictures = regions.filter((part) => part.role === "drawing");
-    if (!pictures.length || pictures.length > 12) return null;
-    const panels = pictures.map((p) => coordinateSketch(raw.slice(p.from, p.to), caption));
-    if (panels.some((panel) => !panel)) return null;
-    return panels.map((panel, i) => <span key={pictures[i]!.from}>{panel}</span>);
-  })();
-  const captions = regions.filter((part) => part.role === "caption");
-  const selectBlock = () => {
-    const position = getPos();
-    if (typeof position !== "number" || editor.isDestroyed) return;
-    const selection = NodeSelection.create(editor.state.doc, position);
-    if (!editor.state.selection.eq(selection))
-      editor.view.dispatch(editor.state.tr.setSelection(selection));
-  };
-  const reason = node.attrs.reason
-    ? messages(node.attrs.reason as string | Msg)
-    : gt`This block needs LaTeX source editing.`;
-  if (node.attrs.examAnswerSetting)
-    return (
-      <NodeViewWrapper data-latex-answer-setting="" contentEditable={false}>
-        <ScientTooltip content={raw}>
-          <button
-            type="button"
-            aria-label={gt`Edit this block’s LaTeX`}
-            onFocus={selectBlock}
-            onClick={() => {
-              const position = getPos();
-              if (typeof position === "number" && !editor.isDestroyed) pieces?.open(position, raw);
-            }}
-          >
-            <CodeXml size={14} aria-hidden="true" />
-          </button>
-        </ScientTooltip>
-      </NodeViewWrapper>
-    );
-  return (
-    <NodeViewWrapper
-      className="scient-latex-visual-raw"
-      contentEditable={false}
-      data-reading-layout={reading?.layout ?? (sketches ? "figure" : "literal")}
-    >
-      <ScientTooltip content={reason}>
-        <pre
-          role="button"
-          tabIndex={0}
-          aria-label={gt`Select this LaTeX block`}
-          aria-description={reason}
-          onClick={selectBlock}
-          onFocus={selectBlock}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              event.stopPropagation();
-              selectBlock();
-            }
-          }}
-        >
-          {caption ? (
-            <>
-              {sketches && <span className="scient-latex-sketch-panels">{sketches}</span>}
-              <LatexProsePreview source={caption} editor={editor} />
-              {!sketches &&
-                regions
-                  .filter((part) => part.role === "drawing")
-                  .map((part) => (
-                    <span className="block" key={part.from}>
-                      {raw.slice(part.from, part.to)}
-                    </span>
-                  ))}
-              {captions.map((part) => {
-                const text = raw.slice(part.from, part.to).replace(/\s+/g, " ").trim();
-                return text && text !== caption ? (
-                  <span className="block" key={part.from}>
-                    {text}
-                  </span>
-                ) : null;
-              })}
-            </>
-          ) : reading ? (
-            <>
-              {reading.layout === "abstract" && (
-                <strong className="block text-center">
-                  <T>Abstract</T>
-                </strong>
-              )}
-              {reading.runs.map((run) =>
-                run.style === "math" ? (
-                  <LatexProsePreview key={run.offset} source={run.text} />
-                ) : (
-                  <span key={run.offset} data-reading-style={run.style}>
-                    {run.text}
-                  </span>
-                ),
-              )}
-            </>
-          ) : (
-            raw
-          )}
-        </pre>
-      </ScientTooltip>
     </NodeViewWrapper>
   );
 }
@@ -1844,96 +1537,29 @@ function LatexFigureImage(props: {
     );
     return () => controller.abort();
   }, [imageUrl, trimIdentity]);
-  const style: CSSProperties = {
-    width: graphics.width,
-    height: graphics.keepAspectRatio ? undefined : graphics.height,
-    maxHeight: graphics.keepAspectRatio ? graphics.height : undefined,
-    // An automatic width lets max-height constrain the box without stretching the photo.
-    ...(graphics.keepAspectRatio && graphics.height && intrinsic?.url === imageUrl
-      ? {
-          width: "auto",
-          maxWidth: graphics.width,
-          aspectRatio: `${intrinsic.width} / ${intrinsic.height}`,
-        }
-      : {}),
-  };
-  if (graphics.trim && physical?.url === imageUrl && physical.size) {
-    const [left, bottom, right, top] = graphics.trim as [number, number, number, number];
-    const width = physical.size.width - left - right;
-    const height = physical.size.height - top - bottom;
-    if (width > 0 && height > 0 && imageUrl && !timedOut) {
-      const preferred = graphics.width ?? `${width}in`;
-      const limit = graphics.height;
-      return (
-        <svg
-          ref={attachPreview}
-          role="img"
-          aria-label={props.alt || props.path}
-          data-latex-preview-state={loadedUrl === imageUrl ? "ready" : "pending"}
-          data-latex-image-trim="true"
-          viewBox={`${left} ${top} ${width} ${height}`}
-          preserveAspectRatio="none"
-          style={{
-            display: "block",
-            maxWidth: "100%",
-            overflow: graphics.clip ? "hidden" : "visible",
-            width:
-              graphics.keepAspectRatio && limit
-                ? `min(${preferred}, calc(${height ? width / height : 1} * ${limit}))`
-                : preferred,
-            height: graphics.height && !graphics.keepAspectRatio ? limit || undefined : "auto",
-            aspectRatio: `${width} / ${height}`,
-          }}
-        >
-          <image
-            href={imageUrl}
-            width={physical.size.width}
-            height={physical.size.height}
-            preserveAspectRatio="none"
-            onLoad={() => setLoadedUrl(imageUrl)}
-            onError={() => setFailedUrl(imageUrl)}
-          />
-        </svg>
-      );
-    }
-  }
-  if (!graphics.trim && imageUrl !== null && failedUrl !== imageUrl && !timedOut)
-    return (
-      <img
-        ref={attachPreview}
-        data-latex-preview-state={loadedUrl === imageUrl ? "ready" : "pending"}
-        alt={props.alt || props.path}
-        draggable={false}
-        onLoad={(event) => {
-          setLoadedUrl(imageUrl);
-          setIntrinsic({
-            url: imageUrl,
-            width: event.currentTarget.naturalWidth,
-            height: event.currentTarget.naturalHeight,
-          });
-        }}
-        onError={() => setFailedUrl(imageUrl)}
-        src={imageUrl}
-        style={style}
-      />
-    );
   const failed =
     asset._tag === "Failure" ||
-    failedUrl !== null ||
+    (failedUrl !== null && (imageUrl === null || failedUrl === imageUrl)) ||
     timedOut ||
     Boolean(graphics.trim && physical?.url === imageUrl && !physical.size);
   return (
-    <div
-      ref={attachPreview}
-      tabIndex={0}
-      data-latex-preview-state={failed ? "unavailable" : "pending"}
-      className="scient-latex-figure-placeholder"
-      role="img"
-      aria-label={props.alt || props.path}
-      style={style}
-    >
-      <span aria-hidden="true">{props.alt || props.path}</span>
-    </div>
+    <FigureImage
+      graphics={graphics}
+      attachPreview={attachPreview}
+      imageUrl={imageUrl}
+      alt={props.alt || props.path}
+      intrinsic={
+        intrinsic?.url === imageUrl ? { width: intrinsic.width, height: intrinsic.height } : null
+      }
+      size={physical?.url === imageUrl ? physical.size : null}
+      failed={failed}
+      loaded={loadedUrl === imageUrl}
+      onReady={() => setLoadedUrl(imageUrl)}
+      onError={() => setFailedUrl(imageUrl)}
+      onMeasure={(size) => {
+        if (imageUrl) setIntrinsic({ url: imageUrl, ...size });
+      }}
+    />
   );
 }
 
@@ -2452,10 +2078,14 @@ function LatexRichPreviewView({
           {boxLayout && node.attrs.title && (
             <div className="scient-latex-color-box-title">
               <LatexStatementTitle
-                editor={editor}
                 label={gt`Box title`}
                 value={String(node.attrs.title)}
-                source={escapeText(String(node.attrs.title))}
+                preview={
+                  <LatexProsePreview
+                    editor={editor}
+                    source={escapeText(String(node.attrs.title))}
+                  />
+                }
                 editing={statementTitleEditing}
                 editable={editable}
                 draftKey={fieldDraft("title")}
@@ -2507,7 +2137,7 @@ function LatexRichPreviewView({
               position={gt({ context: "LaTeX object" })`Code`}
               inline
             >
-              <LatexCodeControls
+              <CodeTools
                 node={node}
                 editor={editor}
                 getPos={getPos}
@@ -2992,7 +2622,15 @@ function LatexRichPreviewView({
                             : "flex-end",
                     }}
                   >
-                    <LatexFigureArtwork artwork={panel}>
+                    <LatexFigureArtwork
+                      artwork={{
+                        frame: panel.frame,
+                        width: panel.width,
+                        height: panel.height,
+                        vertical: panel.vertical,
+                        angle: panel.angle,
+                      }}
+                    >
                       {panel.tikz && sourceMeta?.captionLocked ? (
                         <div
                           className="max-w-full"
@@ -3196,7 +2834,7 @@ function LatexRichPreviewView({
         className="scient-latex-rich-preview scient-latex-figure-preview"
         contentEditable={false}
       >
-        <LatexFigureToolbar
+        <FigureTools
           editor={editor}
           root={objectRoot}
           selected={selected}
@@ -3275,9 +2913,8 @@ function LatexRichPreviewView({
     };
     const titleField = (
       <LatexStatementTitle
-        editor={editor}
         value={title}
-        source={escapeText(title)}
+        preview={<LatexProsePreview editor={editor} source={escapeText(title)} />}
         editing={statementTitleEditing}
         editable={editable}
         draftKey={fieldDraft("title")}
@@ -3625,7 +3262,7 @@ function LatexScientificView(props: NodeViewProps) {
     return algorithm ? (
       <LatexAlgorithmView {...fields} deleteNode={deleteNode} />
     ) : (
-      <LatexColorBoxView {...fields} />
+      <ColorBoxNode {...fields} />
     );
   }
   if (node.attrs.layout?.kind === "boxRegion")
@@ -3921,7 +3558,7 @@ function LatexScientificView(props: NodeViewProps) {
           label={layout.kind === "columns" ? gt`Columns tools` : gt`Panel tools`}
           inline
         >
-          <LatexLayoutControls node={node} editor={editor} getPos={getPos} />
+          <LayoutTools node={node} editor={editor} getPos={getPos} />
         </LatexObjectToolbar>
       </NodeViewWrapper>
     );
@@ -3984,9 +3621,10 @@ function LatexScientificStatementView({
       : undefined;
   const titleField = (
     <LatexStatementTitle
-      editor={editor}
       value={title}
-      source={node.attrs.titleSource ?? escapeText(title)}
+      preview={
+        <LatexProsePreview editor={editor} source={node.attrs.titleSource ?? escapeText(title)} />
+      }
       editing={titleEditing}
       editable={editable && !titleLocked}
       draftKey={fieldDraft("title")}
@@ -5030,18 +4668,6 @@ function VisualHistoryTools({
       <DockDivider />
     </>
   );
-}
-
-function protectedPreview(raw: string) {
-  const block = readProtectedBlock(raw);
-  if (!block) return null;
-  let offset = 0;
-  const runs = block.runs.map((run) => {
-    const item = { ...run, offset };
-    offset += run.text.length + 1;
-    return item;
-  });
-  return { layout: block.layout, runs };
 }
 
 function LatexVisualEditorReady(
@@ -9135,7 +8761,21 @@ function LatexVisualEditorReady(
     openBlockSource(position);
     return true;
   });
-  const livePieces = { open: openPiece };
+  const revealPiece = useStableCallback((position: number, original: string) => {
+    if (!editor || editor.isDestroyed || (!readOnly && !commitTyping())) return;
+    const target = localSelection(position, null);
+    if (!target || target.original !== original || !target.binding) {
+      setNotice(gt`This location changed. Reopen the selection to locate its current source.`);
+      return;
+    }
+    const { from, to } = target;
+    const owner = props.resolveSourceOwner?.(currentSourceRef.current, from, to);
+    if (owner && props.onRevealSource && owner.source.slice(owner.from, owner.to) === original)
+      props.onRevealSource({ ...owner, precise: true });
+    else if (props.onOpenSourceAt) props.onOpenSourceAt(from);
+    else openBlockSource(position);
+  });
+  const livePieces = { open: openPiece, reveal: revealPiece };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the explicit piece edit to the keyboard extension's storage
   useEffect(() => {
     if (editor) return registerLatexSourcePieceApply(editor, applySourcePiece);
@@ -9863,13 +9503,9 @@ function LatexVisualEditorReady(
   const contextTools = (
     <LatexContextTools onPositionChange={setActiveObjectPosition} disabled={readOnly}>
       {editor && !readOnly && editor.isActive("heading") ? (
-        <LatexHeadingToolbar
-          editor={editor}
-          draftKey={props.draftKey}
-          onRename={renameDocumentLabel}
-        />
+        <HeadingTools editor={editor} draftKey={props.draftKey} onRename={renameDocumentLabel} />
       ) : null}
-      {editor && !readOnly ? <LatexListControls editor={editor} /> : null}
+      {editor && !readOnly ? <ListTools editor={editor} /> : null}
     </LatexContextTools>
   );
   const visualNotice =

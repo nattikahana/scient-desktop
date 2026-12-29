@@ -1,3 +1,4 @@
+import { authoredLength, displayLength } from "./scientTeX/dimensions";
 import { formulaView } from "./scientTeX/formulaBinding";
 import { expect, it } from "vite-plus/test";
 import { applyLatexVisualDocumentChange, compileScientTeX } from "./latexVisualDocument";
@@ -116,4 +117,15 @@ it("exposes only occurrence IDs, display facts and supported actions for formula
   expect(fields).toHaveLength(2);
   expect(fields[0]!.attrs!.id).not.toEqual(fields[1]!.attrs!.id);
   expect(JSON.stringify(preview)).not.toContain("frac");
+});
+
+it("presents relative lengths as percentages and returns edits in the original basis", () => {
+  for (const basis of ["line", "column", "text"]) {
+    const command = "\\" + basis + "width";
+    expect(displayLength(command)).toBe("100%" + basis);
+    expect(displayLength("0.375" + command)).toBe("37.5%" + basis);
+    expect(authoredLength("42%" + basis)).toBe("0.42" + command);
+  }
+  expect(displayLength("\\unknown")).toBe("");
+  expect(authoredLength(displayLength("2.5cm"))).toBe("2.5cm");
 });

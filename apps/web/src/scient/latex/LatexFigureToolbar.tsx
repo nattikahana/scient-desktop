@@ -1,33 +1,17 @@
 import { T, useGT } from "gt-react";
-import { useEffect, useRef, useState, type RefObject } from "react";
-import type { Editor } from "@tiptap/core";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { Input } from "~/components/ui/input";
-import { MenuItemLabel, MenuSeparator } from "~/components/ui/menu";
-import {
-  refreshProjectFiles,
-  useProjectEntriesQuery,
-} from "~/components/files/projectFilesQueryState";
+import { useState } from "react";
+import { MenuSeparator } from "~/components/ui/menu";
 import { DockCommandItem, DockMenu, dockButtonClass } from "../writing/dockChrome";
 import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
 import { LatexLengthField } from "./LatexLengthField";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
 import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
-import { latexEquationReferencesKey } from "./latexEquationReferences";
-import { LatexObjectToolbar } from "./LatexObjectToolbar";
-import { useLatexActionNotice } from "./latexObjectAuthoring";
-import { relativeLatexImagePath } from "./figureSource";
-import { uploadLatexImage } from "./imageUpload";
-import { settleAfter } from "../sources/settleAfter";
-
 function FigureWidth(props: { value: string; onChange: (width: string) => void }) {
   const gt = useGT();
   const [width, setWidth] = useState(props.value);
   const valid =
     width === "" ||
-    /^(?:\d+(?:\.\d*)?|\.\d+)(?:mm|cm|in|pt|em|\\(?:linewidth|textwidth|columnwidth))$/u.test(
-      width,
-    );
+    /^(?:\d+(?:\.\d*)?|\.\d+)(?:mm|cm|in|pt|em|%(?:line|text|column))$/u.test(width);
   return (
     <LatexContextMenuForm label={gt`Figure width`}>
       <LatexLengthField
@@ -35,7 +19,7 @@ function FigureWidth(props: { value: string; onChange: (width: string) => void }
         value={width}
         onChange={setWidth}
         relative
-        relativeTo={["textwidth", "linewidth", "columnwidth"]}
+        relativeTo={["text", "line", "column"]}
         automatic
         size="sm"
       />
@@ -46,78 +30,21 @@ function FigureWidth(props: { value: string; onChange: (width: string) => void }
   );
 }
 
-export function ReplacementImages(props: {
-  environmentId: EnvironmentId;
-  cwd: string;
-  onChoose: (path: string) => void;
-  onImport?: () => void;
-}) {
-  const gt = useGT();
-  const files = useProjectEntriesQuery(props.environmentId, props.cwd);
-  const [query, setQuery] = useState("");
-  const images = (files.data?.entries ?? []).filter(
-    (entry) =>
-      entry.kind === "file" &&
-      /\.(?:png|jpe?g|pdf)$/iu.test(entry.path) &&
-      !/[{}\\%#\r\n]/u.test(entry.path) &&
-      entry.path.toLowerCase().includes(query.toLowerCase()),
-  );
-  return (
-    <>
-      <LatexContextMenuForm label={gt`Choose figure image`}>
-        <Input
-          size="compact"
-          aria-label={gt`Find figure image`}
-          placeholder={gt`Find image`}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </LatexContextMenuForm>
-      <div className="scient-latex-figure-image-choices">
-        {images.map((image) => (
-          <DockCommandItem
-            key={image.path}
-            title={image.path}
-            onClick={() => props.onChoose(image.path)}
-          >
-            <MenuItemLabel>{image.path}</MenuItemLabel>
-          </DockCommandItem>
-        ))}
-      </div>
-      <MenuSeparator />
-      {props.onImport && (
-        <DockCommandItem onClick={props.onImport}>
-          <T>Import image…</T>
-        </DockCommandItem>
-      )}
-    </>
-  );
-}
-
 export function LatexFigureToolbar(props: {
-  editor: Editor;
-  root: RefObject<HTMLElement | null>;
-  selected: boolean;
-  editable: boolean;
+  disabled: boolean;
+  isAvailable: (label: string) => boolean;
   hasCaption: boolean;
-  /** A caption kept as source, shown but not edited here: Caption has no field to open. */
-  captionLocked?: boolean;
-  fixedAppearance?: boolean;
-  fixedAlignment?: boolean;
-  fixedLabel?: boolean;
+  captionLocked?: boolean | undefined;
+  fixedAppearance?: boolean | undefined;
+  fixedAlignment?: boolean | undefined;
+  fixedLabel?: boolean | undefined;
   label: string;
   draftKey: string | undefined;
   width: string;
   alignment: string;
   placement: string;
   captionPosition: string;
-  workspace: {
-    environmentId: EnvironmentId | null;
-    cwd: string | null;
-    relativePath: string | null;
-  };
-  onReplace: (path: string) => void;
-  onAppearance: (attrs: {
+  onAppearance: (changes: {
     figureWidth?: string;
     figureAlignment?: string;
     figurePlacement?: string;
@@ -128,47 +55,7 @@ export function LatexFigureToolbar(props: {
   onDelete: () => void;
 }) {
   const gt = useGT();
-  const [uploading, setUploading] = useState(false);
-  const file = useRef<HTMLInputElement>(null);
-  const live = useRef(true);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks component liveness in a ref so async upload replies do not set state after unmount
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
-  const report = useLatexActionNotice();
-  const replace = (path: string) => {
-    if (props.workspace.relativePath)
-      props.onReplace(relativeLatexImagePath(props.workspace.relativePath, path));
-  };
-  const importImage = async (image: File) => {
-    const { environmentId, cwd, relativePath } = props.workspace;
-    if (!environmentId || !cwd || !relativePath || uploading) return;
-    setUploading(true);
-    report(null);
-    await settleAfter(
-      async () => {
-        try {
-          const result = await uploadLatexImage(environmentId, {
-            cwd,
-            documentRelativePath: relativePath,
-            file: image,
-          });
-          if (!live.current) return;
-          refreshProjectFiles(environmentId, cwd);
-          replace(result.relativePath);
-        } catch {
-          if (live.current) report(gt`Could not import the image. Use a PNG or JPEG under 20 MB.`);
-        }
-      },
-      () => {
-        if (live.current) setUploading(false);
-      },
-    );
-  };
-  const disabled = !props.editable || uploading;
+  const disabled = props.disabled;
   const placements = [
     { value: "", label: gt`Automatic` },
     { value: "htbp", label: gt`Prefer here` },
@@ -182,46 +69,7 @@ export function LatexFigureToolbar(props: {
       label: gt({ context: "custom float placement" })`Custom`,
     });
   return (
-    <LatexObjectToolbar
-      editor={props.editor}
-      root={props.root}
-      selected={props.selected}
-      label={gt`Figure tools`}
-      name={gt({ context: "LaTeX object" })`Figure`}
-      inline
-    >
-      <input
-        ref={file}
-        hidden
-        type="file"
-        accept="image/png,image/jpeg"
-        onChange={(event) => {
-          const image = event.currentTarget.files?.[0];
-          event.currentTarget.value = "";
-          if (image) void importImage(image);
-        }}
-      />
-      <DockMenu
-        label={gt`Replace figure image`}
-        icon={uploading ? gt`Importing…` : gt({ context: "replace image" })`Replace`}
-        commandScope="latex"
-        popupClassName="w-60"
-        disabled={
-          disabled ||
-          !props.workspace.environmentId ||
-          !props.workspace.cwd ||
-          !props.workspace.relativePath
-        }
-      >
-        {props.workspace.environmentId && props.workspace.cwd && (
-          <ReplacementImages
-            environmentId={props.workspace.environmentId}
-            cwd={props.workspace.cwd}
-            onChoose={replace}
-            onImport={() => file.current?.click()}
-          />
-        )}
-      </DockMenu>
+    <>
       <DockMenu
         label={gt`Figure appearance`}
         icon={gt`Appearance`}
@@ -295,14 +143,10 @@ export function LatexFigureToolbar(props: {
           draftKey={props.draftKey}
           commitOn="blur"
           disabled={disabled || props.fixedLabel === true}
-          isAvailable={(label) =>
-            !label ||
-            label === props.label ||
-            !latexEquationReferencesKey.getState(props.editor.state)?.labels.has(label)
-          }
+          isAvailable={props.isAvailable}
           onCommit={props.onLabel}
         />
       )}
-    </LatexObjectToolbar>
+    </>
   );
 }

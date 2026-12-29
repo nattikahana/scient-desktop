@@ -137,3 +137,43 @@ export interface TableOptions {
   readonly canRestructure: boolean;
   readonly placement: string | null;
 }
+
+export interface Artwork {
+  frame: boolean;
+  width: string | null;
+  height: string | null;
+  vertical: "center" | "bottom";
+  angle: number;
+}
+
+export interface GraphicLayout {
+  readonly width: string | undefined;
+  readonly height: string | undefined;
+  readonly trim: readonly number[] | null | undefined;
+  readonly clip: boolean | undefined;
+  readonly keepAspectRatio: boolean | undefined;
+}
+
+export type ProseRun =
+  | { kind: "break" }
+  | { kind: "text"; text: string }
+  | { kind: "formula"; id: string }
+  | {
+      kind: "reference";
+      id: string;
+      label: string;
+      text: string;
+      accessibleName: string;
+      disabled: boolean;
+    }
+  | {
+      kind: "group";
+      children: readonly ProseRun[];
+      tag?: "strong" | "em" | "u" | "code";
+      style?: string | undefined;
+      direction?: { name: string; dir: string; lang: string | null } | undefined;
+      color?: string | undefined;
+      fontSize?: string | undefined;
+      fontWeight?: string | undefined;
+      fontStyle?: string | undefined;
+    };

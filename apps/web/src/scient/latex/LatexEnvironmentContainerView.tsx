@@ -1,33 +1,29 @@
-import type { CSSProperties } from "react";
-import { NodeViewContent, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
-import { useGT } from "gt-react";
-import { latexWithoutComments } from "./latexSourceSyntax";
-import { latexBlockSwitchRun } from "./latexBlockSwitches";
 import "./latexEnvironmentContainer.css";
-
-/** `\today`, as the letter prints it on the day it is drawn. */
-const todayText = () => new Date().toLocaleDateString();
-
-/**
- * A quiet frame around an environment Visual has no rule for. The body is ordinary editable
- * content; the environment name and its opening arguments appear once, as written, in a small
- * muted label. The wrapper lines themselves are only changed in Source.
- */
-export function LatexEnvironmentContainerView({ node }: Pick<NodeViewProps, "node">) {
+import type { CSSProperties } from "react";
+import { NodeViewContent, NodeViewWrapper } from "@tiptap/react";
+import { useGT } from "gt-react";
+export function EnvironmentBody({
+  environment,
+  label,
+  size,
+  solution,
+  hidden,
+  letter,
+}: {
+  environment: string;
+  label: string;
+  size: string | null;
+  solution: boolean;
+  hidden: boolean;
+  letter: { known: boolean; address: string | null; date: string; recipient: string } | undefined;
+}) {
   const gt = useGT();
-  const environment = String(node.attrs.environment ?? "");
-  const label = typeof node.attrs.layout?.label === "string" ? node.attrs.layout.label : "";
-  const size = typeof node.attrs.layout?.size === "string" ? node.attrs.layout.size : null;
-  const letter = node.attrs.layout?.letter as
-    | { known: boolean; address: string | null; date: string | null; recipient: string }
-    | undefined;
-  const solution = node.attrs.layout?.solution === true;
   return (
     <NodeViewWrapper
       className="scient-latex-environment-container"
       data-environment={environment}
       data-latex-solution={solution ? "" : undefined}
-      data-latex-hidden={solution && node.attrs.layout?.hidden === true ? "" : undefined}
+      data-latex-hidden={solution && hidden ? "" : undefined}
       style={
         size
           ? ({
@@ -44,7 +40,7 @@ export function LatexEnvironmentContainerView({ node }: Pick<NodeViewProps, "nod
           {letter.known ? (
             <div className="scient-latex-letter-sender">
               {letter.address ? <div>{letter.address}</div> : null}
-              <div>{letter.date ?? todayText()}</div>
+              <div>{letter.date}</div>
             </div>
           ) : null}
           <div className="scient-latex-letter-recipient">{letter.recipient}</div>
@@ -63,15 +59,8 @@ export function LatexEnvironmentContainerView({ node }: Pick<NodeViewProps, "nod
   );
 }
 
-/** A bare declaration at block level, kept in place as a small protected piece of source. */
-export function LatexBlockSwitchView({ source }: { source: string }) {
+export function LayoutMarker({ silent, comment }: { silent: boolean; comment: boolean }) {
   const gt = useGT();
-  const run = latexBlockSwitchRun(source);
-  const silent =
-    run?.end === source.trimEnd().length &&
-    run.commands.every((name) =>
-      ["raggedbottom", "flushbottom", "pdfbookmark", "RaggedRight", "raggedright"].includes(name),
-    );
   return (
     <NodeViewWrapper
       data-nonprinting={silent || undefined}
@@ -79,10 +68,7 @@ export function LatexBlockSwitchView({ source }: { source: string }) {
       contentEditable={false}
       aria-label={gt`Layout command`}
     >
-      {/^\\begin\{comment\}/u.test(source)
-        ? // oxlint-disable-next-line t3code/no-untranslated-copy -- LaTeX source, folded because it never prints
-          "\\begin{comment}\u2026\\end{comment}"
-        : latexWithoutComments(source).replace(/\s+/gu, " ").trim()}
+      {comment ? gt`Comment` : gt`Layout command`}
     </NodeViewWrapper>
   );
 }

@@ -3,11 +3,11 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import type { Editor } from "@tiptap/core";
 import { NodeSelection, Selection } from "@tiptap/pm/state";
 import {
+  latexContainerScope,
   registerLatexSelection,
   runLatexSelectionCommand,
   type LatexSelectionSnapshot,
 } from "./latexSelectionSession";
-import { latexContainerScope } from "./latexStructuredSelection";
 import { isLatexEditingMenuEvent } from "./latexContextEvents";
 import {
   captureLatexObjectDrag,

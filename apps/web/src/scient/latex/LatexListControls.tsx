@@ -1,64 +1,25 @@
-import type { Editor } from "@tiptap/core";
-import { useEditorState } from "@tiptap/react";
 import { useState } from "react";
 import { Input } from "~/components/ui/input";
 import { MenuSeparator, MenuCheckboxItem } from "~/components/ui/menu";
 import { DockMenu, DockCommandItem } from "../writing/dockChrome";
 import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
-import { latexListOptionsWith, parseLatexListOptions } from "./latexListOptions";
-import { useLatexActionNotice } from "./latexObjectAuthoring";
 import { T, useGT } from "gt-react";
 
-export function LatexListControls({ editor }: { editor: Editor }) {
+export function LatexListControls({
+  disabled,
+  style,
+  start,
+  resume,
+  update,
+}: {
+  disabled: boolean;
+  style: string;
+  start: number;
+  resume: boolean;
+  update: (changes: { start?: number; resume?: boolean; label?: string }) => void;
+}) {
   const gt = useGT();
-  const list = useEditorState({
-    editor,
-    selector: ({ editor: current }) => {
-      const { $from } = current.state.selection;
-      for (let depth = $from.depth; depth > 0; depth--) {
-        const node = $from.node(depth);
-        // The attributes, not the node: typing in an item keeps them, so it renders nothing.
-        if (node.type.name === "orderedList")
-          return { attrs: node.attrs, position: $from.before(depth) };
-      }
-      return null;
-    },
-  });
-  const setError = useLatexActionNotice();
-  if (!list) return null;
-  const parsed = parseLatexListOptions(String(list.attrs.latexListOptions ?? ""));
-  const update = (changes: { start?: number; resume?: boolean; label?: string }) => {
-    if (!parsed || parsed.fixed || !editor.isEditable) return;
-    const current = editor.state.doc.nodeAt(list.position);
-    if (current?.type.name !== "orderedList") return;
-    const currentOptions = parseLatexListOptions(String(current.attrs.latexListOptions ?? ""));
-    if (!currentOptions) return;
-    const next = {
-      ...currentOptions,
-      start: Number(current.attrs.start ?? currentOptions.start),
-      resume: current.attrs.resume === true,
-      ...changes,
-    };
-    if (!Number.isSafeInteger(next.start) || next.start < 1) {
-      setError(gt`Use a positive start number.`);
-      return;
-    }
-    const options = latexListOptionsWith(String(current.attrs.latexListOptions ?? ""), {
-      start: next.start,
-      resume: next.resume,
-      label: next.label || null,
-    });
-    editor.view.dispatch(
-      editor.state.tr.setNodeMarkup(list.position, undefined, {
-        ...current.attrs,
-        start: next.start,
-        resume: next.resume,
-        latexListOptions: options || null,
-      }),
-    );
-    setError(null);
-  };
   return (
     <div
       role="toolbar"
@@ -74,20 +35,20 @@ export function LatexListControls({ editor }: { editor: Editor }) {
         label={gt`Numbering`}
         commandScope="latex"
         // A label template or overlay option has no option syntax for numbering changes.
-        disabled={!parsed || parsed.fixed || !editor.isEditable}
+        disabled={disabled}
       >
         <LatexRadioChoices
-          value={parsed?.label ?? ""}
+          value={style}
           options={[
             { value: "", label: gt`Document default` },
-            { value: "\\arabic*.", label: "1. 2. 3." },
-            { value: "\\alph*)", label: "a) b) c)" },
-            { value: "\\Alph*.", label: "A. B. C." },
+            { value: "decimal", label: "1. 2. 3." },
+            { value: "lower-alpha", label: "a) b) c)" },
+            { value: "upper-alpha", label: "A. B. C." },
             // oxlint-disable-next-line t3code/no-untranslated-copy -- a numbering sample
-            { value: "\\roman*.", label: "i. ii. iii." },
+            { value: "lower-roman", label: "i. ii. iii." },
             // oxlint-disable-next-line t3code/no-untranslated-copy -- a numbering sample
-            { value: "\\Roman*.", label: "I. II. III." },
-            { value: "(\\arabic*)", label: "(1) (2) (3)" },
+            { value: "upper-roman", label: "I. II. III." },
+            { value: "parentheses", label: "(1) (2) (3)" },
           ]}
           size="compact"
           onChoose={(label) => update({ label })}
@@ -95,14 +56,14 @@ export function LatexListControls({ editor }: { editor: Editor }) {
         <MenuSeparator />
         <LatexFooterSubmenu label={gt`Start at`} contentSized>
           <ListStartNumber
-            key={`${list.position}:${list.attrs.start}`}
-            value={Number(list.attrs.start ?? 1)}
+            key={start}
+            value={start}
             onChange={(start) => update({ start, resume: false })}
           />
         </LatexFooterSubmenu>
         <MenuCheckboxItem
           variant="switch"
-          checked={list.attrs.resume === true}
+          checked={resume}
           closeOnClick={false}
           onCheckedChange={(resume) => update({ resume })}
         >

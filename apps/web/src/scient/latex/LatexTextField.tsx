@@ -13,9 +13,9 @@ import { msg } from "gt-react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { shortcutLetter } from "../keyboard/keys";
-import { useLatexActionNotice } from "./latexObjectAuthoring";
+import { useLatexActionNotice } from "./visualActions";
 import { afterEditorPaint } from "./afterEditorPaint";
-import { latexGainsBlankLine } from "./latexSourceSyntax";
+import { gainsBlankLine } from "./blankLines";
 import { latexProseBeforeInput, latexProseCompositionEnd } from "./latexProseInput";
 import { createEditorBackgroundTask } from "./editorBackgroundTask";
 import { installLatexTextSelectionSession } from "./latexTextSelectionSession";
@@ -180,7 +180,7 @@ export function LatexTextField({
     element: HTMLTextAreaElement,
     before: { text: string; start: number; end: number } | null,
   ) => {
-    if (prose !== true || !latexGainsBlankLine(element.value, before?.text ?? draft)) return false;
+    if (prose !== true || !gainsBlankLine(element.value, before?.text ?? draft)) return false;
     element.value = before?.text ?? draft;
     if (before) element.setSelectionRange(before.start, before.end);
     refuseBlankLine();

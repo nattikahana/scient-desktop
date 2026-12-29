@@ -1,3 +1,4 @@
+import type { Artwork } from "./view";
 import { latexGraphicsOptions, latexGraphicsLength } from "../latexGraphics";
 import {
   type FieldRange,
@@ -27,14 +28,9 @@ function graphicsWidth(options: string): string {
   return latexGraphicsOptions(options)?.width ?? "";
 }
 
-export interface LatexFigureArtwork {
+export interface LatexFigureArtwork extends Artwork {
   tikz?: boolean;
   graphicsOptions?: string;
-  frame: boolean;
-  width: string | null;
-  height: string | null;
-  vertical: "center" | "bottom";
-  angle: number;
   path: string | null;
   textRange: FieldRange;
 }

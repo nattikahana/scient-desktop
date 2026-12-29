@@ -1,71 +1,28 @@
-import { NodeSelection } from "@tiptap/pm/state";
-import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
+import { ScientTooltip } from "~/scient/presentation/ScientTooltip";
+import type { Ref } from "react";
+import { NodeViewWrapper } from "@tiptap/react";
 import { useGT } from "gt-react";
-import {
-  createContext,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useSyncExternalStore,
-} from "react";
-import { LATEX_SOURCE_PIECE_EDIT_EVENT } from "./latexSourcePieces";
-
-export const LatexSourcePieceContext = createContext<{
-  readonly open: (position: number, original: string) => boolean;
-} | null>(null);
-
-function useNodePosition(editor: NodeViewProps["editor"], getPos: () => number | undefined) {
-  const read = () => {
-    try {
-      return getPos();
-    } catch {
-      return undefined;
-    }
-  };
-  const subscribe = (changed: () => void) => {
-    editor.on("transaction", changed);
-    return () => {
-      editor.off("transaction", changed);
-    };
-  };
-  return useSyncExternalStore(subscribe, read, read);
-}
-
-/**
- * A call Visual keeps as exact source. It shows that source; Apply or Delete are the only
- * ways to change it. A changed draft stays open until it is applied or cancelled.
- */
-export function LatexSourcePieceView({
-  node,
-  editor,
-  getPos,
-  selected,
+import { type ReactNode } from "react";
+export function ProtectedInline({
+  id,
+  chip,
   preview,
-}: Pick<NodeViewProps, "node" | "editor" | "getPos" | "selected"> & { preview?: ReactNode }) {
+  selected,
+  drawingTable,
+  select,
+  edit,
+  reveal,
+}: {
+  id: string;
+  chip: Ref<HTMLSpanElement>;
+  preview?: ReactNode;
+  selected: boolean;
+  drawingTable: boolean;
+  select: () => void;
+  edit: () => void;
+  reveal: (id: string) => void;
+}) {
   const gt = useGT();
-  const pieces = useContext(LatexSourcePieceContext);
-  const raw = String(node.attrs.raw ?? "");
-  // An empty wrapper writes nothing itself: it shows its wrapper's source.
-  const shown = raw || String(node.attrs.argument ?? "");
-  const chip = useRef<HTMLSpanElement>(null);
-  const position = useNodePosition(editor, getPos);
-  const openSource = () => {
-    if (typeof position === "number") pieces?.open(position, raw);
-  };
-  const openRef = useRef(openSource);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the open callback for the keyboard command to call
-  useLayoutEffect(() => {
-    openRef.current = openSource;
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the keyboard command that opens this chip's source
-  useEffect(() => {
-    const element = chip.current;
-    const edit = () => openRef.current();
-    element?.addEventListener(LATEX_SOURCE_PIECE_EDIT_EVENT, edit);
-    return () => element?.removeEventListener(LATEX_SOURCE_PIECE_EDIT_EVENT, edit);
-  }, []);
   return (
     <NodeViewWrapper
       as="span"
@@ -76,26 +33,82 @@ export function LatexSourcePieceView({
       <span
         ref={chip}
         data-source-piece-chip=""
-        data-literal-table={(!preview && node.attrs.linkText === "drawing-table") || undefined}
+        data-literal-table={(!preview && drawingTable) || undefined}
         role="button"
-        aria-label={gt`LaTeX source ${shown}`}
+        aria-label={preview ? gt`Select embedded content` : gt`Select protected content`}
         tabIndex={0}
         aria-pressed={selected}
-        onFocus={() => {
-          if (!editor.isDestroyed && typeof position === "number" && !selected)
-            editor.view.dispatch(
-              editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, position)),
-            );
-        }}
+        onFocus={select}
         onKeyDown={(event) => {
           if (event.key !== "Enter" && event.key !== " ") return;
           event.preventDefault();
           event.stopPropagation();
-          openSource();
+          edit();
         }}
       >
-        {preview ?? shown}
+        {preview ?? gt`Protected content`}
       </span>
+      {selected && !preview && <OpenProtected id={id} reveal={reveal} />}
+    </NodeViewWrapper>
+  );
+}
+
+function OpenProtected({ id, reveal }: { id: string; reveal: (id: string) => void }) {
+  const gt = useGT();
+  return (
+    <button
+      type="button"
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={(event) => {
+        event.stopPropagation();
+        reveal(id);
+      }}
+    >{gt`Open in Source`}</button>
+  );
+}
+
+export function ProtectedBlock({
+  id,
+  layout,
+  reason,
+  selectBlock,
+  reveal,
+  children,
+}: {
+  id: string;
+  layout: string;
+  reason: string;
+  selectBlock: () => void;
+  reveal: (id: string) => void;
+  children: ReactNode;
+}) {
+  const gt = useGT();
+  return (
+    <NodeViewWrapper
+      className="scient-latex-visual-raw"
+      contentEditable={false}
+      data-reading-layout={layout}
+    >
+      <ScientTooltip content={reason}>
+        <pre
+          role="button"
+          tabIndex={0}
+          aria-label={gt`Select this LaTeX block`}
+          aria-description={reason}
+          onClick={selectBlock}
+          onFocus={selectBlock}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              event.stopPropagation();
+              selectBlock();
+            }
+          }}
+        >
+          {children ?? gt`Protected content`}
+        </pre>
+      </ScientTooltip>
+      {!children && <OpenProtected id={id} reveal={reveal} />}
     </NodeViewWrapper>
   );
 }

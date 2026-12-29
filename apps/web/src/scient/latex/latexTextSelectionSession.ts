@@ -1,10 +1,10 @@
 import { attachShortcutHost } from "../keyboard/host";
 import {
+  latexContainerScope,
   latexSelectionCommand,
   registerLatexSelection,
   runLatexSelectionCommand,
 } from "./latexSelectionSession";
-import { latexContainerScope } from "./latexStructuredSelection";
 import { latexTextSelectionRects } from "./latexTextSelectionRects";
 
 export function installLatexTextSelectionSession(field: HTMLTextAreaElement): () => void {

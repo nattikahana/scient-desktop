@@ -8,7 +8,7 @@ import {
   latexFrameWrappers,
   isLatexFrameEnvironment,
 } from "./latexBeamer";
-import { LatexBeamerMark } from "./LatexSlideView";
+import { LatexBeamerMark } from "./scientTeX/SlideNode";
 import { project, retype, save, walk } from "./latexVisualDocument.testkit";
 
 const deck = (body: string, preamble = "", options = "") =>

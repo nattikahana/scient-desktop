@@ -1,39 +1,15 @@
 import { T, useGT } from "gt-react";
-import { useContext, useState } from "react";
-import type { NodeViewProps } from "@tiptap/react";
+import { useState } from "react";
 import { Input } from "~/components/ui/input";
 import { MenuRadioGroup } from "~/components/ui/menu";
 import { DockMenu, DockCommandItem, DockCommandRadioItem } from "../writing/dockChrome";
-import {
-  LatexAuthoringContext,
-  editLatexObjectSource,
-  useLatexActionNotice,
-} from "./latexObjectAuthoring";
-import { setLatexLayoutOpening, setLatexPanelRow } from "./latexObjectProperties";
 import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
-import { latexSourceArgument as arg } from "./latexSourceSyntax";
 import { LatexLengthField } from "./LatexLengthField";
-import { latexLayoutLength } from "./latexPageLayouts";
-
-function opening(source: string) {
-  let at = "\\begin{minipage}".length;
-  const options: string[] = [];
-  for (let i = 0; i < 3; i++) {
-    const value = arg(source, at, "[", "]");
-    if (!value) break;
-    options.push(value.value);
-    at = value.end;
-  }
-  return {
-    width: arg(source, at)?.value ?? "",
-    height: options[1] ?? "",
-    alignment: options[0] ?? "c",
-    innerAlignment: options[2] ?? options[0] ?? "c",
-  };
-}
-
+type ValidLength = (value: string, relative: boolean) => boolean;
+type Panel = { width: string; height: string; alignment: string; innerAlignment: string };
 function LayoutDimensions(props: {
+  validLength: ValidLength;
   width: string;
   height: string;
   onApply: (width: string, height: string) => void;
@@ -42,9 +18,9 @@ function LayoutDimensions(props: {
   const [width, setWidth] = useState(props.width);
   const [height, setHeight] = useState(props.height);
   const valid =
-    !!latexLayoutLength(width) &&
+    props.validLength(width, true) &&
     parseFloat(width) > 0 &&
-    (!height || (!!latexLayoutLength(height) && !latexLayoutLength(height)!.endsWith("%")));
+    (!height || props.validLength(height, false));
   return (
     <LatexContextMenuForm label={gt`Panel dimensions`} width="content">
       <LatexLengthField
@@ -52,7 +28,7 @@ function LayoutDimensions(props: {
         value={width}
         onChange={setWidth}
         relative
-        relativeTo={["linewidth", "textwidth", "columnwidth"]}
+        relativeTo={["line", "text", "column"]}
         size="sm"
         width="content"
       />
@@ -94,10 +70,14 @@ function PanelRatios(props: { value: string; count: number; onApply: (values: nu
     </LatexContextMenuForm>
   );
 }
-function PanelGap(props: { value: string; onApply: (gap: string) => void }) {
+function PanelGap(props: {
+  validLength: ValidLength;
+  value: string;
+  onApply: (gap: string) => void;
+}) {
   const gt = useGT();
   const [gap, setGap] = useState(props.value === "auto" ? "3mm" : props.value);
-  const valid = !!latexLayoutLength(gap) && !latexLayoutLength(gap)!.endsWith("%");
+  const valid = props.validLength(gap, false);
   return (
     <LatexContextMenuForm label={gt`Panel spacing`} width="content">
       <LatexLengthField
@@ -114,57 +94,43 @@ function PanelGap(props: { value: string; onApply: (gap: string) => void }) {
   );
 }
 export function LatexLayoutControls({
-  node,
-  editor,
-  getPos,
-}: Pick<NodeViewProps, "node" | "editor" | "getPos">) {
+  layout,
+  panel,
+  editable,
+  count,
+  uniform,
+  widths,
+  gap,
+  ratios,
+  validLength,
+  apply,
+  applyRow,
+}: {
+  layout: { kind: string; columns?: number };
+  panel: Panel;
+  editable: boolean;
+  count: number;
+  uniform: boolean;
+  widths: number[];
+  gap: string;
+  ratios: string;
+  validLength: ValidLength;
+  apply: (options: { columns: number } | Panel) => void;
+  applyRow: (ratios: number[], gap: string, preserveWidths: boolean) => void;
+}) {
   const gt = useGT();
-  const context = useContext(LatexAuthoringContext);
-  const setError = useLatexActionNotice();
-  const layout = node.attrs.layout;
-  const source = String(node.attrs.raw);
-  const panel = opening(source);
-  const apply = (options: Parameters<typeof setLatexLayoutOpening>[1]) => {
-    if (context.prepare())
-      setError(
-        editLatexObjectSource(editor, getPos(), context.source, (source) =>
-          setLatexLayoutOpening(source, options),
-        ),
-      );
-  };
   const alignmentOptions = [
     { value: "t", label: gt({ context: "vertical alignment" })`Top` },
     { value: "c", label: gt({ context: "vertical alignment" })`Center` },
     { value: "b", label: gt({ context: "vertical alignment" })`Bottom` },
   ];
-  const widths: number[] = [];
-  const units: string[] = [];
-  const gaps: string[] = [];
-  node.forEach((child, _offset, index) => {
-    widths.push(parseFloat(String(child.attrs.layout?.width ?? "")));
-    units.push(String(child.attrs.layout?.width ?? "").replace(/^[\d.]+/u, ""));
-    if (index) gaps.push(String(child.attrs.layoutGap ?? "auto"));
-  });
-  // Mixed imported gaps have no selected preset; changing spacing is an explicit operation.
-  const gap = gaps.every((value) => value === gaps[0]) ? (gaps[0] ?? "auto") : "";
-  const ratios = widths.every((value) => Number.isFinite(value) && value > 0)
-    ? widths.join(":")
-    : Array.from({ length: node.childCount }, () => 1).join(":");
-  const applyRow = (ratios: number[], gap: string, preserveWidths: boolean) => {
-    if (context.prepare())
-      setError(
-        editLatexObjectSource(editor, getPos(), context.source, (source) =>
-          setLatexPanelRow(source, ratios, gap, preserveWidths, !preserveWidths),
-        ),
-      );
-  };
   if (layout.kind === "columns")
     return (
       <DockMenu
         icon={undefined}
         label={gt({ context: "text columns layout" })`Columns`}
         commandScope="latex"
-        disabled={!editor.isEditable}
+        disabled={!editable}
       >
         <LatexRadioChoices
           value={String(layout.columns)}
@@ -179,15 +145,11 @@ export function LatexLayoutControls({
     );
   if (layout.kind === "minipage")
     return (
-      <DockMenu
-        icon={undefined}
-        label={gt`Appearance`}
-        commandScope="latex"
-        disabled={!editor.isEditable}
-      >
+      <DockMenu icon={undefined} label={gt`Appearance`} commandScope="latex" disabled={!editable}>
         <LatexFooterSubmenu label={gt`Dimensions`} contentSized>
           <LayoutDimensions
-            key={source.slice(0, 100)}
+            key={JSON.stringify(panel)}
+            validLength={validLength}
             width={panel.width}
             height={panel.height}
             onApply={(width, height) => apply({ ...panel, width, height })}
@@ -213,25 +175,16 @@ export function LatexLayoutControls({
     );
   if (layout.kind === "row")
     return (
-      <DockMenu
-        icon={undefined}
-        label={gt`Layout`}
-        commandScope="latex"
-        disabled={!editor.isEditable}
-      >
-        <LatexFooterSubmenu
-          label={gt`Panel widths`}
-          disabled={node.childCount > 6 || !units.every((unit) => unit === units[0])}
-          contentSized
-        >
+      <DockMenu icon={undefined} label={gt`Layout`} commandScope="latex" disabled={!editable}>
+        <LatexFooterSubmenu label={gt`Panel widths`} disabled={count > 6 || !uniform} contentSized>
           <PanelRatios
             key={ratios}
             value={ratios}
-            count={node.childCount}
+            count={count}
             onApply={(values) => applyRow(values, gap, false)}
           />
         </LatexFooterSubmenu>
-        <LatexFooterSubmenu label={gt`Spacing`} disabled={node.childCount > 6} contentSized>
+        <LatexFooterSubmenu label={gt`Spacing`} disabled={count > 6} contentSized>
           <MenuRadioGroup value={gap}>
             <DockCommandRadioItem
               value="auto"
@@ -244,6 +197,7 @@ export function LatexLayoutControls({
           <LatexFooterSubmenu label={gt({ context: "custom spacing" })`Custom`} contentSized>
             <PanelGap
               key={gap}
+              validLength={validLength}
               value={gap || "3mm"}
               onApply={(gap) => applyRow(widths, gap, true)}
             />

@@ -64,6 +64,8 @@ it("limits formula and table presentation to the public view, DOM and UI control
     "./LatexFooterSubmenu",
     "./LatexSelect",
     "./LatexLengthField",
+    "./LatexLengthField",
+    "./LatexSelect",
     "./LatexContextMenuForm",
     "~/components/ui/menu",
     "~/components/ui/input",
@@ -93,6 +95,123 @@ it("limits formula and table presentation to the public view, DOM and UI control
     }
     expect(text, name).not.toMatch(
       /\\\\[A-Za-z]+|\b(?:attrs|source|tex|raw|numberingSource|lockedSource|getSource|getValue|postMessage|require|NodeViewProps|NodeViewRendererProps)\b/u,
+    );
+  }
+});
+
+// Follow local helpers too. A text field importing the document parser just to
+// report a validation error would otherwise pass the surface-only allowlist.
+function checkLocalDependencies(name: string, seen: Set<string>, via: string[] = []) {
+  if (seen.has(name)) return;
+  seen.add(name);
+  const text = read(name);
+  const path = [...via, name];
+  const description = path.join(" -> ");
+  expect(text, description).not.toMatch(
+    /\\\\[A-Za-z]+|\.(?:attrs|source|raw|tex|setupSource|rootSource|preamble|editorSnapshot|readLiveProject)\b|@scientfactory\/scient-document|\brequire\s*\(/u,
+  );
+  const { staticImports, staticExports, dynamicImports } = inspect(name, text);
+  expect(dynamicImports, description).toHaveLength(0);
+  const imports = staticImports.map((entry) => entry.moduleRequest.value);
+  const exports = staticExports.flatMap((entry) =>
+    entry.entries.map((item) => item.moduleRequest?.value),
+  );
+  for (const request of [...imports, ...exports]) {
+    if (!request || request.endsWith(".css")) continue;
+    if (!request.startsWith(".") && !request.startsWith("~/scient/latex/")) continue;
+    const resolved = request.startsWith(".")
+      ? new URL(request, new URL(name, root))
+      : new URL(request.slice("~/scient/latex/".length), root);
+    if (!resolved.href.startsWith(root.href)) continue;
+    const local = resolved.href.slice(root.href.length);
+    const target = [
+      local,
+      local + ".ts",
+      local + ".tsx",
+      local + "/index.ts",
+      local + "/index.tsx",
+    ].find(
+      (file) =>
+        NodeFS.existsSync(new URL(file, root)) && NodeFS.statSync(new URL(file, root)).isFile(),
+    );
+    if (!target) throw new Error(description + " cannot resolve " + request);
+    checkLocalDependencies(target, seen, path);
+  }
+}
+
+it("keeps object controls and previews independent of editor nodes and document services", () => {
+  const ui = new Set([
+    "gt-react",
+    "react",
+    "~/components/ui/input",
+    "~/components/ui/menu",
+    "../writing/dockChrome",
+    "./LatexLengthField",
+    "./LatexSelect",
+    "./LatexContextMenuForm",
+    "./LatexFooterSubmenu",
+    "./LatexFooterLabel",
+    "./LatexReferenceLabelControl",
+    "~/scient/presentation/ScientTooltip",
+    "./LatexTextField",
+    "./latexProseCaret",
+    "~/lib/observeResize",
+    "./mathReadingNodeView",
+    "./mathReadingPreview",
+    "./latexSlides.css",
+    "./latexEnvironmentContainer.css",
+  ]);
+  const seen = new Set<string>();
+  for (const name of [
+    "LatexLayoutControls.tsx",
+    "LatexLengthField.tsx",
+    "LatexFigureToolbar.tsx",
+    "LatexColorBoxView.tsx",
+    "LatexListControls.tsx",
+    "LatexCodeControls.tsx",
+    "LatexHeadingToolbar.tsx",
+    "LatexCrossReferenceControl.tsx",
+    "LatexStatementTitle.tsx",
+    "LatexProsePreview.tsx",
+    "LatexSourcePiece.tsx",
+    "LatexSlideView.tsx",
+    "LatexEnvironmentContainerView.tsx",
+    "LatexFigureArtwork.tsx",
+    "FigureImage.tsx",
+  ]) {
+    checkLocalDependencies(name, seen);
+    const text = read(name);
+    const { staticImports, staticExports, dynamicImports } = inspect(name, text);
+    expect(dynamicImports, name).toHaveLength(0);
+    expect(
+      staticExports.flatMap((e) => e.entries).some((e) => e.moduleRequest),
+      name,
+    ).toBe(false);
+    for (const { moduleRequest, entries } of staticImports) {
+      const path = moduleRequest.value;
+      if (path === "./scientTeX/view")
+        expect(
+          entries.every((entry) => entry.isType),
+          name,
+        ).toBe(true);
+      else if (path === "@tiptap/react")
+        expect(
+          entries.every((entry) =>
+            ["NodeViewContent", "NodeViewWrapper"].includes(entry.importName.name ?? ""),
+          ),
+          name,
+        ).toBe(true);
+      else expect(ui.has(path), name + " imports " + path).toBe(true);
+    }
+    // Preserve existing selectors without treating a CSS class as a data read.
+    expect(
+      text.replaceAll(
+        /scient-latex-(?:visual-raw|source-piece|beamer-source)|data-source-piece-chip/gu,
+        "selector",
+      ),
+      name,
+    ).not.toMatch(
+      /\\\\[A-Za-z]+|\b(?:editor|attrs|raw|source|tex|setupSource|rootSource|preamble|require|postMessage|NodeViewProps)\b/u,
     );
   }
 });

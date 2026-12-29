@@ -1,3 +1,7 @@
+// oxlint-disable effecttsgo/node-builtin-import -- verify saved chapter bytes in a disposable project.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -229,6 +233,53 @@ describe("owned physical LaTeX edits", () => {
       assembled.source.replaceAll("Original.", "Changed."),
     );
     expect(files.get("main.tex")!.contents).toBe(root);
+  });
+
+  it("writes one owner when editing the second copy of a mixed chapter", async () => {
+    const root = document("\\input{chapter}\n\\input{chapter}");
+    const chapter = [
+      "\\section{Results}",
+      "Original. $\\frac{x}{y}$",
+      "",
+      "\\begin{tabular}{cc}A & B \\\\ C & D\\end{tabular}",
+      "",
+      "\\mystery{keep me} % preserved",
+      "",
+    ].join("\r\n");
+    await using temp = await NodeFSP.mkdtempDisposable(
+      NodePath.join(NodeOS.tmpdir(), "scient-mixed-"),
+    );
+    const chapterPath = NodePath.join(temp.path, "chapter.tex");
+    const rootPath = NodePath.join(temp.path, "main.tex");
+    await NodeFSP.writeFile(rootPath, root);
+    await NodeFSP.writeFile(chapterPath, chapter);
+    const { files, assembled, planPatches } = project(root, [["chapter.tex", chapter]]);
+    const edit = replacement(
+      assembled.source,
+      "Original.",
+      "Revised.",
+      assembled.source.lastIndexOf("Original."),
+    );
+    const plan = planPatches(edit);
+    expect(plan.error).toBeNull();
+    expect([...plan.edits.keys()]).toEqual(["chapter.tex"]);
+    const patches = plan.edits.get("chapter.tex")!.patches;
+    expect(patches).toHaveLength(1);
+    const original = await NodeFSP.readFile(chapterPath, "utf8");
+    await NodeFSP.writeFile(chapterPath, applyDocumentSourcePatches(original, patches));
+    const updated = await NodeFSP.readFile(chapterPath, "utf8");
+    expect(updated).toBe(chapter.replace("Original.", "Revised."));
+    expect(await NodeFSP.readFile(rootPath, "utf8")).toBe(root);
+    files.set("chapter.tex", nativeFile(updated, "owner-chapter.tex", 1));
+    const next = assembleVisualProject("main.tex", files).source;
+    expect(next).toBe(assembled.source.replaceAll("Original.", "Revised."));
+    expect(next.split("Revised.")).toHaveLength(3);
+    expect(files.get("main.tex")!.contents).toBe(root);
+    const fresh = projectLatexVisualDocument(next);
+    expect(fresh.blocks.filter((block) => block.source.includes("Revised."))).toHaveLength(2);
+    expect(
+      fresh.blocks.filter((block) => block.source.includes("\\mystery{keep me}")),
+    ).toHaveLength(2);
   });
 
   it("refuses different inserts at one offset of two appearances of a chapter", () => {

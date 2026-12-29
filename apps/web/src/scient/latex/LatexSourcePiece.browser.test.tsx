@@ -74,7 +74,7 @@ async function renderHarness(stack: AsyncDisposableStack) {
   document.body.append(container);
   stack.defer(() => container.remove());
   stack.use(await _fixtureRender(<Harness />, { container, router: false }));
-  const chip = page.getByRole("button", { name: String.raw`LaTeX source \todo{check this}` });
+  const chip = page.getByRole("button", { name: "Select protected content" });
   await expect.element(chip).toBeVisible();
   // Not before it is initialized: opening then puts the caret at the start of the document.
   const editor = await vi.waitFor(() => {

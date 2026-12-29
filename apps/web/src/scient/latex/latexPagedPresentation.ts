@@ -16,7 +16,7 @@ import {
   CSS_PIXELS_PER_INCH,
   type LatexVisualLayoutProfile,
 } from "./latexVisualLayout";
-import { appendLatexProsePreview } from "./LatexProsePreview";
+import { appendLatexProsePreview } from "./scientTeX/ProseField";
 import { latexRunningPageFields, latexRunningPageStyle } from "./latexPageLayouts";
 import { createPageWindow, pageWindowEnabled } from "./latexPageWindow";
 import { rangeEnabled, traceLive } from "./scientTeXSchedule";

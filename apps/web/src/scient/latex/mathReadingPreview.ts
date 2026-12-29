@@ -1,5 +1,5 @@
 import staticMathStyles from "mathlive/static.css?inline";
-import { mathLanguageStyles } from "./mathTextFormatting";
+import { mathLanguageStyles } from "./mathLanguageStyles";
 // Detached and never populated with formula markup or exposed to a caller.
 const previewTemplates = new WeakMap<Document, DocumentFragment>();
 

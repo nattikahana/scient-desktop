@@ -1,7 +1,6 @@
 import { useContext } from "react";
 import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
-import { LatexAuthoringContext } from "./latexObjectAuthoring";
-import { latexLabelInventory } from "./latexLabelAuthoring";
+import { LabelActions } from "./visualActions";
 import { useGT } from "gt-react";
 
 export function LatexFooterLabel(props: {
@@ -14,8 +13,7 @@ export function LatexFooterLabel(props: {
   onCommit: (value: string) => void;
 }) {
   const gt = useGT();
-  const { source, renameLabel } = useContext(LatexAuthoringContext);
-  const inventory = latexLabelInventory(source);
+  const { available, rename: renameLabel } = useContext(LabelActions);
   return (
     <LatexReferenceLabelControl
       label={props.label ?? gt`Reference label`}
@@ -24,9 +22,7 @@ export function LatexFooterLabel(props: {
       draftKey={props.draftKey}
       disabled={props.disabled ?? false}
       commitOn="blur"
-      isAvailable={(value) =>
-        !value || value === props.value || !inventory.targets.some((target) => target.key === value)
-      }
+      isAvailable={(value) => !value || value === props.value || available(value)}
       onCommit={(value, fieldId) => {
         if (value === props.value) return;
         if (value && props.value && props.rename !== false && renameLabel)

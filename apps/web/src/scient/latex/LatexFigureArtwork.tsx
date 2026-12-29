@@ -1,6 +1,6 @@
 import { observeResize } from "~/lib/observeResize";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { LatexFigureArtwork as Artwork } from "./latexVisualDocument";
+import type { Artwork } from "./scientTeX/view";
 
 /** Reserve rotated bounds from the untransformed box; edits never resize an observed stage. */
 export function LatexFigureArtwork({

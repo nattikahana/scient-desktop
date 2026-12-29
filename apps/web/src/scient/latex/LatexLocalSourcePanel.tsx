@@ -11,7 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { T, useGT } from "gt-react";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
-import { LatexProsePreview } from "./LatexProsePreview";
+import { LatexProsePreview } from "./scientTeX/ProseField";
 import { LatexPanelSketch } from "./LatexPanelSketch";
 import { withOccurrenceKeys } from "./latexOccurrenceKeys";
 import { drawingPreview } from "./LatexDrawingPreview";

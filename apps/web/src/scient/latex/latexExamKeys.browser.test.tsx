@@ -172,11 +172,11 @@ it("draws source cards in the paper's own colours under a dark app", async () =>
     expect(colours()).toEqual(light);
     return light.map(([tag]) => tag);
   };
-  expect(inBothThemes()).toEqual(["PRE"]);
+  expect(inBothThemes()).toEqual(["PRE", "BUTTON"]);
   await userEvent.click(dom.querySelector<HTMLElement>(".scient-latex-visual-raw pre")!);
   await page.getByRole("button", { name: "View LaTeX", exact: true }).click();
   await expect.element(page.getByRole("textbox", { name: "Selection LaTeX" })).toHaveFocus();
-  expect(inBothThemes()).toEqual(["PRE"]);
+  expect(inBothThemes()).toEqual(["PRE", "BUTTON"]);
 });
 
 it("keeps the source card for conditional answer settings with text or an unknown flag", async () => {
@@ -186,9 +186,10 @@ it("keeps the source card for conditional answer settings with text or an unknow
   ]) {
     await using visual = await mount(source);
     const { editor } = visual;
-    expect(editor.view.dom.querySelector(".scient-latex-visual-raw")?.textContent).toContain(
-      "\\printanswers",
-    );
+    const card = editor.view.dom.querySelector(".scient-latex-visual-raw");
+    expect(card?.textContent).toContain("Protected content");
+    expect(card?.textContent).not.toContain("\\printanswers");
+    expect(visual.source).toBe(source);
     expect(editor.view.dom.querySelector("[data-latex-answer-setting]")).toBeNull();
   }
 });
@@ -705,10 +706,9 @@ it("locks only a conditional before the first question; the questions edit", asy
   await using visual = await mount(exam(`${conditional}\n\\question Alpha\n\\question Beta`));
   const { editor } = visual;
   const list = editor.view.dom.querySelector("ol")!;
-  // Its own source, line breaks as CSS escapes them.
-  expect(getComputedStyle(list, "::before").content).toBe(
-    JSON.stringify(conditional).replaceAll("\\n", "\\a "),
-  );
+  expect(getComputedStyle(list, "::before").content).toBe('"Protected content"');
+  expect(list.outerHTML).not.toContain("\\ifprintanswers");
+  expect(list.outerHTML).not.toContain("Hidden");
   // What the conditional counts is not proved: no numbers from it on.
   expect((await drawn(editor, "Alpha")).marker).toBe('""');
   expect((await drawn(editor, "Beta")).marker).toBe('""');

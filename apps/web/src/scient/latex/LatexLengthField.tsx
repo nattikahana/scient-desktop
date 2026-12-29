@@ -9,23 +9,19 @@ export function LatexLengthField(props: {
   onChange: (value: string) => void;
   percent?: boolean;
   relative?: boolean;
-  relativeTo?: readonly ("linewidth" | "textwidth" | "columnwidth")[];
+  relativeTo?: readonly ("line" | "text" | "column")[];
   automatic?: boolean;
   disabled?: boolean;
   size?: "sm";
   width?: "content";
 }) {
   const gt = useGT();
-  const match =
-    /^(\d+(?:\.\d*)?|\.\d+)(mm|cm|in|pt|em|ex|%|\\(?:linewidth|textwidth|columnwidth))$/u.exec(
-      props.value,
-    );
+  const match = /^(\d+(?:\.\d*)?|\.\d+)(mm|cm|in|pt|em|ex|%|%(?:line|text|column))$/u.exec(
+    props.value,
+  );
   const unit = match?.[2] ?? "mm";
-  const amount = match
-    ? String(unit.startsWith("\\") ? Math.round(Number(match[1]) * 10000) / 100 : Number(match[1]))
-    : "";
-  const make = (value: string, nextUnit: string) =>
-    value === "" ? "" : `${nextUnit.startsWith("\\") ? Number(value) / 100 : value}${nextUnit}`;
+  const amount = match ? String(Number(match[1])) : "";
+  const make = (value: string, nextUnit: string) => (value === "" ? "" : value + nextUnit);
   const amountField =
     props.size === "sm" ? (
       <Input
@@ -74,12 +70,12 @@ export function LatexLengthField(props: {
             })),
             ...(props.percent ? [{ value: "%", label: gt`% of line` }] : []),
             ...(props.relative
-              ? (props.relativeTo ?? ["linewidth"]).map((basis) => ({
-                  value: `\\${basis}`,
+              ? (props.relativeTo ?? ["line"]).map((basis) => ({
+                  value: "%" + basis,
                   label:
-                    basis === "textwidth"
+                    basis === "text"
                       ? gt`% of text`
-                      : basis === "columnwidth"
+                      : basis === "column"
                         ? gt`% of column`
                         : gt`% of line`,
                 }))

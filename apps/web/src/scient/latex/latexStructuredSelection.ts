@@ -9,7 +9,7 @@ import {
   type SelectionBookmark,
 } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
-import { registerLatexSelection } from "./latexSelectionSession";
+import { latexContainerScope, registerLatexSelection } from "./latexSelectionSession";
 import { latexInlineEditingScopes } from "./latexVisualDocument";
 import { latexSelectedDocumentText } from "./latexSelectionContent";
 import { latexTextSelectionRects } from "./latexTextSelectionRects";
@@ -56,18 +56,6 @@ const markLabel = (name: string) => {
   const label = labels[name];
   return label === undefined ? name.replace(/^latex/u, "") : m(label);
 };
-
-export function latexContainerScope(element: HTMLElement): string[] {
-  const cells: string[] = [];
-  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
-    const cell = node.dataset.tableCell;
-    if (cell && /^\d+-\d+$/u.test(cell)) {
-      const [row, column] = cell.split("-").map(Number);
-      cells.unshift("Table", `Cell (${row! + 1}, ${column! + 1})`);
-    }
-  }
-  return cells;
-}
 
 function inlineScopes(view: EditorView, source: string | null): Scope[] {
   const { selection } = view.state;

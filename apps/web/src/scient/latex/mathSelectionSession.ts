@@ -1,12 +1,11 @@
 import type { MathfieldElement } from "mathlive";
 import { enterMathArgument, mathTextFormattingSource } from "./mathTextFormatting";
-import { registerLatexSelection } from "./latexSelectionSession";
+import { latexContainerScope, registerLatexSelection } from "./latexSelectionSession";
 import {
   mathEditingGuideRects,
   mathEmptyGuideRects,
   mathVacantGuideRects,
 } from "./mathEditingGuides";
-import { latexContainerScope } from "./latexStructuredSelection";
 import {
   mathEditingScopes,
   mathSelectionRects,

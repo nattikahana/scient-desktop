@@ -15,7 +15,7 @@ import {
 } from "./latexProjectRanges";
 import { traceLive } from "./scientTeXSchedule";
 import { LiveDependencies, wide, type DependencyQuery } from "./scientTeXDependencies";
-import { latexSourceArgument, latexSourceCommands } from "./latexSourceSyntax";
+import { latexSourceCommands } from "./latexSourceSyntax";
 
 import { scientificParts } from "./latexScientificParts";
 
@@ -39,7 +39,6 @@ type Role =
   | "denominator";
 export interface LivePart {
   readonly role: Role;
-  readonly key: string;
   // Relative UTF-16 offsets never change just because an earlier block grows.
   readonly from: number;
   readonly to: number;
@@ -47,10 +46,9 @@ export interface LivePart {
 }
 
 export function partsOf(block: LatexVisualSourceBlock): readonly LivePart[] {
-  const parts: LivePart[] = scientificParts(block.source).map((part, i) => ({
+  const parts: LivePart[] = scientificParts(block.source).map((part) => ({
     ...part,
     role: part.role as Role,
-    key: part.role + i,
     access: "source",
   }));
   if (block.editable && !block.node.attrs?.lockedSource && block.node.type !== "latexRawBlock") {
@@ -61,9 +59,8 @@ export function partsOf(block: LatexVisualSourceBlock): readonly LivePart[] {
   const node = block.sourceNode ?? block.node;
   const source = block.source;
   if (!block.editable || node.attrs?.lockedSource) return parts;
-  const fractions = (from: number, to: number, key: string, depth: number) => {
+  const fractions = (from: number, to: number, depth: number) => {
     if (depth > 32) return;
-    let index = 0;
     for (let i = from; i < to; i++) {
       if (source[i] === "%") {
         const end = source.indexOf("\n", i);
@@ -85,37 +82,28 @@ export function partsOf(block: LatexVisualSourceBlock): readonly LivePart[] {
       if (source[brace] !== "{") continue;
       const end = closingBrace(source, brace);
       if (end === null || end >= to) return;
-      const id = key + "/frac" + index++;
-      parts.push({ role: "fraction", key: id, from: i, to: end + 1, access: "container" });
+      parts.push({ role: "fraction", from: i, to: end + 1, access: "container" });
       for (const [role, left, right] of [
         ["numerator", start, middle],
         ["denominator", brace + 1, end],
       ] as const) {
-        const child = id + "/" + role;
-        parts.push({ role, key: child, from: left, to: right, access: "field" });
-        fractions(left, right, child, depth + 1);
+        parts.push({ role, from: left, to: right, access: "field" });
+        fractions(left, right, depth + 1);
       }
       i = end;
     }
   };
-  const math = (
-    role: "inline" | "display",
-    from: number,
-    to: number,
-    key: string,
-    tex: unknown,
-  ) => {
+  const math = (role: "inline" | "display", from: number, to: number, tex: unknown) => {
     if (source.slice(from, to) !== tex) return;
-    parts.push({ role, key, from, to, access: "field" });
-    fractions(from, to, key, 0);
+    parts.push({ role, from, to, access: "field" });
+    fractions(from, to, 0);
   };
   if (node.type === "latexDisplayMath") {
     const range = displayMathBodyRange(source);
-    if (range) math("display", range.from, range.to, "display", node.attrs?.tex);
+    if (range) math("display", range.from, range.to, node.attrs?.tex);
   } else if (node.type === "paragraph") {
     parts.push({
       role: "paragraph",
-      key: "paragraph",
       from: 0,
       to: source.length,
       access:
@@ -125,14 +113,12 @@ export function partsOf(block: LatexVisualSourceBlock): readonly LivePart[] {
           : "container",
     });
     if (parts.at(-1)?.access === "text") {
-      if (source)
-        parts.push({ key: "text", role: "text", from: 0, to: source.length, access: "text" });
+      if (source) parts.push({ role: "text", from: 0, to: source.length, access: "text" });
       return parts;
     }
     const rangeOf = latexVisualInlineSourceMapper({ ...block, node });
     if (!rangeOf) return parts;
-    let offset = 0,
-      index = 0;
+    let offset = 0;
     for (const item of node.content ?? []) {
       if (item.type === "latexInlineMath" && !item.attrs?.lockedSource) {
         const range = rangeOf(offset, offset + 1);
@@ -142,7 +128,6 @@ export function partsOf(block: LatexVisualSourceBlock): readonly LivePart[] {
             "inline",
             range.from - block.from + width,
             range.to - block.from - width,
-            "inline" + index++,
             item.attrs?.tex,
           );
       }
@@ -150,7 +135,6 @@ export function partsOf(block: LatexVisualSourceBlock): readonly LivePart[] {
         const range = rangeOf(offset, offset + item.text.length);
         if (range && source.slice(range.from - block.from, range.to - block.from) === item.text)
           parts.push({
-            key: "text" + parts.length,
             role: "text",
             from: range.from - block.from,
             to: range.to - block.from,
@@ -195,13 +179,21 @@ export function liveOrigin(
 // existing project scanner in charge of resolution.
 const bindingCommand =
   /^(?:[egx]?def|let|(?:re)?newcommand|providecommand|input|include|includegraphics|bibliography|addbibresource|begin|end|label|(?:addto|set|step|refstep)counter|usepackage|documentclass|(?:eq|auto|page)?ref|cite[a-z]*|bibitem)$/u;
-export function dependencies(source: string) {
-  return latexSourceCommands(source).flatMap(({ name, to, depth }) => {
-    if (!bindingCommand.test(name)) return [];
-    const opt = latexSourceArgument(source, to, "[", "]");
-    const arg = latexSourceArgument(source, opt?.end ?? to);
-    return [{ name, depth, argument: arg?.value ?? null }];
-  });
+const hasBindings = new WeakMap<LatexVisualSourceBlock, boolean>();
+function ordinary(block: LatexVisualSourceBlock) {
+  if (
+    !block.editable ||
+    block.node.attrs?.lockedSource ||
+    (block.node.type !== "paragraph" && block.node.type !== "latexDisplayMath")
+  )
+    return false;
+  if (!block.source.includes("\\")) return true;
+  let found = hasBindings.get(block);
+  if (found === undefined) {
+    found = latexSourceCommands(block.source).some(({ name }) => bindingCommand.test(name));
+    hasBindings.set(block, found);
+  }
+  return !found;
 }
 
 // IDs are opaque within a running renderer. Index revisions bind these IDs
@@ -232,10 +224,6 @@ class Entry {
   }
   shifted(block: LatexVisualSourceBlock) {
     return block === this.block ? this : new Entry(block, this.id, this.cached);
-  }
-  visitIds(visit: (id: string) => void) {
-    visit(this.id);
-    this.cached?.forEach((o) => visit(o.id));
   }
 }
 
@@ -382,9 +370,6 @@ export class LiveIndex {
   }[] = [];
   private graph: LiveDependencies | undefined;
   private source = "";
-  get needsDiscovery() {
-    return this.graph === undefined;
-  }
   private currentReading(revision: string, project = this.installed) {
     return (
       project &&
@@ -406,57 +391,40 @@ export class LiveIndex {
       })
     );
   }
+  // Reuse validation only within the exact, complete root. The project
+  // writer still validates every patch against its current source.
   canCompile(
     doc: LatexVisualDocument,
     project: VisualProjectSource | null | undefined,
     snapshot: LatexEditorSourceSnapshot,
   ) {
-    return (
-      this.projection === doc &&
-      project?.editorSnapshot === snapshot &&
-      this.currentReading(snapshot.id, project) === true &&
-      this.compilationBase(project, snapshot.id) === snapshot.id
-    );
-  }
-  // The compiler may reuse validation only within the exact, complete root.
-  // This is a scheduling hint. Every emitted patch still needs the write planner.
-  compilationBase(project: VisualProjectSource | null | undefined, revision: string) {
     if (
-      !project ||
-      !this.currentReading(revision) ||
-      project.editorSnapshot.id !== revision ||
+      this.projection !== doc ||
+      project?.editorSnapshot !== snapshot ||
       project.document.paths.length !== 1 ||
+      !this.currentReading(snapshot.id, project) ||
+      (this.installed !== project && !this.currentReading(snapshot.id)) ||
       project.document.incomplete ||
       project.document.errors.length ||
       project.document.missing.length ||
       project.document.changesIncludes ||
-      project.document.source !== this.source ||
-      project.editorSnapshot.setupSource !== this.source ||
+      snapshot.setupSource !== this.source ||
       this.setup !== this.source
     )
-      return;
+      return false;
     const path = project.document.paths[0]!;
-    const file = project.files.get(path),
-      prior = this.fileRevisions[0]!;
-    if (
-      !file?.owner ||
-      file.truncated ||
-      file.owner.documentId !== prior.documentId ||
-      file.owner.editVersion !== prior.editVersion ||
-      project.editorSnapshot.rootSource !== file.contents
-    )
-      return;
-    const span = project.document.spans;
-    if (
-      span.length !== 1 ||
-      span[0]!.path !== path ||
-      span[0]!.from !== 0 ||
-      span[0]!.sourceFrom !== 0 ||
-      span[0]!.to !== this.source.length ||
-      !file.contents.startsWith(this.source)
-    )
-      return;
-    return revision;
+    const file = project.files.get(path);
+    const [span] = project.document.spans;
+    return !!(
+      file?.owner &&
+      snapshot.rootSource === file.contents &&
+      project.document.spans.length === 1 &&
+      span?.path === path &&
+      span.from === 0 &&
+      span.sourceFrom === 0 &&
+      span.to === this.source.length &&
+      file.contents.startsWith(this.source)
+    );
   }
 
   prepareDependencies(revision: string) {
@@ -485,20 +453,7 @@ export class LiveIndex {
     if (!this.currentReading(revision)) return wide(revision, "stale revision");
     return this.graph?.affected(query, this.entries) ?? wide(revision, "not indexed");
   }
-  private generation = 0;
   private setup = "";
-  private dependenciesByEntry = new WeakMap<
-    LatexVisualSourceBlock,
-    ReturnType<typeof dependencies>
-  >();
-  dependenciesFor(block: LatexVisualSourceBlock) {
-    let refs = this.dependenciesByEntry.get(block);
-    if (!refs) {
-      refs = dependencies(block.source);
-      this.dependenciesByEntry.set(block, refs);
-    }
-    return refs;
-  }
 
   // Called only after the ordinary planner accepts the physical edit. A
   // skipped revision (e.g. batched React updates) deliberately loses the proof.
@@ -530,10 +485,6 @@ export class LiveIndex {
           doc.setup?.math.packages.preamble.length === doc.source.length))
         ? transition(this.installed, project, edit)
         : null;
-    const updated: string[] = [],
-      added: string[] = [],
-      removed: string[] = [],
-      diagnostics: string[] = [];
     const next = new Array<Entry>(doc.blocks.length);
     let left = 0,
       oldEnd = previous.length,
@@ -565,11 +516,6 @@ export class LiveIndex {
     // A plain-looking byte change could be inside a definition, header
     // or other unsupported object. Check the changed window, never a
     // guessed common prefix of identical strings.
-    const ordinary = (b: LatexVisualSourceBlock) =>
-      b.editable &&
-      !b.node.attrs?.lockedSource &&
-      (b.node.type === "paragraph" || b.node.type === "latexDisplayMath") &&
-      !this.dependenciesFor(b).length;
     if (
       proof &&
       (oldEnd - left > 2 ||
@@ -597,40 +543,31 @@ export class LiveIndex {
       prior.from <= proof.start &&
       proof.end <= prior.to
     );
-    if (!local) this.generation++;
-    const retired = new Set<string>();
-    for (let i = left; i < oldEnd; i++) previous[i]!.visitIds((id) => retired.add(id));
     // Split and join change the parent. Only carry nested parts whose
     // complete mapped bounds, role and access are unambiguous.
     const keys = proof ? candidates(previous.slice(left, oldEnd), proof) : null;
-    let parsed = 0,
-      retainedParts = 0;
+    const updated: string[] = [];
+    const claimed = new Set<string>();
+    let parsed = 0;
     for (let i = left; i < newEnd; i++) {
       const block = doc.blocks[i]!;
       const id = local ? previous[i]!.id : allocate("block");
-      if (local) {
-        retired.delete(id);
-        updated.push(id);
-      } else added.push(id);
-      if (!block.editable) diagnostics.push(id);
+      if (local) updated.push(id);
       let objects: LiveObject[] | undefined;
       if (keys?.size) {
         parsed++;
         objects = partsOf(block).map((part) => {
           const old = keys.get(partKey(part, block.from + part.from, block.from + part.to));
-          if (old && retired.delete(old)) {
-            retainedParts++;
+          if (old && !claimed.has(old)) {
+            claimed.add(old);
             updated.push(old);
             return { id: old, part };
           }
-          const fresh = allocate(part.role);
-          added.push(fresh);
-          return { id: fresh, part };
+          return { id: allocate(part.role), part };
         });
       }
       next[i] = new Entry(block, id, objects);
     }
-    for (const id of retired) removed.push(id);
     if (this.graph && !this.currentReading(base)) this.graph = undefined;
     const resetReason =
       !local && this.graph && this.installed
@@ -674,18 +611,9 @@ export class LiveIndex {
     this.setup = snapshot.setupSource;
     this.source = doc.source;
     this.revision = snapshot.id;
-    const region =
-      local && one ? { from: one.from, to: one.to } : { from: 0, to: doc.source.length };
-    const work = { parsed, retainedParts, retainedBlocks: reused + Number(local) };
+    const work = { parsed, retainedParts: claimed.size, retainedBlocks: reused + Number(local) };
     if (import.meta.env.DEV) {
-      const detail: (string | boolean | number)[] = [
-        local,
-        reused,
-        added.length,
-        updated.length,
-        removed.length,
-        region.to - region.from,
-      ];
+      const detail: (string | boolean | number)[] = [local, reused, parsed, claimed.size];
       if (this.graph) {
         detail.push(
           impact.kind,
@@ -699,13 +627,8 @@ export class LiveIndex {
     return {
       base,
       revision: this.revision,
-      generation: this.generation,
       local,
-      region,
-      added,
       updated,
-      removed,
-      diagnostics,
       reused,
       work,
       impact,
@@ -731,30 +654,6 @@ export class LiveIndex {
       !(from === to && this.entries[lo + 1]?.block.from === from)
       ? entry
       : null;
-  }
-
-  // A directory lookup does not parse the block or grant edit permission.
-  // React can rebuild the file map without changing a single file. Check
-  // every version against the installed snapshot, not map identity.
-  sourceLink(
-    doc: LatexVisualDocument,
-    project: VisualProjectSource | null | undefined,
-    from: number,
-    to: number,
-  ) {
-    if (
-      !project ||
-      doc !== this.projection ||
-      project.document !== this.installed?.document ||
-      project.editorSnapshot !== this.installed.editorSnapshot ||
-      !this.currentReading(this.revision, project) ||
-      from >= to
-    )
-      return null;
-    const entry = this.covering(from, to);
-    if (!entry) return null;
-    const origin = projectSelectionRange(project, this.revision, { from, to });
-    return origin && { ...origin, blockId: entry.id };
   }
 
   // One assembled occurrence, not a physical-file guess. Consumers must

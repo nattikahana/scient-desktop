@@ -7721,18 +7721,18 @@ function LatexVisualEditorReady(
   useEffect(() => {
     if (!compiler || props.projectIncomplete || !window.requestIdleCallback) return;
     const id = props.sourceSnapshot.id;
-    const task = window.requestIdleCallback((deadline) => {
+    const install = (deadline: IdleDeadline) => {
       const project = readProject();
       if (!project || currentSnapshot.current.id !== id || project.editorSnapshot.id !== id) return;
+      // Typing uses only the block directory. Full dependency discovery is
+      // available on demand for diagnostics, outside the editor's idle task.
+      if (deadline.timeRemaining() < 4) {
+        task = window.requestIdleCallback(install);
+        return;
+      }
       compiler.install(projection.current, project);
-      if (
-        compiler.revision === id &&
-        compiler.needsDiscovery &&
-        compiler.entries.length <= 256 &&
-        deadline.timeRemaining() >= 8
-      )
-        compiler.prepareDependencies(id);
-    });
+    };
+    let task = window.requestIdleCallback(install);
     return () => window.cancelIdleCallback(task);
   }, [compiler, props.sourceSnapshot.id, props.projectIncomplete, readProject]);
   const ownedSnapshots = useRef(new Set([props.sourceSnapshot.id]));

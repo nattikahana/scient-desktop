@@ -22,18 +22,9 @@ interface PhysicalRange extends Range {
   readonly occurrence?: number;
 }
 
-// Only the assembler publishes ordered spans. No owners, bytes, edit permissions
-// or previous revisions are indexed. The physical index is lazy.
-interface Bucket {
-  spans: SourceSpan[];
-  ordered: boolean;
-}
-interface Usage {
-  repeated: ReadonlySet<string>;
-  reads: number;
-  files?: Map<string, Bucket>;
-}
-const usage = new WeakMap<SourceSpan[], Usage>();
+// Only the assembler guarantees ordered, immutable coordinates. A physical
+// file can appear more than once, so physical lookups still check every span.
+const repeatedPaths = new WeakMap<SourceSpan[], ReadonlySet<string>>();
 
 export function publishProjectSpans(spans: SourceSpan[]) {
   if (spans.length < 64 || !liveEnabled()) return;
@@ -50,32 +41,7 @@ export function publishProjectSpans(spans: SourceSpan[]) {
     else if (prior !== span.occurrence) repeated.add(span.path);
   }
   Object.freeze(spans);
-  usage.set(spans, { reads: 0, repeated });
-}
-
-function indexFor(spans: SourceSpan[], state: Usage) {
-  if (state.files) return state.files;
-  if (++state.reads < 9) return;
-  const files = new Map<string, Bucket>();
-  for (const span of spans) {
-    if (span.path === null) continue;
-    let bucket = files.get(span.path);
-    if (!bucket) {
-      bucket = { spans: [], ordered: true };
-      files.set(span.path, bucket);
-    }
-    const prev = bucket.spans.at(-1);
-    if (
-      prev &&
-      (prev.occurrence !== span.occurrence ||
-        prev.sourceFrom + (prev.to - prev.from) > span.sourceFrom)
-    )
-      bucket.ordered = false;
-    bucket.spans.push(span);
-  }
-  for (const bucket of files.values()) Object.freeze(bucket.spans);
-  state.files = files;
-  return files;
+  repeatedPaths.set(spans, repeated);
 }
 
 // The assembler already visits every appearance. Only skip expansion if it
@@ -84,20 +50,18 @@ export function repeatedProjectSpans(
   document: VisualProjectDocument,
   path: string,
 ): readonly SourceSpan[] {
-  const state = document.spans.length >= 64 ? usage.get(document.spans) : undefined;
-  if (state && !state.repeated.has(path)) return [];
-  return state?.files?.get(path)?.spans ?? document.spans.filter((s) => s.path === path);
+  const repeated = document.spans.length >= 64 ? repeatedPaths.get(document.spans) : undefined;
+  if (repeated && !repeated.has(path)) return [];
+  return document.spans.filter((s) => s.path === path);
 }
 
 // Include equality for seams, including multiple empty appearances at one offset.
-function lowerBound(spans: SourceSpan[], offset: number, physical: boolean) {
+function lowerBound(spans: SourceSpan[], offset: number) {
   let lo = 0,
     hi = spans.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    const span = spans[mid]!;
-    const end = physical ? span.sourceFrom + (span.to - span.from) : span.to;
-    if (end < offset) lo = mid + 1;
+    if (spans[mid]!.to < offset) lo = mid + 1;
     else hi = mid;
   }
   return lo;
@@ -109,9 +73,9 @@ export function insertionSpan(
   affinity: "before" | "after" | undefined,
 ) {
   const spans = document.spans;
-  const ordered = spans.length >= 64 && usage.has(spans);
+  const ordered = spans.length >= 64 && repeatedPaths.has(spans);
   let found: SourceSpan | undefined;
-  for (let i = ordered ? lowerBound(spans, offset, false) : 0; i < spans.length; i++) {
+  for (let i = ordered ? lowerBound(spans, offset) : 0; i < spans.length; i++) {
     const span = spans[i]!;
     if (ordered && span.from > offset) break;
     const interior = span.from < offset && offset < span.to;
@@ -135,13 +99,9 @@ function coveringSpan(document: VisualProjectDocument, range: Range, path?: stri
   let first: SourceSpan | undefined;
   let previous: SourceSpan | undefined;
   let covered = from;
-  const state = document.spans.length >= 64 ? usage.get(document.spans) : undefined;
-  const index = state && path !== undefined ? indexFor(document.spans, state) : undefined;
-  const bucket = path !== undefined ? index?.get(path) : undefined;
-  if (index && path !== undefined && !bucket) return;
-  const spans = bucket?.spans ?? document.spans;
-  const ordered = bucket ? bucket.ordered : path === undefined && !!state;
-  for (let i = ordered ? lowerBound(spans, from, path !== undefined) : 0; i < spans.length; i++) {
+  const spans = document.spans;
+  const ordered = path === undefined && spans.length >= 64 && repeatedPaths.has(spans);
+  for (let i = ordered ? lowerBound(spans, from) : 0; i < spans.length; i++) {
     const span = spans[i]!;
     if (path !== undefined && span.path !== path) continue;
     const start = path === undefined ? span.from : span.sourceFrom;

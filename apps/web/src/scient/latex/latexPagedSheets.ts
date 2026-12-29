@@ -53,10 +53,12 @@ export function presentPagedSheets(
     sheets,
     placements: landscape.size
       ? plan.placements.map((part) => {
-          const sheet = sheets[part.page]!;
+          // A terminal break can point just past the last physical sheet.
+          // Keep its flow position without adding a blank page.
+          const sheetTop = sheets[part.page]?.top ?? top;
           return {
             ...part,
-            top: part.top - part.page * (plan.dimensions.height + plan.dimensions.gap) + sheet.top,
+            top: part.top - part.page * (plan.dimensions.height + plan.dimensions.gap) + sheetTop,
             // Physical orientation must not masquerade as compressed math glue.
             height: part.height,
           };

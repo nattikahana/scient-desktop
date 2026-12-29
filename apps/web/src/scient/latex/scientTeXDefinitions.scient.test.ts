@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import { assembleLatexProject } from "./latexProjectContext";
 import { createLatexEditorSourceSnapshot, invertLatexSourcePatches } from "./latexSourceEditPlan";
 import { LiveIndex } from "./scientTeXLive";
@@ -19,61 +19,61 @@ const meaning = (doc: ReturnType<typeof parse>, text: string) =>
 const definition = (body: string) => ({ kind: "defined", definition: { body } });
 
 it("reuses an accepted prose context, widens before definitions and agrees with fresh reads and undo", () => {
-  vi.stubGlobal("localStorage", { getItem: () => "on" });
-  try {
-    const src = document(
-      "First paragraph.\n\n\\renewcommand{\\animal}{new}\r\n\r\n" +
-        "Now \\animal{} here.\n\nLast paragraph.\r\n\r\nEnd.",
-    );
-    const original = parse(src);
-    expect(meaning(original, "First")).toMatchObject(definition("base"));
-    const prior = meaning(original, "Last");
-    expect(prior).toMatchObject(definition("new"));
-    for (const needle of ["Last paragraph.", "First paragraph."]) {
-      const items = original.content.content!.slice();
-      const i = original.blocks.findIndex((b) => b.source === needle);
-      const node = items[i]!;
-      items[i] = { ...node, content: [{ ...node.content![0]!, text: needle + "x" }] };
-      const change = applyLatexVisualDocumentChange(src, original, {
-        ...original.content,
-        content: items,
-      })!;
-      expect(change.source).toBe(src.replace(needle, needle + "x"));
-      const after = meaning(change.projection, "Last");
-      const fresh = parse(change.source);
-      expect(after).toEqual(meaning(fresh, "Last"));
-      if (needle.startsWith("Last") && after?.kind === "defined" && prior?.kind === "defined")
-        expect(after.definition).toBe(prior.definition);
-      expect(change.projection.blocks.map((b) => [b.from, b.to, b.source, b.editable])).toEqual(
-        fresh.blocks.map((b) => [b.from, b.to, b.source, b.editable]),
-      );
-      const undo = projectLatexSourceEdit(
-        {
-          source: change.source,
-          patches: invertLatexSourcePatches(src, change.edit.patches),
-        },
-        original.content,
-        change.source,
-        change.projection,
-      )!;
-      expect(undo.source).toBe(src);
-      expect(meaning(undo.projection, "Last")).toEqual(prior);
-    }
-    const changedSource = src.replace("{new}", "{red}");
-    const start = src.indexOf("{new}") + 1;
-    const updated = projectLatexSourceEdit(
-      { source: src, patches: [{ start, end: start + 3, replacement: "red", expected: "new" }] },
-      parse(changedSource).content,
+  const src = document(
+    "First paragraph.\n\n\\renewcommand{\\animal}{new}\r\n\r\n" +
+      "Now \\animal{} here.\n\nLast paragraph.\r\n\r\nEnd.",
+  );
+  const original = parse(src);
+  expect(meaning(original, "First")).toMatchObject(definition("base"));
+  const prior = meaning(original, "Last");
+  expect(prior).toMatchObject(definition("new"));
+  for (const needle of ["Last paragraph.", "First paragraph."]) {
+    const items = original.content.content!.slice();
+    const i = original.blocks.findIndex((b) => b.source === needle);
+    const node = items[i]!;
+    items[i] = { ...node, content: [{ ...node.content![0]!, text: needle + "x" }] };
+    const change = applyLatexVisualDocumentChange(
       src,
       original,
-    )!.projection;
-    expect(updated.source).toBe(changedSource);
-    expect(meaning(updated, "Last")).toEqual(meaning(parse(changedSource), "Last"));
-    expect(meaning(updated, "Last")).toMatchObject(definition("red"));
-    expect(meaning(original, "Last")).toEqual(prior);
-  } finally {
-    vi.unstubAllGlobals();
+      {
+        ...original.content,
+        content: items,
+      },
+      { incremental: true },
+    )!;
+    expect(change.source).toBe(src.replace(needle, needle + "x"));
+    const after = meaning(change.projection, "Last");
+    const fresh = parse(change.source);
+    expect(after).toEqual(meaning(fresh, "Last"));
+    if (needle.startsWith("Last") && after?.kind === "defined" && prior?.kind === "defined")
+      expect(after.definition).toBe(prior.definition);
+    expect(change.projection.blocks.map((b) => [b.from, b.to, b.source, b.editable])).toEqual(
+      fresh.blocks.map((b) => [b.from, b.to, b.source, b.editable]),
+    );
+    const undo = projectLatexSourceEdit(
+      {
+        source: change.source,
+        patches: invertLatexSourcePatches(src, change.edit.patches),
+      },
+      original.content,
+      change.source,
+      change.projection,
+    )!;
+    expect(undo.source).toBe(src);
+    expect(meaning(undo.projection, "Last")).toEqual(prior);
   }
+  const changedSource = src.replace("{new}", "{red}");
+  const start = src.indexOf("{new}") + 1;
+  const updated = projectLatexSourceEdit(
+    { source: src, patches: [{ start, end: start + 3, replacement: "red", expected: "new" }] },
+    parse(changedSource).content,
+    src,
+    original,
+  )!.projection;
+  expect(updated.source).toBe(changedSource);
+  expect(meaning(updated, "Last")).toEqual(meaning(parse(changedSource), "Last"));
+  expect(meaning(updated, "Last")).toMatchObject(definition("red"));
+  expect(meaning(original, "Last")).toEqual(prior);
 });
 
 it("respects exact local shadowing and exit, refusing unbounded effects", () => {

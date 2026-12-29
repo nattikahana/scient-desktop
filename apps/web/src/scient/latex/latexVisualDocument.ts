@@ -1,5 +1,5 @@
 import { isLatexListCompared } from "./latexListAttributes";
-import { liveEnabled, traceLive } from "./scientTeXSchedule";
+import { traceLive } from "./scientTeXSchedule";
 import type { JSONContent } from "@tiptap/core";
 import { latexWrappingPatches } from "./latexWrappingPatches";
 import { latexApostropheSeparated, latexWrittenApostrophes } from "./latexApostropheText";
@@ -12786,15 +12786,28 @@ export function latexVisualInlineSourceMapper(block: LatexVisualSourceBlock) {
       : null) ?? match(start, end);
   if (!units) return null;
   const matched = units;
+  // Part discovery visits inline children in order. Keep the last starting
+  // unit so a pass over a mixed paragraph only scans each prefix once.
+  let cursor = 0;
+  let offset = 0;
   return (from: number, to: number) => {
     if (from < 0 || to < from) return null;
-    let position = 0;
+    if (from < offset) {
+      cursor = 0;
+      offset = 0;
+    }
+    let position = offset;
     let first: InlineSourceUnit | undefined;
     let last: InlineSourceUnit | undefined;
-    for (const unit of matched) {
+    for (let i = cursor; i < matched.length; i++) {
+      const unit = matched[i]!;
       const start = position;
       position += unit.node.type === "text" ? (unit.node.text?.length ?? 0) : 1;
-      if (position <= from) continue;
+      if (position <= from) {
+        cursor = i + 1;
+        offset = position;
+        continue;
+      }
       if (from === to ? start > from : start >= to) break;
       first ??= unit;
       last = unit;
@@ -15337,9 +15350,10 @@ export function applyLatexVisualDocumentChange(
       ),
     ),
   );
-  const prior = definitionContexts.get(projection);
-  if (result && prior && import.meta.env.DEV && (context?.incremental || liveEnabled()))
-    carryDefinitionContext(projection, result, prior);
+  if (import.meta.env.DEV && context?.incremental && result) {
+    const prior = definitionContexts.get(projection);
+    if (prior) carryDefinitionContext(projection, result, prior);
+  }
   return result;
 }
 

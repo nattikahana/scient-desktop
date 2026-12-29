@@ -1,6 +1,9 @@
 import { it, expect } from "vite-plus/test";
 import { LiveIndex, liveOrigin, partsOf } from "./scientTeXLive";
-import { projectLatexVisualDocument as parse } from "./latexVisualDocument";
+import {
+  latexVisualInlineSourceMapper,
+  projectLatexVisualDocument as parse,
+} from "./latexVisualDocument";
 import { assembleLatexProject } from "./latexProjectContext";
 import {
   createLatexEditorSourceSnapshot as snapshot,
@@ -10,6 +13,19 @@ import {
 
 const formula = "$\\frac{1}{2}$";
 const twin = "Twin " + formula + " here.";
+
+it("maps mixed prose and identical formulas in either lookup order", () => {
+  const source = twin + " " + twin;
+  const block = parse(source).blocks[0]!;
+  const locate = latexVisualInlineSourceMapper(block)!;
+  const second = source.lastIndexOf(formula);
+  const pos = second - (formula.length - 1);
+  expect(locate(5, 6)).toEqual({ from: 5, to: 5 + formula.length });
+  expect(locate(pos, pos + 1)).toEqual({ from: second, to: second + formula.length });
+  expect(locate(pos + 1, pos + 7)).toEqual({ from: second + formula.length, to: source.length });
+  expect(locate(5, 5)).toEqual({ from: 5, to: 5 + formula.length });
+  expect(locate(0, 4)).toEqual({ from: 0, to: 4 });
+});
 function project(source: string, piece?: string, owner = "a") {
   const files = new Map([
     [

@@ -30,6 +30,10 @@ const SLICE_GROWTH = 1 / 16;
 // responsive view grow faster, without doubling large or already slow slices.
 const EXTRA_SLICE_LIMIT = 48_000;
 
+// Serialized size predicts plain text cost much better than nested view mounts.
+const plainParagraph = (block: JSONContent) =>
+  block.type === "paragraph" && (block.content ?? []).every((node) => node.type === "text");
+
 // Projection JSON may outlive its editor in the reopen cache. A document
 // node points back to its schema and editor extensions, so both keys must
 // stay live independently to retain the parsed editor tree.
@@ -115,10 +119,11 @@ export function loadLatexVisualDocument(
   };
   let loaded = 0;
   for (let index = plan.start; index < plan.end; index++) loaded += sizeOf(blocks[index]!);
-  let previousMs = 0;
+  let previousMs: number | undefined;
   const fits = (characters: number) => {
     const floor = loaded * SLICE_GROWTH;
-    const extra = previousMs < 32 ? Math.min(floor, Math.max(0, EXTRA_SLICE_LIMIT - floor)) : 0;
+    const extra =
+      (previousMs ?? 0) < 32 ? Math.min(floor, Math.max(0, EXTRA_SLICE_LIMIT - floor)) : 0;
     return characters * costPerCharacter < SLICE_BUDGET_MS || characters < floor + extra;
   };
   const step = () => {
@@ -130,7 +135,7 @@ export function loadLatexVisualDocument(
       finish(false);
       return;
     }
-    const slice = budget?.next(performance.now(), previousMs);
+    const slice = budget?.next(performance.now(), previousMs ?? Infinity);
     if (slice === "yield") {
       schedule();
       return;
@@ -141,12 +146,18 @@ export function loadLatexVisualDocument(
     let characters = 0;
     let first = forward ? after : before;
     let last = first;
+    const batchText = slice === "small" && plainParagraph(blocks[forward ? after : before - 1]!);
     const canGrow = (block: JSONContent) => {
       if (slice === "single") return false;
-      const total = characters + sizeOf(block);
       // Don't apply the growing minimum while typing outside the document.
-      if (slice === "small") return last - first < 8 && total * costPerCharacter < 4;
-      return fits(total);
+      if (slice === "small")
+        return (
+          batchText &&
+          last - first < 8 &&
+          plainParagraph(block) &&
+          (characters + sizeOf(block)) * costPerCharacter < 4
+        );
+      return fits(characters + sizeOf(block));
     };
     // A block joins the slice only if the slice still fits with it.
     if (forward)

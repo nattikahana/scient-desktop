@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { openingFlowCache, planPagedFlow, type PagedPlan, type PagedUnit } from "./latexPagedFlow";
+import { presentPagedSheets } from "./latexPagedSheets";
 
 const dimensions = { height: 100, top: 10, bottom: 10, gap: 20 };
 const unit = (height: number, rest: Partial<PagedUnit> = {}): PagedUnit => ({
@@ -51,6 +52,22 @@ it("reuses only fully matched opening placements and binds fresh owners", () => 
 });
 
 describe("page and column flow", () => {
+  it("keeps a terminal break after oversized content off the physical sheet stack", () => {
+    const result = plan([unit(20), unit(121, { breakBefore: true }), unit(0, { break: "page" })]);
+    const physical = presentPagedSheets(result, 70, new Set([0]));
+    expect(physical.sheets).toHaveLength(3);
+    expect(physical.placements.at(-1)).toMatchObject({ page: 3, top: 340 });
+  });
+  it("uses the second column after a display whose last baseline fits", () => {
+    const result = plan([
+      unit(0, { columns: 2 }),
+      unit(85, { depth: 5 }),
+      unit(0, { break: "column" }),
+      unit(10),
+    ]);
+    expect(result.placements.at(-1)).toMatchObject({ page: 0, column: 1, top: 10 });
+    expect(result.pages).toBe(1);
+  });
   it("shrinks elastic display skips before adding a page and replans the same result after an edit", () => {
     const original = [
       unit(20),

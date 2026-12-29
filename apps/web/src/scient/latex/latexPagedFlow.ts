@@ -153,7 +153,7 @@ export function* planPagedFlow(
   let suffix = units.length;
   const shift = (previous?.units.length ?? 0) - units.length;
   // Only plain single-column lines have a complete continuation state in
-  // page and bottom. A later float, heading or stretch can move earlier ink.
+  // page, bottom and depth. A later float, heading or stretch can move earlier ink.
   const plain = (unit: PagedUnit) =>
     !unit.columns &&
     !unit.stretch &&
@@ -193,7 +193,11 @@ export function* planPagedFlow(
   for (let index = prefix; index < units.length; index++) {
     if (previous && index >= suffix) {
       const prior = previous.placements[index + shift - 1];
-      if (page === (prior?.page ?? 0) && cursor === (prior?.bottom ?? 0)) {
+      if (
+        page === (prior?.page ?? 0) &&
+        cursor === (prior?.bottom ?? 0) &&
+        (units[index - 1]?.depth ?? 0) === (previous.units[index + shift - 1]?.depth ?? 0)
+      ) {
         for (let i = index + shift; i < previous.placements.length; i++)
           placements.push(previous.placements[i]!);
         break;
@@ -221,7 +225,9 @@ export function* planPagedFlow(
     };
     // Cursor is relative to the content start. The next content start is one
     // stride away, including when an explicit break follows the oversized unit.
-    if (cursor > capacity + 0.5) {
+    // A display whose baseline fits can extend below the final baseline.
+    // Its descenders alone must not consume the next column.
+    if (cursor - (units[index - 1]?.depth ?? 0) > capacity + 0.5) {
       page += Math.ceil(cursor / stride);
       column = 0;
       origin = 0;

@@ -8,6 +8,7 @@ import {
   Mapping,
   RemoveMarkStep,
   RemoveNodeMarkStep,
+  ReplaceStep,
 } from "@tiptap/pm/transform";
 import {
   latexKeptThrough,
@@ -135,6 +136,8 @@ export const LATEX_FIELD_EDIT = "scientLatexFieldEdit";
  * an edit wrote, and `fields` the code fields' changes, by node position.
  */
 export interface LatexEditTracker {
+  /** Only closed replacements have maps proving the full extent of each edit. */
+  readonly closedReplacements?: boolean;
   readonly base: ProseMirrorNode | null;
   readonly doc: ProseMirrorNode;
   readonly mapping: Mapping;
@@ -144,7 +147,14 @@ export interface LatexEditTracker {
 
 /** No edits yet: the source of `doc` was just accepted. */
 export function latexEditsAccepted(doc: ProseMirrorNode): LatexEditTracker {
-  return { base: doc, doc, mapping: new Mapping(), changed: [], fields: [] };
+  return {
+    base: doc,
+    doc,
+    mapping: new Mapping(),
+    changed: [],
+    fields: [],
+    closedReplacements: true,
+  };
 }
 
 const unknown = (doc: ProseMirrorNode): LatexEditTracker => ({
@@ -175,7 +185,10 @@ export function latexEditsAfter(
     const changed = state.changed.map(
       ([from, to]) => [tr.mapping.map(from, -1), tr.mapping.map(to, 1)] as const,
     );
+    let closedReplacements = state.closedReplacements === true;
     tr.steps.forEach((step, index) => {
+      if (!(step instanceof ReplaceStep) || step.slice.openStart || step.slice.openEnd)
+        closedReplacements = false;
       const after = tr.mapping.slice(index + 1);
       const doc = tr.docs[index + 1] ?? tr.doc;
       const add = (from: number, to: number) =>
@@ -223,7 +236,7 @@ export function latexEditsAfter(
           : field,
       );
     }
-    state = { base: state.base, doc: tr.doc, mapping, changed, fields };
+    state = { base: state.base, doc: tr.doc, mapping, changed, fields, closedReplacements };
   }
   return state;
 }

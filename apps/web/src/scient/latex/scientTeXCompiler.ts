@@ -23,8 +23,8 @@ import { visualBlockJson } from "./visualDocumentJson";
 // A compiled replacement is the isolation reading for the next edit. Never
 // cache a project, physical owner or permission with it.
 const fragments = new WeakMap<
-  LatexVisualDocument["blocks"][number],
-  NonNullable<ReturnType<typeof readFragment>>
+  LatexVisualDocument,
+  { position: number; output: NonNullable<ReturnType<typeof readFragment>> }
 >();
 
 export interface CompiledEdit {
@@ -48,7 +48,7 @@ export function compileScientTeXEdit(
     !index.canCompile(previous, project, snapshot)
   )
     return null;
-  const change = changedBlock(tracker, previous.blocks.length);
+  const change = changedBlock(tracker, previous);
   if (!change) return null;
   const { position, before } = change;
   const entry = index.entries[position];
@@ -79,7 +79,11 @@ export function compileScientTeXEdit(
 
   // A fragment must read identically in isolation and inside the paper.
   // Bind its slot by position only after validating the entire part table.
-  const input = fragments.get(block) ?? readFragment(block.source, block.from, entry.id);
+  const cached = fragments.get(previous);
+  const input =
+    cached?.position === position
+      ? cached.output
+      : readFragment(block.source, block.from, entry.id);
   if (
     !input ||
     !sameFields(entry.parts, input.entry.parts) ||
@@ -96,12 +100,12 @@ export function compileScientTeXEdit(
   const result = replaceCompiledBlock(
     previous,
     edit,
-    position,
+    change,
     node,
     output.entry.block.node,
     output.doc.source,
   );
-  fragments.set(result.projection.blocks[position]!, output);
+  fragments.set(result.projection, { position, output });
   traceLive("compile", [snapshot.id, position, target.role, block.source.length]);
   return {
     change: result,

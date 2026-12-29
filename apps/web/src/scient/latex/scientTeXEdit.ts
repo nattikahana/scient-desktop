@@ -2,36 +2,64 @@ import type { Node } from "@tiptap/pm/model";
 import type { LatexEditTracker } from "./latexEditTracker";
 import { latexPendingPositions } from "./latexPendingMarks";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
+import type { LatexVisualDocument } from "./latexVisualDocument";
+import { documentTree } from "./scientTeXDocument";
 import type { Entry } from "./scientTeXIdentity";
+import { blockAt } from "./scientTeXTree";
 
 // A step may touch several blocks or changes may have accumulated since the
 // last publication. Only take the shortcut for one immutable sibling change.
-export function changedBlock(tracker: LatexEditTracker, count: number) {
+export function changedBlock(tracker: LatexEditTracker, previous: LatexVisualDocument) {
   const { base, doc } = tracker;
   if (
     !base ||
-    base.childCount !== count ||
-    doc.childCount !== count ||
+    !tracker.closedReplacements ||
+    base.childCount !== doc.childCount ||
     !base.sameMarkup(doc) ||
     latexPendingPositions(base).size ||
     latexPendingPositions(doc).size ||
     tracker.fields.length
   )
     return null;
-  let position = -1;
-  let offset = 0;
-  for (let i = 0; i < count; i++) {
-    const old = base.child(i);
-    if (old !== doc.child(i)) {
-      if (position !== -1) return null;
-      position = i;
-    } else if (position === -1) offset += old.nodeSize;
+  const firstChange = tracker.changed[0];
+  if (!firstChange) return null;
+  const tree = documentTree(previous, base);
+  if (!tree) return null;
+  const at = tracker.mapping.invert().map(firstChange[0], -1);
+  const hit = blockAt(tree, at);
+  if (!hit) return null;
+  const { position, offset, block } = hit;
+  const before = base.child(position);
+  // Each map is in its own intermediate coordinates. The block start stays
+  // fixed, but its end can move with every step in a typing burst.
+  let size = before.nodeSize;
+  let valid = true;
+  for (const map of tracker.mapping.maps) {
+    map.forEach((from, to, start, end) => {
+      const last = offset + size;
+      const interior = from > offset && to < last;
+      const atom = size === 1 && from === offset && to === last && end - start === 1;
+      if (start !== from || (!interior && !atom)) valid = false;
+      size += end - to;
+    });
+    if (!valid) return null;
   }
-  if (position === -1) return null;
-  return { position, offset, before: base.child(position), after: doc.child(position) };
+  const after = doc.child(position);
+  const old = previous.blocks[position];
+  if (
+    !old ||
+    old.from !== block.from ||
+    old.to !== block.to ||
+    old.node !== block.node ||
+    before === after ||
+    after.nodeSize !== size ||
+    doc.content.size - base.content.size !== size - before.nodeSize
+  )
+    return null;
+  return { position, offset, before, after, doc, tree };
 }
 
-type Change = NonNullable<ReturnType<typeof changedBlock>>;
+export type Change = NonNullable<ReturnType<typeof changedBlock>>;
 
 // Use the actual step addresses for repeated text. Minimizing the whole
 // paragraph would slide an insertion past a run of identical characters.

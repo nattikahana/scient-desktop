@@ -1,11 +1,14 @@
 import type { JSONContent } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
-import { latexPendingPositions } from "./latexPendingMarks";
+import { latexEditsAfter } from "./latexEditTracker";
 import { latexPreambleEnd } from "./latexSourceSyntax";
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import type { LatexVisualDocument, LatexVisualDocumentChange } from "./latexVisualDocument";
 import { literalPatch } from "./scientTeXFragment";
-import { visualDocumentJson } from "./visualDocumentJson";
+import { projectTree } from "./scientTeXDocument";
+import { changedBlock, type Change } from "./scientTeXEdit";
+import { replaceBlock } from "./scientTeXTree";
+import { visualBlockJson } from "./visualDocumentJson";
 
 function plain(node: JSONContent | undefined, text: string) {
   const child = node?.content?.[0];
@@ -29,7 +32,6 @@ export function projectRangeParagraph(
   position: number,
   fragment: LatexVisualDocument,
 ): LatexVisualDocumentChange | null {
-  const { before, doc } = transaction;
   const old = previous.blocks[position];
   const parsed = fragment.blocks[0];
   const patch = literalPatch(edit);
@@ -48,14 +50,13 @@ export function projectRangeParagraph(
     old.source !== edit.source.slice(old.from, old.to) ||
     !/^[a-zA-Z0-9 .,!?'"():+-]+$/u.test(old.source) ||
     !plain(old.node, old.source) ||
-    !plain(parsed.node, fragment.source) ||
-    before.childCount !== previous.blocks.length ||
-    doc.childCount !== before.childCount ||
-    latexPendingPositions(before).size ||
-    latexPendingPositions(doc).size
+    !plain(parsed.node, fragment.source)
   )
     return null;
 
+  const tracker = latexEditsAfter(null, [transaction]);
+  const change = tracker && changedBlock(tracker, previous);
+  if (!change || change.position !== position) return null;
   const text =
     old.source.slice(0, patch.start - old.from) +
     patch.replacement +
@@ -63,17 +64,13 @@ export function projectRangeParagraph(
   if (
     fragment.source !== text ||
     text.trim() !== text ||
-    !before.child(position).sameMarkup(doc.child(position)) ||
-    !plain(visualDocumentJson(before).content?.[position], old.source)
+    !change.before.sameMarkup(change.after) ||
+    !plain(visualBlockJson(change.before), old.source)
   )
     return null;
-  for (let i = 0; i < doc.childCount; i++) {
-    if (i !== position && before.child(i) !== doc.child(i)) return null;
-  }
-  const content = visualDocumentJson(doc);
-  const node = content.content?.[position];
-  if (!node || !plain(node, text)) return null;
-  return replaceCompiledBlock(previous, edit, position, node, parsed.node, text);
+  const node = visualBlockJson(change.after);
+  if (!plain(node, text)) return null;
+  return replaceCompiledBlock(previous, edit, change, node, parsed.node, text);
 }
 
 // Preserve the live editor node for selection and the freshly parsed node for
@@ -81,33 +78,20 @@ export function projectRangeParagraph(
 export function replaceCompiledBlock(
   previous: LatexVisualDocument,
   edit: LatexSourceEdit,
-  position: number,
+  change: Change,
   node: JSONContent,
   sourceNode: JSONContent,
   text: string,
 ): LatexVisualDocumentChange {
+  const { position, tree, doc, after } = change;
   const old = previous.blocks[position]!;
   const source = edit.source.slice(0, old.from) + text + edit.source.slice(old.to);
-  const delta = text.length - old.source.length;
-  const blocks = previous.blocks.slice();
-  blocks[position] = { ...old, node, sourceNode, source: text, to: old.to + delta };
-  if (delta) {
-    for (let i = position + 1; i < blocks.length; i++) {
-      const block = blocks[i]!;
-      blocks[i] = { ...block, from: block.from + delta, to: block.to + delta };
-    }
-  }
-  const content = previous.content.content?.slice() ?? previous.blocks.map((b) => b.node);
-  content[position] = node;
+  const block = { ...old, node, sourceNode, source: text, to: old.from + text.length };
+  const next = replaceBlock(tree, position, block, after.nodeSize);
   return {
     source,
     edit,
     structural: false,
-    projection: {
-      ...previous,
-      source,
-      blocks,
-      content: { ...previous.content, content },
-    },
+    projection: projectTree(previous, source, doc, next),
   };
 }

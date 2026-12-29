@@ -216,6 +216,7 @@ import type {
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
 import { LiveIndex } from "./scientTeXLive";
 import { compileScientTeXEdit, type CompiledEdit } from "./scientTeXCompiler";
+import { documentTree } from "./scientTeXDocument";
 import { liveEnabled, rangeEnabled, scheduleLiveIndex, traceLive } from "./scientTeXSchedule";
 import { attachDesktopRange, RangeStep } from "./scientTeXDesktop";
 import { projectRangeParagraph } from "./scientTeXProjection";
@@ -7717,6 +7718,9 @@ function LatexVisualEditorReady(
   // the editor adopts a source, so a draft kept over an older source is never
   // stamped with a newer file's revision.
   const sourceRevision = useRef(props.fileRevision);
+  const editorRef = useRef<ReturnType<typeof useEditor>>(null);
+  // What the edits since the source was accepted changed: the writer keeps everything else.
+  const editRanges = useRef<LatexEditTracker | null>(null);
   const [compiler] = useState(() =>
     import.meta.env.DEV && liveEnabled() ? new LiveIndex() : null,
   );
@@ -7742,6 +7746,9 @@ function LatexVisualEditorReady(
       const doc = projection.current;
       if (doc.generated || doc.source !== project.document.source) return false;
       compiler.install(doc, project);
+      const base = editRanges.current?.base ?? editorRef.current?.state.doc;
+      if (base && compiler.canCompile(doc, project, currentSnapshot.current))
+        documentTree(doc, base);
       return true;
     });
     indexTask.current = task;
@@ -7881,8 +7888,6 @@ function LatexVisualEditorReady(
   const [restoredBytes] = useState(createLatexRestoredBytes);
   const projectAccepted = (source: string) =>
     projectLatexVisualDocument(source, 0, currentSnapshot.current.setupSource);
-  // What the edits since the source was accepted changed: the writer keeps everything else.
-  const editRanges = useRef<LatexEditTracker | null>(null);
   const explicitSourceChange = useRef(projectLatexSourceEdit);
   const [projectHistory] = useState(createHistoryProjector);
   const accepted = useRef<
@@ -7980,7 +7985,6 @@ function LatexVisualEditorReady(
         publishDraftStatus();
       });
   });
-  const editorRef = useRef<ReturnType<typeof useEditor>>(null);
   const imageUploadSequence = useRef(0);
   const imageContext = useRef({
     environmentId: props.environmentId,

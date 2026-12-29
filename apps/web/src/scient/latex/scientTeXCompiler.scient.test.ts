@@ -4,7 +4,9 @@ import { expect, it } from "vite-plus/test";
 import { latexEditsAccepted, latexEditsAfter } from "./latexEditTracker";
 import { latexVisualPrintsAlike, projectLatexVisualDocument } from "./latexVisualDocument";
 import { compileScientTeXEdit } from "./scientTeXCompiler";
+import { documentTree } from "./scientTeXDocument";
 import { rangeFixture } from "./scientTeXRangeFixture";
+import { blockAt } from "./scientTeXTree";
 
 const math = { atom: true, attrs: { tex: {}, wrapper: { default: null } } };
 const schema = new Schema({
@@ -77,6 +79,49 @@ it.each([
   expect(f.read().document.source).toBe(f.initial.slice(0, start) + "7" + f.initial.slice(start));
   expect(f.compile(tr)).toBeNull();
   expect(f.writes).toEqual([start]);
+});
+
+it("keeps later formula addresses exact across prose growth and consecutive atom edits", () => {
+  const twin = "Twin $\\frac{1}{2}$.";
+  const f = fixture(["Intro.", twin, twin, "End."].join("\r\n\r\n"));
+  let state = f.state;
+  let previous = f.doc;
+  let expected = f.initial;
+  const commit = (tr: Transaction, at: number, text: string) => {
+    const project = f.read();
+    const snapshot = project.editorSnapshot;
+    const tracker = latexEditsAfter(latexEditsAccepted(state.doc), [tr])!;
+    const compiled = compileScientTeXEdit(f.index, project, snapshot, previous, tracker)!;
+    const { edit, projection } = compiled.change;
+    const outcome = f.write({ snapshot, edit, expectedTarget: compiled.expectedTarget });
+    if (!outcome.accepted) throw new Error(outcome.reason);
+    expected = expected.slice(0, at) + text + expected.slice(at);
+    expect(f.read().document.source).toBe(expected);
+    f.index.accepted(snapshot.id, outcome.snapshot.id, edit);
+    expect(f.index.install(projection, f.read())?.local).toBe(true);
+    state = state.apply(tr);
+    previous = projection;
+    expectFresh(projection);
+    expectFresh(structuredClone(projection));
+    const tree = documentTree(projection, state.doc)!;
+    expect(blockAt(tree, tree.editorSize - 1)?.block.from).toBe(expected.indexOf("End."));
+  };
+  commit(state.tr.insertText("New ", 1), expected.indexOf("Intro."), "New ");
+  for (const digit of ["7", "8"]) {
+    let pos = -1;
+    state.doc.descendants((node, at) => {
+      if (node.type.name === "latexInlineMath") pos = at;
+    });
+    const { attrs } = state.doc.nodeAt(pos)!;
+    const tex = attrs.tex.slice(0, -1) + digit + "}";
+    commit(
+      state.tr.setNodeMarkup(pos, undefined, { ...attrs, tex }),
+      expected.lastIndexOf("}$"),
+      digit,
+    );
+  }
+  expect(f.writes).toHaveLength(3);
+  expect(f.doc.source).toBe(f.initial);
 });
 
 it("leaves marks, commands, joins, simultaneous edits and stale ownership to the writer", () => {

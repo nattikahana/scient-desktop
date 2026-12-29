@@ -16,7 +16,7 @@ import { Schema } from "@tiptap/pm/model";
 import { indexedDbDocumentInputs } from "../markdownEditor/persistence/documentInputCheckpoint";
 import { createVisualTypingJournal } from "./visualTypingJournal";
 import { parseTypingDraft, typingDraftIdentity } from "./visualTyping";
-import { LatexVisualRecoveryBar } from "./LatexVisualRecovery";
+import { RecoveryOffer } from "./scientTeX/RecoveryOffer";
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import {
   readMountedLatexVisualTestEditor,
@@ -95,7 +95,7 @@ it("requires a new comparison before choosing after an outside revision", async 
   const apply = vi.fn(() => true);
   const discard = vi.fn();
   const render = (current: string) => (
-    <LatexVisualRecoveryBar
+    <RecoveryOffer
       recovery={{
         origin: "source",
         source: "draft",

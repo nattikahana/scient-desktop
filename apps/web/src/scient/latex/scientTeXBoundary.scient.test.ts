@@ -216,6 +216,32 @@ it("keeps object controls and previews independent of editor nodes and document 
   }
 });
 
+it("keeps pagination, insertion, settings, recovery and search controls free of document reads, including through helpers", () => {
+  const seen = new Set<string>();
+  for (const name of [
+    "latexPagedPresentation.ts",
+    "LatexBibliographyDialog.tsx",
+    "LatexFigureInsertDialog.tsx",
+    "LatexCitationControls.tsx",
+    "LatexCitationActions.tsx",
+    "LatexMathPalette.tsx",
+    "LatexGraphSketch.tsx",
+    "LatexPanelSketch.tsx",
+    "LatexCompilerControl.tsx",
+    "LatexMathMenuItems.tsx",
+    "LatexMatrixDialog.tsx",
+    "LatexVisualRecovery.tsx",
+    "LatexDocumentSettings.tsx",
+    "useLatexVisualSearch.ts",
+  ]) {
+    checkLocalDependencies(name, seen);
+    const text = read(name);
+    expect(text, name).not.toMatch(
+      /\b(?:attrs|setupSource|rootSource|currentSource|preamble|onSource|readLiveProject|getSource|postMessage)\b|\bsource\s*:\s*string/u,
+    );
+  }
+});
+
 // Legacy code still shares source-bearing nodes. Ratchet direct dependencies
 // and reads per file until each of these consumers moves to the strict check.
 const legacy =

@@ -1,3 +1,5 @@
+import { compilePanel } from "./scientTeX/panel";
+import { compileGraph } from "./scientTeX/graph";
 import { expect, it } from "vite-plus/test";
 import { coordinateSketch, drawingPreview } from "./LatexDrawingPreview";
 
@@ -67,4 +69,25 @@ it.each([
 ])("draws $name and refuses what it cannot read whole", ({ draw, refused }) => {
   expect(draw()).not.toBeNull();
   for (const read of refused) expect(read(), String(read)).toBeNull();
+});
+
+it("projects only graph geometry and labels, rejecting partially supported drawings", () => {
+  const wrap = (body: string) => "\\begin{tikzpicture}" + body + "\\end{tikzpicture}";
+  const graph = compileGraph(wrap(named));
+  expect(graph?.nodes.map((n) => n.label)).toEqual(["A", "B"]);
+  expect(graph?.edges).toHaveLength(1);
+  expect(JSON.stringify(graph)).not.toContain("\\node");
+  expect(compileGraph(wrap(named + "\\unknown;"))).toBeNull();
+});
+
+it("projects a bounded transition diagram without retaining its instructions", () => {
+  const picture = String.raw`\begin{tikzpicture}[>=Stealth,every node/.style={font=\small}, state/.style={circle,draw=black,fill=white,minimum size=8mm,thick}]
+\node[state] (a) at (0,0) {A};
+\node[state] (b) at (2,0) {B};
+\draw[->,black,thick] (a) to[bend left=30] node[above] {$1/2$} (b);
+\end{tikzpicture}`;
+  const panel = compilePanel(picture);
+  expect(panel).toMatchObject({ kind: "transitions", edges: [{ label: "1/2" }] });
+  expect(JSON.stringify(panel)).not.toContain("\\draw");
+  expect(compilePanel(picture.replace("left=30", "left=90"))).toBeNull();
 });

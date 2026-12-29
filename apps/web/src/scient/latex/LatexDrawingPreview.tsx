@@ -1,3 +1,4 @@
+import { compileGraph } from "./scientTeX/graph";
 import { graphSketch } from "./LatexGraphSketch";
 import { msg } from "gt-react";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
@@ -414,7 +415,10 @@ export function figureSummary(raw: string) {
 // with numeric coordinates. Unsupported syntax keeps the caption and source.
 export function coordinateSketch(raw: string, label: string) {
   if (raw.length > 12000) return null;
-  if (/\\(?:foreach|node)\b/u.test(raw)) return graphSketch(raw, label);
+  if (/\\(?:foreach|node)\b/u.test(raw)) {
+    const graph = compileGraph(raw);
+    return graph ? graphSketch(graph, label) : null;
+  }
   const picture =
     /^\\begin\{tikzpicture\}(?:\[(?:line width=\d+(?:\.\d+)?pt,)?scale=\d+(?:\.\d+)?(?:,baseline=\(bb\.center\))?\])?\s*([\s\S]*?)\\end\{tikzpicture\}$/u.exec(
       raw,

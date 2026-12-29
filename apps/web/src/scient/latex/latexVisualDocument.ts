@@ -73,7 +73,6 @@ import {
   ENDS_WITH_CONTROL_WORD,
 } from "./scientTeX/inline";
 import {
-  type LatexVisualLayoutProfile,
   latexLengthInches,
   latexVisualLayoutProfile,
   LATEX_PAPER_SIZES,
@@ -661,16 +660,8 @@ function readsAsBefore(
   return before.length === after.length && before.every((unit, index) => unit === after[index]);
 }
 
-export interface LatexVisualLayoutUpdate {
-  readonly documentClass?: string;
-  readonly paper: LatexVisualLayoutProfile["paper"];
-  readonly baseFontPt: 10 | 11 | 12;
-  readonly margin: string;
-  readonly orientation?: "portrait" | "landscape";
-  readonly margins?: Partial<Record<"top" | "right" | "bottom" | "left", string>>;
-  readonly paragraphStyle: "indented" | "spaced";
-}
-
+import type { LatexVisualLayoutUpdate } from "./settingsView";
+export type { LatexVisualLayoutUpdate } from "./settingsView";
 type RecordPatches = (patches: readonly DocumentSourcePatch[]) => void;
 
 /** `source` with the patches that change it applied, after they are reported to `onPatches`. */

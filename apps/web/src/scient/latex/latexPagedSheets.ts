@@ -1,31 +1,4 @@
 import type { PagedPlan } from "./latexPagedFlow";
-import { latexCounterLabel } from "./latexDocumentStructure";
-
-export function pagedPageNumbering(
-  pages: number,
-  initial: string,
-  controls: readonly { page: number; name: string; value: string }[],
-) {
-  let start = 0,
-    style = initial;
-  const numbers: number[] = [];
-  const styles = new Map<number, string>();
-  const labels = Array.from({ length: pages }, (_, page) => {
-    for (const control of controls) {
-      if (control.page !== page) continue;
-      if (control.name === "pagenumbering") {
-        start = page;
-        style = control.value;
-      }
-      if (control.name === "thispagestyle") styles.set(page, control.value);
-    }
-    const number = page - start + 1;
-    numbers.push(number);
-    return latexCounterLabel(number, style);
-  });
-  return { labels, numbers, styles };
-}
-
 /** Apply sheet orientation without changing the underlying flow plan. */
 export function presentPagedSheets(
   plan: PagedPlan,

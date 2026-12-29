@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { T, useGT } from "gt-react";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { LatexProsePreview } from "./scientTeX/ProseField";
+import { compilePanel } from "./scientTeX/panel";
 import { LatexPanelSketch } from "./LatexPanelSketch";
 import { withOccurrenceKeys } from "./latexOccurrenceKeys";
 import { drawingPreview } from "./LatexDrawingPreview";
@@ -39,7 +40,10 @@ export function ArtworkTools({
 
 function Preview({ text, setup }: { text: string; setup: string }) {
   if (text.length > 16384) return <pre>{text}</pre>;
-  if (text.startsWith("\\begin{tikzpicture}")) return <LatexPanelSketch source={text} />;
+  if (text.startsWith("\\begin{tikzpicture}")) {
+    const panel = compilePanel(text);
+    return panel ? <LatexPanelSketch panel={panel} /> : <pre>{text}</pre>;
+  }
   const picture = drawingPreview(text, setup, false);
   if (picture) return picture;
   if (/\\(?:input|include|write|href|url|def|html|filecontents)/u.test(text))

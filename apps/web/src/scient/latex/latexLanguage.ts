@@ -1,7 +1,8 @@
 import { latexWithoutComments, latexDocumentBoundary, latexPreambleEnd } from "./latexSourceSyntax";
 
 export type LatexTextDirection = "ltr" | "rtl";
-export type LatexWritingLanguage = "english" | "hebrew";
+import type { LatexWritingLanguage } from "./settingsView";
+export type { LatexWritingLanguage } from "./settingsView";
 export const DEFAULT_HEBREW_DOCUMENT_FONT = "Times New Roman";
 
 export const LATEX_DIRECTION_MARKS = [

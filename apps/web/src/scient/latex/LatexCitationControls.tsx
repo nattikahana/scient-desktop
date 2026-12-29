@@ -1,52 +1,29 @@
 import { T, useGT } from "gt-react";
-import { useContext, useState } from "react";
+import { useState } from "react";
 import { Input } from "~/components/ui/input";
 import { MenuRadioGroup, MenuSeparator } from "~/components/ui/menu";
 import { DockMenu, DockCommandItem, DockCommandRadioItem } from "../writing/dockChrome";
-import { LatexAuthoringContext } from "./latexObjectAuthoring";
-import { latexPackageInventory } from "./latexPackages";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
 import { LatexFooterSubmenu } from "./LatexFooterSubmenu";
-import { metadataText, escapeText } from "./latexVisualDocument";
 
-const noteText = (text: string) =>
-  /[[\]]/u.test(text) ? "{" + escapeText(text) + "}" : escapeText(text);
-
-export function LatexCitationControls(props: {
-  keys: readonly string[];
-  command: string;
-  notes: readonly string[];
-  onPresentation: (command: string, notes: string[]) => void;
-  entries: readonly { key: string; title: string; path: string }[];
-  disabled: boolean;
-  onKeys: (keys: string[]) => void;
-  onOpen: ((key?: string) => void) | undefined;
-}) {
+interface NoteFields {
+  note: { before: string | null; after: string | null; allowPrefix: boolean };
+  onNotes: (before: string, after: string) => void;
+}
+export function LatexCitationControls(
+  props: NoteFields & {
+    keys: readonly string[];
+    forms: readonly { id: number; label: string; disabled: boolean }[];
+    selected: number;
+    onSelect: (id: number) => void;
+    entries: readonly { key: string; title: string; path: string }[];
+    disabled: boolean;
+    onKeys: (keys: string[]) => void;
+    onOpen: ((key?: string) => void) | undefined;
+  },
+) {
   const gt = useGT();
   const [query, setQuery] = useState("");
-  const setup = useContext(LatexAuthoringContext);
-  const packages = latexPackageInventory(setup.source).loaded;
-  const prefix = props.notes.length === 2 ? props.notes[0]! : "";
-  const forms = [
-    { value: "cite", label: gt({ context: "citation form" })`Citation` },
-    ...(packages.has("natbib")
-      ? [
-          { value: "citep", label: gt`Parenthetical` },
-          { value: "citet", label: gt`In text` },
-          { value: "citeauthor", label: gt({ context: "citation form" })`Author` },
-          { value: "citeyear", label: gt({ context: "citation form" })`Year` },
-        ]
-      : packages.has("biblatex")
-        ? [
-            { value: "parencite", label: gt`Parenthetical` },
-            { value: "textcite", label: gt`In text` },
-            { value: "citeauthor", label: gt({ context: "citation form" })`Author` },
-            { value: "citeyear", label: gt({ context: "citation form" })`Year` },
-          ]
-        : []),
-  ];
-  if (!forms.some((form) => form.value === props.command))
-    forms.push({ value: props.command, label: props.command });
   const entries = new Map(props.entries.map((entry) => [entry.key, entry]));
   const search = query.trim().toLowerCase();
   return (
@@ -113,14 +90,14 @@ export function LatexCitationControls(props: {
         commandScope="latex"
         disabled={props.disabled}
       >
-        <MenuRadioGroup value={props.command}>
-          {forms.map((form) => (
+        <MenuRadioGroup value={String(props.selected)}>
+          {props.forms.map((form) => (
             <DockCommandRadioItem
-              key={form.value}
-              value={form.value}
+              key={form.id}
+              value={String(form.id)}
               size="compact"
-              disabled={form.value === "cite" && !!prefix}
-              onClick={() => props.onPresentation(form.value, [...props.notes])}
+              disabled={form.disabled}
+              onClick={() => props.onSelect(form.id)}
             >
               {form.label}
             </DockCommandRadioItem>
@@ -135,30 +112,23 @@ export function LatexCitationControls(props: {
         popupClassName="w-max min-w-0 max-w-(--available-width)"
       >
         <CitationNotes
-          key={JSON.stringify([props.command, props.notes])}
-          command={props.command}
-          notes={props.notes}
-          onChange={(notes) => props.onPresentation(props.command, notes)}
+          key={JSON.stringify([props.selected, props.note])}
+          note={props.note}
+          onNotes={props.onNotes}
         />
       </DockMenu>
     </>
   );
 }
 
-function CitationNotes(props: {
-  command: string;
-  notes: readonly string[];
-  onChange: (notes: string[]) => void;
-}) {
+function CitationNotes(props: NoteFields) {
   const gt = useGT();
-  const prefix = props.notes.length === 2 ? props.notes[0]! : "";
-  const suffix = props.notes.at(-1) ?? "";
-  const [before, setBefore] = useState(metadataText(prefix) ?? prefix);
-  const [after, setAfter] = useState(metadataText(suffix) ?? suffix);
-  const editable = metadataText(prefix) !== null && metadataText(suffix) !== null;
+  const [before, setBefore] = useState(props.note.before ?? "");
+  const [after, setAfter] = useState(props.note.after ?? "");
+  const editable = props.note.before !== null && props.note.after !== null;
   return (
     <LatexContextMenuForm label={gt`Citation notes`} width="content">
-      {props.command !== "cite" && (
+      {props.note.allowPrefix && (
         <label>
           <T>Before citation</T>
           <Input
@@ -180,14 +150,7 @@ function CitationNotes(props: {
           onChange={(event) => setAfter(event.target.value)}
         />
       </label>
-      <DockCommandItem
-        disabled={!editable}
-        onClick={() =>
-          props.onChange(
-            before ? [noteText(before), noteText(after)] : after ? [noteText(after)] : [],
-          )
-        }
-      >
+      <DockCommandItem disabled={!editable} onClick={() => props.onNotes(before, after)}>
         <T>Apply</T>
       </DockCommandItem>
     </LatexContextMenuForm>

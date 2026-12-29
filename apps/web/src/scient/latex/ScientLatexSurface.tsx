@@ -159,7 +159,7 @@ import {
   type ScientLatexSplitPreview,
 } from "./scientLatexSurfaceModel";
 import { useLatexSourceRecovery } from "./useLatexSourceRecovery";
-import { LatexVisualRecoveryBar } from "./LatexVisualRecovery";
+import { RecoveryOffer } from "./scientTeX/RecoveryOffer";
 import { useLatexSourceIdentity } from "./visualPdfPublication";
 import { prepareLatexDocument } from "./prepareLatexDocument";
 import { latexDocumentInputs, type LatexInputState } from "./latexDocumentInputs";
@@ -175,11 +175,7 @@ import { LatexCompilerMenu } from "./LatexCompilerControl";
 import { changeLatexDocumentCompiler } from "./changeLatexDocumentCompiler";
 import { useLatexDocumentCompiler } from "./useLatexDocumentCompiler";
 import { settleAfter } from "../sources/settleAfter";
-import {
-  declaredLatexCompiler,
-  isLatexCompilerUnavailable,
-  type LatexCompilerChoice,
-} from "./latexCompiler";
+import { isLatexCompilerUnavailable, type LatexCompilerChoice } from "./latexCompiler";
 
 import "./scient-latex.css";
 
@@ -1713,8 +1709,7 @@ function LatexSurface(
     offline: status.offline,
     report: build.toolchainReport ?? null,
   });
-  const selectedCompiler =
-    compilerState.source === null ? null : declaredLatexCompiler(compilerState.source);
+  const selectedCompiler = compilerState.compiler;
   const compilerUnavailable =
     !status.offline &&
     selectedCompiler !== null &&
@@ -1787,7 +1782,7 @@ function LatexSurface(
     persistence: typeof persistence;
     selectedPath: string;
     selectedSource: string;
-    rootSource: string | null;
+    rootRevision: typeof compilerState.rootRevision;
     editVersion: number | null;
     lastEditAt: number;
   } | null>(null);
@@ -1808,7 +1803,7 @@ function LatexSurface(
       persistence,
       selectedPath: props.relativePath,
       selectedSource: workingSource,
-      rootSource: compilerState.source,
+      rootRevision: compilerState.rootRevision,
       editVersion: persistence?.getSnapshot().editVersion ?? null,
       lastEditAt,
     };
@@ -1828,7 +1823,7 @@ function LatexSurface(
     }
     if (
       intent.selectedSource !== workingSource ||
-      intent.rootSource !== compilerState.source ||
+      !intent.rootRevision.matches(compilerState.rootRevision) ||
       intent.editVersion !== (persistence?.getSnapshot().editVersion ?? null) ||
       intent.lastEditAt !== lastEditAt ||
       compilerEditBlocked ||
@@ -1860,7 +1855,8 @@ function LatexSurface(
     persistence,
     props.relativePath,
     workingSource,
-    compilerState.source,
+    installBuildIntent,
+    compilerState.rootRevision,
     compilerState.report,
     compilerUnavailable,
     lastEditAt,
@@ -1907,7 +1903,8 @@ function LatexSurface(
     });
   };
   const compilerControlProps = {
-    source: compilerState.source,
+    selected: compilerState.selected,
+    declaration: compilerState.declaration,
     report: compilerState.report,
     capabilityError: compilerState.capabilityError,
     offline: status.offline,
@@ -2881,7 +2878,7 @@ function LatexSurface(
         </details>
       ) : null}
       {(showEditor || sourceRecovery.blocked) && sourceRecovery.recovery ? (
-        <LatexVisualRecoveryBar
+        <RecoveryOffer
           key={sourceRecovery.recovery.identity}
           recovery={sourceRecovery.recovery}
           currentSource={props.contents}

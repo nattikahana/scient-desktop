@@ -105,16 +105,12 @@
 .scient-local-preview small {
   color: var(--muted-foreground);
 }
-.scient-local-preview pre,
-.scient-local-sketch pre {
+.scient-local-preview pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .scient-local-preview:has(> div:empty)::after {
   content: "—";
-}
-.scient-local-sketch [data-panel-sketch] + pre {
-  display: none;
 }
 @container scient-document-footer (width < 480px) {
   .scient-reference-return > span:last-child {

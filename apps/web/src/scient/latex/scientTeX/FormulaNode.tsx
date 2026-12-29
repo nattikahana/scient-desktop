@@ -28,7 +28,7 @@ import { NodeSelection, Selection, TextSelection } from "@tiptap/pm/state";
 import { LatexCommandContext } from "../LatexCompletionContext";
 import { LatexMathField, type LatexMathFieldHandle } from "./LatexMathField";
 import { LATEX_OPEN_MATH } from "./formulaAdmission";
-import { LatexMathPalette } from "../LatexMathPalette";
+import { SymbolPicker } from "./SymbolPicker";
 import { LatexDraftContext } from "../LatexTextField";
 import {
   captureLatexObjectDrag,
@@ -654,7 +654,7 @@ export function FormulaNode(props: NodeViewProps & { id: string }) {
     />
   );
   const palette = toolbarHost ? (
-    <LatexMathPalette
+    <SymbolPicker
       showTrigger={false}
       openRequest={paletteRequest}
       onOpenRequestHandled={(request) =>

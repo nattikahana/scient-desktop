@@ -1,4 +1,5 @@
 import type { ScientLatexToolchainReport } from "@t3tools/contracts/scientLatex";
+import { compilerSelection } from "./latexCompiler";
 import { useEffect, useEffectEvent, useState } from "react";
 import { createMarkdownPersistenceTransport } from "../markdownEditor/persistence/markdownPersistenceTransport";
 import { markdownPersistenceRegistry } from "../markdownEditor/persistence/markdownPersistenceRegistry";
@@ -6,6 +7,16 @@ import { readLatexToolchain } from "./client";
 import type { LatexBuildTarget } from "./latexBuildStore";
 import { msg } from "gt-react";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
+
+class RootRevision {
+  readonly #text: string | null;
+  constructor(text: string | null) {
+    this.#text = text;
+  }
+  matches(other: RootRevision) {
+    return this.#text === other.#text;
+  }
+}
 
 /** Read the root and environment capabilities without acquiring another document writer. */
 export function useLatexDocumentCompiler(input: {
@@ -118,11 +129,14 @@ export function useLatexDocumentCompiler(input: {
 
   const currentRoot = root?.key === key ? root : null;
   const currentCapabilities = capabilities?.environmentId === environmentId ? capabilities : null;
+  const source =
+    target?.relativePath === input.selectedPath
+      ? input.selectedSource
+      : (currentRoot?.source ?? null);
+  // A pending build must still refer to the exact root revision after installation.
   return {
-    source:
-      target?.relativePath === input.selectedPath
-        ? input.selectedSource
-        : (currentRoot?.source ?? null),
+    ...compilerSelection(source),
+    rootRevision: new RootRevision(source),
     sourceError: currentRoot?.error ?? null,
     report: input.report ?? currentCapabilities?.report ?? null,
     capabilityError: input.report != null ? null : (currentCapabilities?.error ?? null),

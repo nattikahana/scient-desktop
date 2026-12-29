@@ -1,5 +1,5 @@
 import { moveFocus } from "../writing/menuCommand";
-import { Extension, type Editor } from "@tiptap/core";
+import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import { useEditorState } from "@tiptap/react";
@@ -9,46 +9,12 @@ import {
   configureScientMarkdownSearch,
   navigateScientMarkdownSearch,
   replaceScientMarkdownSearchMatches,
-  scientMarkdownSearchPlugin,
   scientMarkdownSearchState,
 } from "../markdownEditor/prosemirror/search";
 import type { ScientFindBarController, ScientFindBarState } from "../writing/ScientFindBar";
 import { afterEditorPaint } from "./afterEditorPaint";
-import { isLatexBodyDefinition, isLatexLockedAtom } from "./latexVisualDocument";
 
 export const LATEX_PROJECTION_METADATA_REPAIR = "latexProjectionMetadataRepair";
-
-/** A locked atom or a definition is a hard match boundary: Find and Replace never span one. */
-function unlocked(doc: ProseMirrorNode, match: { readonly from: number; readonly to: number }) {
-  let locked = false;
-  doc.nodesBetween(match.from, match.to, (node) => {
-    locked = locked || isLatexLockedAtom(node) || isLatexBodyDefinition(node);
-    return !locked;
-  });
-  return !locked;
-}
-
-/**
- * Replace stays inside one visible text run: it never bridges an atom,
- * overwrites code or consumes formatting at a run's edge. Find shows the rest.
- */
-function replaceable(doc: ProseMirrorNode, match: { readonly from: number; readonly to: number }) {
-  const start = doc.resolve(match.from);
-  const run = start.nodeAfter;
-  return (
-    ["paragraph", "heading"].includes(start.parent.type.name) &&
-    !!run?.isText &&
-    match.to - match.from <= run.nodeSize &&
-    !run.marks.some((mark) => mark.type.name === "code") &&
-    unlocked(doc, match)
-  );
-}
-
-/** Reuse document-text search without sending search transactions through the save lane. */
-export const LatexVisualSearch = Extension.create({
-  name: "latexVisualSearch",
-  addProseMirrorPlugins: () => [scientMarkdownSearchPlugin(unlocked, { blockLocal: true })],
-});
 
 /**
  * Replace last block first to preserve positions, committing one block per paint. Stop on any
@@ -114,6 +80,7 @@ function replaceByBlock(
  */
 export function useLatexVisualSearch(
   editor: Editor | null,
+  replaceable: (doc: ProseMirrorNode, match: { from: number; to: number }) => boolean,
   editable = false,
   commit: () => boolean = () => true,
   ownsRange: (from: number, to: number) => boolean = () => true,

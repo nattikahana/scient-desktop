@@ -11,28 +11,18 @@ import {
   withVisibleBlocks,
 } from "./latexNaturalMeasurement";
 import { planPagedFlow, type PagedPlan, type PagedUnit } from "./latexPagedFlow";
-import {
-  latexVisualLayoutProfile,
-  CSS_PIXELS_PER_INCH,
-  type LatexVisualLayoutProfile,
-} from "./latexVisualLayout";
-import { appendLatexProsePreview } from "./scientTeX/ProseField";
-import { latexRunningPageFields, latexRunningPageStyle } from "./latexPageLayouts";
+import type { PageRules, DescribeBlock } from "./pageView";
 import { createPageWindow, pageWindowEnabled } from "./latexPageWindow";
 import { rangeEnabled, traceLive } from "./scientTeXSchedule";
 import { retainParagraphLines, type Measurement, type Part } from "./latexParagraphMeasurement";
 import { deferScrollReveals } from "./scientTeXReveals";
-import { latexBlockFootnotes, latexEquationReferencesKey } from "./latexEquationReferences";
-import { documentLayoutSettings } from "./latexDocumentLayoutSettings";
-import { latexPreambleEnd } from "./latexSourceSyntax";
-
 import {
   passiveBoundary,
   applyPassivePageGaps,
   type PassiveBoundary,
 } from "./latexPassivePagination";
 
-import { presentPagedSheets, pagedPageNumbering } from "./latexPagedSheets";
+import { presentPagedSheets } from "./latexPagedSheets";
 
 interface Region {
   readonly node: DocumentNode;
@@ -57,7 +47,7 @@ import {
 } from "./latexPagedGeometry";
 export { latexPagedKey, visualPageAt } from "./latexPagedGeometry";
 
-function readsInPlace(node: DocumentNode, view: EditorView) {
+function readsInPlace(describe: DescribeBlock, node: DocumentNode, view: EditorView) {
   return (
     node.type.name === "paragraph" ||
     node.type.name === "latexDisplayMath" ||
@@ -67,13 +57,14 @@ function readsInPlace(node: DocumentNode, view: EditorView) {
     // A page break always measures as empty. Until the first plan, keep it in the
     // same measurement batch as the paragraphs on either side of it.
     (node.type.name === "latexRichPreview" &&
-      node.attrs.kind === "pagebreak" &&
+      describe(node).pageBreak &&
       !latexPagedKey.getState(view.state)?.plan) ||
-    (node.type.name === "heading" && Number(node.attrs.level) < 4)
+    (node.type.name === "heading" && describe(node).blockHeading)
   );
 }
 
 function measured(
+  describe: DescribeBlock,
   view: EditorView,
   entry: Omit<Entry, "measurement">,
   capacity: number,
@@ -85,9 +76,9 @@ function measured(
   const followsRunIn =
     node.type.name === "paragraph" &&
     preceding?.type.name === "heading" &&
-    [4, 5].includes(Number(preceding.attrs.level));
+    describe(preceding).runIn;
   const canMeasureLive =
-    readsInPlace(node, view) &&
+    readsInPlace(describe, node, view) &&
     !entry.region &&
     (node.type.name !== "paragraph" || element.checkVisibility({ contentVisibilityAuto: true })) &&
     !followsRunIn &&
@@ -221,7 +212,7 @@ function measured(
       const bounds = naturalRect(copy);
       const leftEdge = copy.getBoundingClientRect().left / scale;
       let lastLineEnd: number | undefined;
-      const runIn = node.type.name === "heading" && [4, 5].includes(Number(node.attrs.level));
+      const runIn = node.type.name === "heading" && describe(node).runIn;
       const pieces: {
         from: number;
         to: number;
@@ -240,20 +231,7 @@ function measured(
         if (target) paragraphs.push({ node: child, position: at, element: target });
         return false;
       };
-      const indivisible =
-        [
-          "landscape",
-          "titlepage",
-          "framedFigure",
-          "contentFloat",
-          "basicBox",
-          "minipage",
-          "macroLayout",
-          "row",
-          "columns",
-          "slide",
-        ].includes(String(node.attrs.layout?.kind)) ||
-        (node.attrs.layout?.kind === "colorBox" && !node.attrs.layout.breakable);
+      const indivisible = describe(node).indivisible;
       if (node.isTextblock) paragraphs.push({ node, position, element: copy });
       else if (!node.isAtom && !indivisible)
         node.descendants((child, offset) => collect(child, position + 1 + offset));
@@ -261,8 +239,7 @@ function measured(
         const rect = naturalRect(paragraph.element);
         let sourceMacro = false;
         paragraph.node.forEach((child) => {
-          if (child.type.name === "latexInlineCommand" && child.attrs.name === "proseMacro")
-            sourceMacro = true;
+          if (child.type.name === "latexInlineCommand" && describe(child).macro) sourceMacro = true;
         });
         const walker = document.createTreeWalker(
           paragraph.element,
@@ -395,7 +372,7 @@ function measured(
           }),
         );
       }
-      if (node.attrs.kind === "toc") {
+      if (describe(node).contents) {
         for (const row of copy.querySelectorAll<HTMLElement>("li[data-latex-toc-entry]")) {
           const rect = naturalRect(row);
           pieces.push({
@@ -431,7 +408,7 @@ function measured(
           to: node.nodeSize,
           top: 0,
           bottom: bounds.height,
-          keep: node.attrs.layout?.kind === "macroHeading",
+          keep: describe(node).layout === "macroHeading",
         });
       pieces.sort((a, b) => a.top - b.top);
       const headHeight = [
@@ -452,7 +429,7 @@ function measured(
         const gap = Math.max(0, piece.top - bottom);
         const height = Math.max(0, end - (first ? 0 : piece.top));
         bottom = end;
-        const pagebreak = node.type.name === "latexRichPreview" && node.attrs.kind === "pagebreak";
+        const pagebreak = node.type.name === "latexRichPreview" && describe(node).pageBreak;
         return {
           from: piece.from,
           to: piece.to,
@@ -465,22 +442,16 @@ function measured(
             height:
               pagebreak || runIn
                 ? 0
-                : rotate && node.attrs.layout?.kind === "landscape"
+                : rotate && describe(node).layout === "landscape"
                   ? capacity
                   : height,
             gap,
             keepWithNext: piece.keep,
             breakBefore:
               first &&
-              ((node.type.name === "heading" && node.attrs.latexCommand === "chapter") ||
-                ["titlepage", "landscape"].includes(String(node.attrs.layout?.kind)) ||
-                ["titlepage", "landscape"].includes(String(preceding?.attrs.layout?.kind))),
-            break: pagebreak
-              ? "page"
-              : node.type.name === "latexScientific" && node.attrs.layout?.command === "columnbreak"
-                ? "column"
-                : undefined,
-            stretch: node.attrs.layout?.command === "vfill" || node.attrs.environment === "vfill",
+              (describe(node).breakBefore || (preceding !== null && describe(preceding).separate)),
+            break: pagebreak ? "page" : describe(node).columnBreak ? "column" : undefined,
+            stretch: describe(node).stretch,
             continuationHead: headHeight,
             continuationFoot: footHeight,
             // Display glue belongs to the outer node margins, not the ink box.
@@ -613,22 +584,26 @@ function mapPagedDecorations(previous: DecorationSet, tr: Transaction) {
 
 /** Page sheets are outside ProseMirror; one live model owns every visible fragment. */
 /** The page as shown when a narrow panel takes it to its own width: the paper and side margins. */
-export type LatexScreenPage = Pick<
-  LatexVisualLayoutProfile,
-  "paperWidthIn" | "marginLeftIn" | "marginRightIn"
-> | null;
+export type LatexScreenPage = {
+  paperWidthIn: number;
+  marginLeftIn: number;
+  marginRightIn: number;
+} | null;
 
 export const LatexPagedPresentation = Extension.create<{
-  source: () => string;
+  rules: PageRules | null;
   screenPage: () => LatexScreenPage;
 }>({
   name: "latexPagedPresentation",
   addOptions() {
-    return { source: () => "", screenPage: () => null };
+    return { rules: null, screenPage: () => null };
   },
   addProseMirrorPlugins() {
-    const source = this.options.source;
-    const screenPage = this.options.screenPage;
+    const { rules, screenPage } = this.options;
+    const describe: DescribeBlock = (node) => {
+      if (!rules) throw new Error("Missing page rules");
+      return rules.describe(node);
+    };
     let paragraphEdit: Transaction | undefined;
     return [
       new Plugin<Presentation>({
@@ -673,7 +648,7 @@ export const LatexPagedPresentation = Extension.create<{
           let previousPlan: PagedPlan | undefined;
           let previousPlacements = new WeakMap<object, PagedPlan["placements"][number]>();
           let cachedProfile = "";
-          let publishedPreamble: string | undefined;
+          let publishedRevision: number | undefined;
           let publishedMarks: string | undefined;
           let cache = new WeakMap<DocumentNode, Measurement>();
           const adjusted = new WeakMap<PagedUnit, Map<string, PagedUnit>>();
@@ -765,7 +740,7 @@ export const LatexPagedPresentation = Extension.create<{
                 const resolved = view.state.doc.resolve(at);
                 const root = resolved.depth ? resolved.node(1) : view.state.doc.nodeAt(at);
                 const node =
-                  root?.attrs.layout?.kind === "sourceColumns"
+                  root && describe(root).layout === "sourceColumns"
                     ? resolved.depth > 1
                       ? resolved.node(2)
                       : (resolved.nodeAfter ?? root)
@@ -789,9 +764,10 @@ export const LatexPagedPresentation = Extension.create<{
           function* work(doc: DocumentNode, generation: number): Generator<void, void> {
             const paper = view.dom.closest<HTMLElement>(".scient-latex-visual-paper");
             if (!paper) return;
-            const setup = source();
-            const profile = { ...latexVisualLayoutProfile(setup), ...screenPage() };
-            const context = JSON.stringify(profile);
+            if (!rules) return;
+            const pages = rules.open();
+            const profile = { ...pages.dimensions, ...screenPage() };
+            const context = JSON.stringify([pages.revision, profile]);
             if (context !== cachedProfile) {
               resetNaturalMeasurement(view);
               cachedProfile = context;
@@ -829,6 +805,7 @@ export const LatexPagedPresentation = Extension.create<{
                 )
               ) {
                 const next = measured(
+                  describe,
                   view,
                   { node, element, position },
                   dimensions.height - dimensions.top - dimensions.bottom,
@@ -870,7 +847,7 @@ export const LatexPagedPresentation = Extension.create<{
             };
             doc.forEach((node) => {
               remember(node);
-              if (node.attrs.layout?.kind === "sourceColumns") node.forEach(remember);
+              if (describe(node).layout === "sourceColumns") node.forEach(remember);
             });
             // Index the mounted top-level descriptions once; repeated nodeDOM lookups
             // search the sibling list from its beginning for every source block.
@@ -885,7 +862,7 @@ export const LatexPagedPresentation = Extension.create<{
                 const node = description.node;
                 if (node && description.nodeDOM instanceof HTMLElement && !duplicateNodes.has(node))
                   elements.set(node, description.nodeDOM);
-                if (!node || node.attrs.layout?.kind === "sourceColumns")
+                if (!node || describe(node).layout === "sourceColumns")
                   indexElements(description.children ?? []);
               }
             };
@@ -908,7 +885,7 @@ export const LatexPagedPresentation = Extension.create<{
               const element = elementAt(node, position);
               if (!(element instanceof HTMLElement)) return;
               const before = measurementContexts.get(node);
-              const layout = region?.node.attrs.layout ?? null;
+              const layout = region ? describe(region.node).layoutId : null;
               const previousContext =
                 previous === null ? null : previous.type.name === "heading" ? previous : "block";
               const sameContext =
@@ -926,6 +903,7 @@ export const LatexPagedPresentation = Extension.create<{
                   : cache.get(node);
               if (!measurement) {
                 measurement = measured(
+                  describe,
                   view,
                   { node, position, element, region },
                   dimensions.height - dimensions.top - dimensions.bottom,
@@ -994,7 +972,7 @@ export const LatexPagedPresentation = Extension.create<{
               position: number,
               previousNode: DocumentNode | null,
             ): Generator<void> {
-              if (node.attrs.layout?.kind === "contentGroup") {
+              if (describe(node).layout === "contentGroup") {
                 let childPosition = position + 1;
                 let preceding = previousNode;
                 for (const child of node.content.content) {
@@ -1004,7 +982,7 @@ export const LatexPagedPresentation = Extension.create<{
                 }
                 return;
               }
-              if (node.attrs.layout?.kind === "sourceColumns") {
+              if (describe(node).layout === "sourceColumns") {
                 const element = elementAt(node, position);
                 if (!(element instanceof HTMLElement)) return;
                 const region = { node, position, element };
@@ -1041,7 +1019,7 @@ export const LatexPagedPresentation = Extension.create<{
                 if (
                   !element ||
                   (cache.has(block) && !dirty.has(block)) ||
-                  !readsInPlace(block, view) ||
+                  !readsInPlace(describe, block, view) ||
                   element.style.contentVisibility ||
                   element.contains(document.getSelection()?.anchorNode ?? null)
                 )
@@ -1140,7 +1118,7 @@ export const LatexPagedPresentation = Extension.create<{
               if (end === undefined || end > doc.content.size) continue;
               const block = doc.resolve(end).nodeBefore;
               if (!block) continue;
-              const markers = latexBlockFootnotes(view.state, end - block.nodeSize, end);
+              const markers = rules.notes(view.state, end - block.nodeSize, end);
               const rows = [...band.querySelectorAll<HTMLElement>(".scient-latex-footnote")];
               markers.forEach((position, marker) => {
                 const row = rows[marker];
@@ -1167,27 +1145,16 @@ export const LatexPagedPresentation = Extension.create<{
             const titlePages = new Set<number>();
             owners.forEach((owner, index) => {
               // A screen page shows a landscape region upright on a page of its own.
-              const kind = owner?.entry.node.attrs.layout?.kind;
+              const kind = owner && describe(owner.entry.node).layout;
               if (kind === "titlepage") titlePages.add(virtualPlan.placements[index]!.page);
               if (screenPage() === null && kind === "landscape")
                 landscape.add(virtualPlan.placements[index]!.page);
             });
-            const settings = documentLayoutSettings(setup);
-            const numbering = pagedPageNumbering(
-              virtualPlan.pages,
-              settings.pageNumbering,
-              owners.flatMap((owner, index) =>
-                owner?.entry.node.attrs.kind === "documentCommand"
-                  ? [
-                      {
-                        page: virtualPlan.placements[index]!.page,
-                        name: String(owner.entry.node.attrs.environment),
-                        value: String(owner.entry.node.attrs.body),
-                      },
-                    ]
-                  : [],
-              ),
-            );
+            const numbering = pages.number(virtualPlan.pages, (visit) => {
+              owners.forEach((owner, index) => {
+                if (owner) visit(owner.entry.node, virtualPlan.placements[index]!.page);
+              });
+            });
             const plan = {
               ...presentPagedSheets(virtualPlan, profile.paperWidthIn * 96, landscape),
               labels: numbering.labels,
@@ -1196,7 +1163,7 @@ export const LatexPagedPresentation = Extension.create<{
             if (generation !== epoch || view.state.doc !== doc) return;
             const presentation = latexPagedKey.getState(view.state);
             // A same-size title edit can keep every placement but change a running mark.
-            const references = latexEquationReferencesKey.getState(view.state);
+            const references = rules.references(view.state);
             // Each running mark depends on the page of its heading. An earlier
             // keystroke can move every source offset without changing any page.
             let cursor = 0;
@@ -1213,7 +1180,7 @@ export const LatexPagedPresentation = Extension.create<{
             );
             const marks = JSON.stringify([
               references?.titlePage,
-              doc.firstChild?.attrs.kind === "title",
+              !!doc.firstChild && describe(doc.firstChild).title,
               headings,
               numbering.labels,
               numbering.numbers,
@@ -1225,7 +1192,7 @@ export const LatexPagedPresentation = Extension.create<{
               previousPlan &&
               flowChangedFrom === Infinity &&
               publishedMarks === marks &&
-              publishedPreamble === setup.slice(0, latexPreambleEnd(setup)) &&
+              publishedRevision === pages.revision &&
               virtualPlan === previousPlan
             ) {
               let partIndex = 0;
@@ -1430,8 +1397,7 @@ export const LatexPagedPresentation = Extension.create<{
               regionBounds.set(region, bounds);
             }
             const width =
-              (profile.paperWidthIn - profile.marginLeftIn - profile.marginRightIn) *
-              CSS_PIXELS_PER_INCH;
+              (profile.paperWidthIn - profile.marginLeftIn - profile.marginRightIn) * 96;
             const columnGap = (profile.columnGapPt * 96) / 72.27;
             const columnStep = (width + columnGap) / 2;
             const mirrorAt = (page: number) =>
@@ -1633,9 +1599,7 @@ export const LatexPagedPresentation = Extension.create<{
                     : exactHeight;
                 // A run-in heading's top margin matches its paragraph's padding,
                 // which keeps both on one line; moving only the heading splits them.
-                const runIn =
-                  entry.node.type.name === "heading" &&
-                  [4, 5].includes(Number(entry.node.attrs.level));
+                const runIn = entry.node.type.name === "heading" && describe(entry.node).runIn;
                 if (gapHeight < -1 && part === entry.measurement.parts[0] && !runIn) {
                   // Negative empty-block margins collapse with authored display/heading
                   // skips. Move this block's ink instead, leaving browser flow measurable.
@@ -1716,7 +1680,7 @@ export const LatexPagedPresentation = Extension.create<{
             );
             previousPlan = virtualPlan;
             publishedMarks = marks;
-            publishedPreamble = setup.slice(0, latexPreambleEnd(setup));
+            publishedRevision = pages.revision;
             // The generated note rows keep their original return-to-marker handlers.
             const noteGroups = new Map<string, typeof notes>();
             for (const note of notes) {
@@ -1742,13 +1706,13 @@ export const LatexPagedPresentation = Extension.create<{
                     byOwner.set(gap.boundary.owner, group);
                   }
                   entry.node.descendants((child, offset) => {
-                    if (child.attrs.name !== "proseMacro") return;
+                    if (!describe(child).macro) return;
                     const owner = entry.position + 1 + offset,
                       element = view.nodeDOM(owner);
                     if (element instanceof HTMLElement)
                       applyPassivePageGaps(element, byOwner.get(owner) ?? []);
                   });
-                  if (entry.node.attrs.kind === "toc")
+                  if (describe(entry.node).contents)
                     applyPassivePageGaps(entry.element, byOwner.get(entry.position) ?? []);
                 }
               for (const region of regions) {
@@ -1823,7 +1787,7 @@ export const LatexPagedPresentation = Extension.create<{
               "--scient-paged-height",
               `${plan.sheets!.at(-1)!.top + plan.sheets!.at(-1)!.height}px`,
             );
-            const running = latexRunningPageStyle(setup);
+            const running = pages.running;
             let headingIndex = 0,
               left = "",
               right = "";
@@ -1839,24 +1803,16 @@ export const LatexPagedPresentation = Extension.create<{
             }
             const drawSheet = (page: number) => {
               const { left, right } = pageMarks[page]!;
-              const firstStyle =
-                settings.firstPageStyle === "same" ? running.style : settings.firstPageStyle;
-              const style =
-                numbering.styles.get(page) ??
-                (titlePages.has(page)
-                  ? "empty"
-                  : page === 0 && firstStyle !== "default"
-                    ? firstStyle
-                    : page === 0 && doc.firstChild?.attrs.kind === "title"
-                      ? "plain"
-                      : running.style);
-              const fields = latexRunningPageFields(
-                { ...running, style },
-                plan.numbers[page]!,
+              const { style, head, foot } = pages.bands({
+                page,
+                override: numbering.styles.get(page),
+                titlePage: titlePages.has(page),
+                startsWithTitle: !!doc.firstChild && describe(doc.firstChild).title,
+                number: plan.numbers[page]!,
+                label: page === 0 && references?.titlePage ? null : plan.labels[page]!,
                 left,
                 right,
-                page === 0 && references?.titlePage ? null : plan.labels[page]!,
-              );
+              });
               const physicalPage = plan.sheets![page]!;
               const pageOrigin = physicalPage.top;
               const separators =
@@ -1873,7 +1829,11 @@ export const LatexPagedPresentation = Extension.create<{
                     })
                   : [];
               const signature = JSON.stringify([
-                fields,
+                left,
+                right,
+                plan.numbers[page],
+                plan.labels[page],
+                references?.titlePage,
                 separators,
                 context,
                 style,
@@ -1910,8 +1870,8 @@ export const LatexPagedPresentation = Extension.create<{
                 sheet.append(rule);
               }
               for (const [kind, values] of [
-                ["header", fields.head],
-                ["footer", fields.foot],
+                ["header", head],
+                ["footer", foot],
               ] as const) {
                 const band = document.createElement("div");
                 band.className = `scient-latex-running-${kind}`;
@@ -1952,8 +1912,8 @@ export const LatexPagedPresentation = Extension.create<{
                 }
                 for (const text of values) {
                   const slot = document.createElement("span");
-                  if (!/[\\{}]/u.test(text)) slot.textContent = text;
-                  else appendLatexProsePreview(slot, `{${text}}`, undefined, setup);
+                  if (typeof text === "string") slot.textContent = text;
+                  else text(slot);
                   band.append(slot);
                 }
                 sheet.append(band);

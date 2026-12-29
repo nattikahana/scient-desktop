@@ -1,3 +1,4 @@
+import { createPageRules } from "./scientTeX/pageRules";
 import { LatexSourceAttributes } from "./scientTeX/BlockAttributes";
 import { FigureImage } from "./FigureImage";
 import { LatexRawBlockView } from "./scientTeX/ProtectedNode";
@@ -68,7 +69,7 @@ import { LatexDirectionMenuItems } from "./LatexDirectionMenuItems";
 import { LatexStructuredSelection } from "./latexStructuredSelection";
 import { latexSelectionCommand, runLatexSelectionCommand } from "./latexSelectionSession";
 
-import { LatexCitationActions } from "./LatexCitationActions";
+import { SelectionActions } from "./scientTeX/SelectionActions";
 import { useLatexSourceNavigation } from "./useLatexSourceNavigation";
 import type { LatexVisualNavigation } from "./latexSourceNavigation";
 import { type ResolveLatexSourceOwner, type LatexSourceOwner } from "./latexVisualSelection";
@@ -77,7 +78,8 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { MarkdownCiteHandler } from "../markdownEditor/markdownCitation";
 
 import { randomUUID } from "~/lib/utils";
-import { LatexMathMenuItems, LATEX_CASES_TEMPLATE } from "./LatexMathMenuItems";
+import { LATEX_CASES_TEMPLATE, matrixInsertion, bracketInsertion } from "./scientTeX/mathInsertion";
+import { LatexMathMenuItems } from "./LatexMathMenuItems";
 import { isLatexEditingMenuEvent } from "./latexContextEvents";
 import type { JSONContent } from "@tiptap/core";
 import { type MatrixEnvironment } from "../math/input/matrix";
@@ -208,7 +210,8 @@ import {
   LatexSlideView,
 } from "./scientTeX/SlideNode";
 import { LATEX_BEAMER_ATOM, isLatexSlideLayout } from "./latexBeamer";
-import { LatexDocumentSettings, type LatexDocumentSettingsSection } from "./LatexDocumentSettings";
+import { DocumentSettings } from "./scientTeX/DocumentSettings";
+import type { LatexDocumentSettingsSection } from "./LatexDocumentSettings";
 import { updateLatexDocumentSettingsSource } from "./latexDocumentSettingsSource";
 import { LatexContextTools } from "./LatexContextTools";
 import { DocumentReaderControls, type ReaderSearch } from "../writing/DocumentReaderControls";
@@ -258,6 +261,7 @@ import {
 import { LatexFigureInsertDialog } from "./LatexFigureInsertDialog";
 import { LatexResultPicker } from "../results/LatexResultPicker";
 import { LatexFigureWidthHandle } from "./LatexFigureWidthHandle";
+import { compilePanel } from "./scientTeX/panel";
 import { LatexPanelSketch } from "./LatexPanelSketch";
 import { LatexFigureArtwork } from "./LatexFigureArtwork";
 import { LatexTikzArtwork } from "./LatexTikzView";
@@ -298,7 +302,7 @@ import {
 } from "./latexImageUploads";
 import { hasLatexGuidance, latexGuidancePlaceholders } from "./latexGuidance";
 import { LATEX_OPEN_MATH, refreshMathReadingContext } from "./scientTeX/formulaAdmission";
-import { LatexMathPalette } from "./LatexMathPalette";
+import { SymbolPicker } from "./scientTeX/SymbolPicker";
 import { LatexMatrixDialog } from "./LatexMatrixDialog";
 import type { MathSymbol } from "./mathSymbols";
 import { LatexTextField, LatexDraftContext } from "./LatexTextField";
@@ -331,7 +335,7 @@ import {
   preserveLatexCaret,
 } from "./latexObjectCaret";
 import { alignedMathBody } from "./latexMathLayout";
-import { LatexVisualRecoveryBar } from "./LatexVisualRecovery";
+import { RecoveryOffer } from "./scientTeX/RecoveryOffer";
 import {
   canApplyRecovery,
   isRecoveryStored,
@@ -353,7 +357,7 @@ import { relativeLatexImagePath } from "./figureSource";
 import { latexProseCaretOffset } from "./latexProseCaret";
 import { LatexFooterLabel } from "./LatexFooterLabel";
 import { LatexLinkAddress } from "./LatexLinkAddress";
-import { LatexCitationControls } from "./LatexCitationControls";
+import { CitationTools } from "./scientTeX/CitationTools";
 import { ReferenceTools } from "./scientTeX/ReferenceTools";
 import { LatexStatementToolbar } from "./LatexStatementToolbar";
 import { LatexStatementTitle } from "./LatexStatementTitle";
@@ -410,10 +414,12 @@ import { latexRecoveryEdit } from "./latexRecoveryEdit";
 import { latexKeyWithoutComments } from "./latexLabelAuthoring";
 import { latexCutMovesOpener } from "./latexCarriedItems";
 
+import { bibliographyOptions, bibliographyInsertion } from "./scientTeX/bibliography";
 import { LatexBibliographyDialog } from "./LatexBibliographyDialog";
 import { LatexLinkDialog } from "./LatexLinkDialog";
 import { bibliographyPaths, withoutComments } from "./latexAuthoringModel";
-import { LatexVisualSearch, useLatexVisualSearch } from "./useLatexVisualSearch";
+import { LatexVisualSearch, replaceable } from "./scientTeX/search";
+import { useLatexVisualSearch } from "./useLatexVisualSearch";
 import {
   clampPdfPage,
   applyPdfZoomStep,
@@ -1324,7 +1330,7 @@ function LatexInlineCommandView({
           </button>
         )}
         {citation && (
-          <LatexCitationControls
+          <CitationTools
             command={name}
             notes={citation.notes}
             onPresentation={(command, notes) => {
@@ -2600,6 +2606,8 @@ function LatexRichPreviewView({
           >
             {panels.map((panel, index) => {
               const item = figureItems[index]!;
+              const sketch =
+                panel.tikz && sourceMeta?.captionLocked ? compilePanel(item.body) : null;
               const letter = figurePresentation?.panels[index] ?? null;
               return (
                 // oxlint-disable-next-line react/no-array-index-key -- The source model owns panel slots; content/offset keys would remount active caption editors while typing.
@@ -2644,7 +2652,11 @@ function LatexRichPreviewView({
                               editor.commands.setNodeSelection(position);
                           }}
                         >
-                          <LatexPanelSketch source={item.body} />
+                          {sketch ? (
+                            <LatexPanelSketch panel={sketch} />
+                          ) : (
+                            <span>{gt`Drawing available in Source`}</span>
+                          )}
                         </div>
                       ) : panel.tikz ? (
                         <LatexTikzArtwork
@@ -5423,7 +5435,10 @@ function LatexVisualEditorReady(
     LatexInputPriority,
     LatexFocusNow,
     LatexPageMarkers,
-    LatexPagedPresentation.configure({ source: readSetupSource, screenPage: readScreenPage }),
+    LatexPagedPresentation.configure({
+      rules: createPageRules(readSetupSource),
+      screenPage: readScreenPage,
+    }),
     Extension.create({
       name: "latexBlockNeighbours",
       addProseMirrorPlugins: () => [latexBlockNeighbours()],
@@ -5945,7 +5960,7 @@ function LatexVisualEditorReady(
       props.projectIncomplete,
     ],
   );
-  const find = useLatexVisualSearch(editor, !readOnly, commitTyping);
+  const find = useLatexVisualSearch(editor, replaceable, !readOnly, commitTyping);
   // Search is a field in the reader controls; the full find and replace bar
   // opens from their More menu.
   const [searchFocus, setSearchFocus] = useState(0);
@@ -7549,7 +7564,7 @@ function LatexVisualEditorReady(
       .run();
   };
   const documentSettings = (
-    <LatexDocumentSettings
+    <DocumentSettings
       onOpenChange={setSettingsOpen}
       source={props.sourceSnapshot.rootSource ?? props.sourceSnapshot.source}
       disabled={
@@ -9194,8 +9209,15 @@ function LatexVisualEditorReady(
       onAligned={alignedEquations}
       matrixEnvironment={matrixEnvironment}
       onMatrixEnvironment={setMatrixEnvironment}
-      onInsert={(tex) => insertMath(true, tex)}
-      onBrackets={(tex) => insertMath(false, activeMath.get() ? tex : tex.replaceAll("#0", "{}"))}
+      onCases={() => insertMath(true, LATEX_CASES_TEMPLATE)}
+      onInsert={(choice) => {
+        const value = matrixInsertion(choice);
+        if (value) insertMath(true, value);
+      }}
+      onBrackets={(choice) => {
+        const value = bracketInsertion(choice, !!activeMath.get());
+        if (value) insertMath(false, value);
+      }}
       onSymbols={() => openMathPicker("symbols")}
     />
   );
@@ -9243,7 +9265,10 @@ function LatexVisualEditorReady(
       environment={matrixEnvironment}
       onEnvironmentChange={setMatrixEnvironment}
       onOpenChange={changeMatrixOpen}
-      onInsert={insertPickedMatrix}
+      onInsert={(choice) => {
+        const value = matrixInsertion(choice);
+        if (value) insertPickedMatrix(value);
+      }}
     />
   );
   const historyTools = { editor, readOnly, mathActive, undo, redo };
@@ -9570,7 +9595,7 @@ function LatexVisualEditorReady(
   const readerControls = (
     <>
       {recovery === null ? null : (
-        <LatexVisualRecoveryBar
+        <RecoveryOffer
           key={recovery.identity}
           recovery={recovery}
           currentSource={props.source}
@@ -9582,7 +9607,7 @@ function LatexVisualEditorReady(
         />
       )}
       {mathPicker === "symbols" && !readOnly && (
-        <LatexMathPalette
+        <SymbolPicker
           picker
           sourceOpen={false}
           onOpen={() => {}}
@@ -9720,7 +9745,7 @@ function LatexVisualEditorReady(
                               }}
                             >
                               {props.citationSource && props.onCite ? (
-                                <LatexCitationActions
+                                <SelectionActions
                                   viewport={selectionViewport}
                                   ownerId={selectionActionOwnerId}
                                   source={props.citationSource}
@@ -9879,11 +9904,17 @@ function LatexVisualEditorReady(
                               {bibliographyDialog && (
                                 <LatexBibliographyDialog
                                   open={bibliographyDialog.open}
-                                  source={props.sourceSnapshot.setupSource}
+                                  options={bibliographyOptions(props.sourceSnapshot.setupSource)}
                                   onClose={() => setBibliographyDialog({ open: false })}
                                   onCancel={returnToEditor}
-                                  onInsert={(source) => {
-                                    if (restoreInsertion()) insertVisualSource(source);
+                                  onInsert={(choice) => {
+                                    if (restoreInsertion())
+                                      insertVisualSource(
+                                        bibliographyInsertion(
+                                          bibliographyOptions(props.sourceSnapshot.setupSource),
+                                          choice,
+                                        ),
+                                      );
                                   }}
                                   onClosed={() => setBibliographyDialog(null)}
                                 />
@@ -10036,10 +10067,16 @@ function LatexVisualEditorReady(
                                   environmentId={props.environmentId}
                                   cwd={props.cwd}
                                   relativePath={props.rootRelativePath ?? ""}
-                                  source={props.source}
                                   onCancel={returnToEditor}
-                                  onInsert={(source) => {
-                                    if (restoreInsertion()) insertVisualSource(source);
+                                  onInsert={(choice) => {
+                                    if (restoreInsertion())
+                                      insertVisualSource(
+                                        latexFigureSource({
+                                          ...choice,
+                                          documentPath: props.rootRelativePath ?? "",
+                                          source: currentSourceRef.current,
+                                        }),
+                                      );
                                   }}
                                 />
                               ) : null}

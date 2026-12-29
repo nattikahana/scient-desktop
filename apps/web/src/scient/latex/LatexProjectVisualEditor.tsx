@@ -56,6 +56,7 @@ import { toastManager } from "~/components/ui/toast";
 import { beginScientUiOperation } from "~/scient/analytics/client";
 import { createVisualEditAnalytics } from "./visualEditAnalytics";
 import { msg, T, useGT } from "gt-react";
+import { traceLive } from "./scientTeXSchedule";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 interface FileState {
@@ -978,6 +979,7 @@ export function LatexProjectVisualEditor(props: Props) {
       request.expectedTarget,
     );
     if (plan.error) return refuse(plan.error);
+    if (request.expectedTarget) traceLive("range-planned", []);
     if (!plan.edits.size) {
       setEditError(null);
       return {
@@ -1032,12 +1034,14 @@ export function LatexProjectVisualEditor(props: Props) {
     }
     const nextAbsent = absentPaths(nextStates);
     const nextUnreadable = unreadablePaths(nextStates);
+    if (request.expectedTarget) traceLive("range-assemble", []);
     const next = assembleLatexProject(root, nextFiles, {
       absent: nextAbsent,
       unreadable: nextUnreadable,
       fragment,
     });
     const { document: nextDocument, context: nextContext } = next;
+    if (request.expectedTarget) traceLive("range-assembled", []);
     const nextSnapshot = createLatexEditorSourceSnapshot(
       nextDocument.source,
       nextFiles.get(root)?.contents,

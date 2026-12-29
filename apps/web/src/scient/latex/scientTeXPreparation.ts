@@ -1,6 +1,6 @@
 import { projectLatexVisualDocument, type LatexVisualDocument } from "./latexVisualDocument";
 import { fragmentCandidate } from "./scientTeXFragment";
-import { processVisualDocument, visualProcessingReady } from "./visualProcessing";
+import { processVisualDocument } from "./visualProcessing";
 import { createVisualProjectionCache } from "./visualProjectionCache";
 
 type Receive = (doc: LatexVisualDocument | null) => void;
@@ -14,12 +14,11 @@ export function projectInWorker(source: string, receive: Receive, fragment: "edi
   );
 }
 
-// Starting the module worker can outlast a burst of typing. Only simple
-// bounded edits may run locally, in a separate task after the input event.
+// Even a warm worker may be processing a full document. Keep only bounded
+// literal edits local, in a cancellable task after the input event.
 export const prepareFragment: typeof projectInWorker = (source, receive, kind) => {
   if (
     kind !== "edit" ||
-    visualProcessingReady() ||
     source.length > 512 ||
     !fragmentCandidate(source) ||
     !/^[\p{L}\p{N} .,!?'"():+-]+$/u.test(source)

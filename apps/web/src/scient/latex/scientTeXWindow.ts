@@ -2,6 +2,7 @@ import { randomUUID } from "~/lib/utils";
 import type { createEditorBackgroundTask } from "./editorBackgroundTask";
 import { latexOwnedSourcePatch, type LatexVisualEditOutcome } from "./latexSourceEditPlan";
 import { fragmentCandidate } from "./scientTeXFragment";
+import { traceLive } from "./scientTeXSchedule";
 import { createRangePreparation, prepareFragment } from "./scientTeXPreparation";
 import { parkUnappliedInput, removeRecovery, type LatexVisualRecovery } from "./visualRecovery";
 import type { ScientTeXRangeEditor } from "./scientTeXRange";
@@ -89,10 +90,12 @@ export function createScientTeXWindow(
       const sent = version;
       const job: { cancel?: () => void } = {};
       pending = job;
+      traceLive("range-prepare", [version]);
       job.cancel = project(
         next,
         (doc) => {
           if (pending !== job) return;
+          traceLive("range-reply", [sent]);
           pending = undefined;
           if (version !== sent) return schedule();
           if (doc?.source !== next) {

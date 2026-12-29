@@ -215,8 +215,9 @@ import type {
 } from "./latexSourceEditPlan";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
 import { LiveIndex } from "./scientTeXLive";
-import { liveEnabled, rangeEnabled } from "./scientTeXSchedule";
+import { liveEnabled, rangeEnabled, traceLive } from "./scientTeXSchedule";
 import { attachDesktopRange, RangeStep } from "./scientTeXDesktop";
+import { projectRangeParagraph } from "./scientTeXProjection";
 import { Dialog, DialogPopup, DialogTitle, DialogDescription } from "~/components/ui/dialog";
 import { Button } from "~/components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
@@ -9079,6 +9080,10 @@ function LatexVisualEditorReady(
     const snapshot = currentSnapshot.current;
     const edits = sourceSteps.flatMap((step) => (step.edit ? [step.edit] : []));
     const nativeEdit = edits.length ? composeLatexSourceEdits(expected, edits) : null;
+    const fieldStep =
+      import.meta.env.DEV && sourceSteps[0] instanceof RangeStep ? sourceSteps[0] : null;
+    if (fieldStep && fieldStep.request.snapshot !== snapshot) return false;
+    if (fieldStep) traceLive("range-project", []);
     // History and whole-source edits already carry checked source patches.
     const items = edits.length
       ? undefined
@@ -9100,13 +9105,24 @@ function LatexVisualEditorReady(
         : pendingVisualContent(transaction.doc, transaction.before);
     // Counted from the accepted document, so its blocks are the projection's.
     const tracked = content ? latexEditsAfter(editRanges.current, [transaction]) : null;
+    const local =
+      fieldStep && nativeEdit && sourceSteps.length === 1 && snapshot.setupSource === expected
+        ? projectRangeParagraph(
+            projection.current,
+            nativeEdit,
+            transaction,
+            fieldStep.position,
+            fieldStep.fragment,
+          )
+        : null;
     const change =
       sourceSteps.length && edits.length
         ? nativeEdit && !nativeEdit.physical?.length
-          ? explicitSourceChange.current(
+          ? (local ??
+            explicitSourceChange.current(
               nativeEdit,
               withoutLatexPendingParagraphs(visualDocumentJson(transaction.doc), transaction.doc),
-            )
+            ))
           : null
         : content
           ? applyDocumentChange.current(
@@ -9139,13 +9155,14 @@ function LatexVisualEditorReady(
     }
     // Distinguish a conversion refusal from a valid edit the source owner cannot yet accept.
     if (!edit) transaction.setMeta("latexWriterRefused", true);
-    const fieldStep =
-      import.meta.env.DEV && sourceSteps[0] instanceof RangeStep ? sourceSteps[0] : null;
-    if (fieldStep && fieldStep.request.snapshot !== snapshot) return false;
+    if (fieldStep) traceLive("range-owner", [!!change, !!local]);
     const outcome = edit
       ? acceptSourceEdit(edit, snapshot, fieldStep?.request.expectedTarget)
       : null;
-    if (fieldStep) fieldStep.outcome = outcome;
+    if (fieldStep) {
+      traceLive("range-accepted", [!!outcome?.accepted]);
+      fieldStep.outcome = outcome;
+    }
     const supported = outcome?.accepted === true;
     if (outcome?.accepted && edit) {
       let history = sourceSteps[0]?.history;
@@ -9173,6 +9190,7 @@ function LatexVisualEditorReady(
         snapshot,
         nativeEdit?.physical?.[0]?.documentId,
       );
+      if (fieldStep) traceLive("range-adopted", []);
       checkpointSource(outcome.snapshot, snapshot.source);
       setUnsynced(false);
       setNotice(change?.materializedGenerator ? gt`The edited loop is now ordinary LaTeX.` : null);

@@ -20,7 +20,11 @@ import { traceLive } from "./scientTeXSchedule";
 // replays ordinary LatexSourceSteps against a different project revision.
 export class RangeStep extends LatexSourceStep {
   outcome: LatexVisualEditOutcome | null = null;
-  constructor(readonly request: LatexVisualEditRequest) {
+  constructor(
+    readonly request: LatexVisualEditRequest,
+    readonly position: number,
+    readonly fragment: LatexVisualDocument,
+  ) {
     super(0, 0, Slice.empty, { edit: request.edit, inverse: null });
   }
 }
@@ -73,7 +77,7 @@ export function attachDesktopRange(
     if (!block || block.source !== at.parent.textContent) return;
     const start = at.start();
     let first = true;
-    const range = createScientTeXRangeEditor(index, doc, read, (request) => {
+    const range = createScientTeXRangeEditor(index, doc, read, (request, fragment) => {
       const patch = request.edit.patches[0]!;
       const current = projection()?.blocks[position];
       const text = range?.preview(position);
@@ -106,7 +110,7 @@ export function attachDesktopRange(
       // One transaction goes through Visual's guard, history and file writer.
       const tr = view.state.tr;
       if (first) closeHistory(tr);
-      const step = new RangeStep(request);
+      const step = new RangeStep(request, position, fragment);
       tr.insertText(
         patch.replacement,
         start + patch.start - block.from,
@@ -114,7 +118,9 @@ export function attachDesktopRange(
       );
       const caret = start + patch.start - block.from + patch.replacement.length;
       tr.setSelection(TextSelection.create(tr.doc, caret));
+      traceLive("range-dispatch", [position]);
       view.dispatch(tr.step(step));
+      traceLive("range-return", [position]);
       if (step.outcome?.accepted) first = false;
       return step.outcome ?? stale;
     });

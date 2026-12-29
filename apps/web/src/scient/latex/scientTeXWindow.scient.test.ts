@@ -83,6 +83,12 @@ it("prioritizes a pending edit over full opens and speculative previews", () => 
     processVisualDocument({ kind: "project", source: "Root.", setupSource: "Root." }, vi.fn());
     projectInWorker("Typed.", vi.fn(), "edit");
     worker.dispatchEvent(new MessageEvent("message", { data: { ready: true } }));
+    // A ready worker can still be busy with an unrelated document.
+    const local = vi.fn();
+    prepareFragment("Local text.", local, "edit");
+    expect(local).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(0);
+    expect(local).toHaveBeenCalledWith(expect.objectContaining({ source: "Local text." }));
     for (const source of ["Typed.", "Root.", "Ahead."]) {
       const request = requests.at(-1)!;
       expect(request.input).toMatchObject({ source });

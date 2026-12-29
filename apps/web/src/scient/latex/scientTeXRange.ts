@@ -10,7 +10,10 @@ import { literalPatch, readFragment, reviseFragment, sameFields } from "./scient
 import type { LiveIndex } from "./scientTeXLive";
 import { mappedTarget, snapshotFiles, verifiedChange } from "./scientTeXMapping";
 
-type Writer = (request: LatexVisualEditRequest) => LatexVisualEditOutcome;
+type Writer = (
+  request: LatexVisualEditRequest,
+  fragment: LatexVisualDocument,
+) => LatexVisualEditOutcome;
 const refused = { accepted: false, reason: "Reopen this range in the full editor." } as const;
 
 // Experimental, single-root editing surface. An accepted literal change
@@ -102,20 +105,23 @@ export function createScientTeXRangeEditor(
       const fullEdit = { source: current.document.source, patches: [patch] };
       writing = true;
       try {
-        const result = write({
-          ...request,
-          snapshot: current.editorSnapshot,
-          edit: fullEdit,
-          expectedTarget: {
-            path,
-            revision,
-            occurrence,
-            documentId: owner.documentId,
-            editVersion: owner.editVersion,
-            start: target.start,
-            end: target.end,
+        const result = write(
+          {
+            ...request,
+            snapshot: current.editorSnapshot,
+            edit: fullEdit,
+            expectedTarget: {
+              path,
+              revision,
+              occurrence,
+              documentId: owner.documentId,
+              editVersion: owner.editVersion,
+              start: target.start,
+              end: target.end,
+            },
           },
-        });
+          parsed.doc,
+        );
         if (!result.accepted) return result;
         // A successful write must never be retried, even if the owner
         // advanced again before publishing its snapshot.

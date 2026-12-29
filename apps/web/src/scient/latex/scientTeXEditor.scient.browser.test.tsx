@@ -29,6 +29,7 @@ it.each([false, true])(
     localStorage.setItem("scient.live.range", native ? "on" : "off");
     localStorage.setItem("scient.live", "on");
     performance.clearMarks("live:delta");
+    performance.clearMarks("live:range-owner");
     let writes = 0;
     const project = (source: string) => {
       const files = new Map([
@@ -151,6 +152,11 @@ it.each([false, true])(
         expect(current.document.source).toBe(edited);
         expect(field()).toBeNull();
         expect(targets).toEqual([at, at + 1]);
+        const marks = performance.getEntriesByName("live:range-owner") as PerformanceMark[];
+        expect(marks.map((mark) => mark.detail)).toEqual([
+          [true, true],
+          [true, true],
+        ]);
         expect(editor.state.selection.head).toBe(pos + 2);
         expect(editor.commands.undo()).toBe(true);
         await expect.poll(() => current.document.source).toBe(initial);

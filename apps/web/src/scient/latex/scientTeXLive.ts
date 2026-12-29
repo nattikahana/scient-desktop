@@ -20,7 +20,7 @@ export class LiveIndex {
   private setup = "";
   private pending?: { next: string; edit: LatexSourceEdit } | undefined;
 
-  private currentReading(revision: string, project = this.installed) {
+  private currentReading(revision: string, project = this.installed, allowSave = false) {
     return (
       project &&
       revision === this.revision &&
@@ -34,7 +34,7 @@ export class LiveIndex {
           file &&
           !file.truncated &&
           file.contents === prior.contents &&
-          file.revision === prior.revision &&
+          (allowSave || file.revision === prior.revision) &&
           file.owner?.documentId === prior.documentId &&
           file.owner?.editVersion === prior.editVersion
         );
@@ -179,10 +179,23 @@ export class LiveIndex {
       base !== this.revision ||
       doc.source !== snapshot.source ||
       doc.source !== project.document.source ||
-      doc.generated ||
-      this.revision === snapshot.id
+      doc.generated
     )
       return null;
+    // A save may advance the disk revision without changing the editor
+    // snapshot. Rebind only the same content, owner and edit version.
+    if (this.revision === snapshot.id) {
+      if (this.installed?.editorSnapshot !== snapshot || !this.currentReading(base, project, true))
+        return null;
+      if (this.projection === doc) {
+        if (!this.currentReading(base, project) || !this.currentReading(base)) {
+          this.installed = project;
+          this.fileRevisions = snapshotFiles(project);
+          this.graph = undefined;
+        }
+        return null;
+      }
+    }
     // The installed file map can change in place. Both identities and graph edges
     // depend on the original owners and revisions.
     if ((this.pending || this.graph) && !this.currentReading(base)) {

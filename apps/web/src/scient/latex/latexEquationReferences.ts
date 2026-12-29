@@ -448,7 +448,8 @@ function equationReferences(
     return false;
   });
   const originalClean = latexWithoutComments(activeLatexSource(withoutDefinitions));
-  const setupEnd = latexDocumentBoundary(originalClean)?.from ?? originalClean.length;
+  const boundary = latexDocumentBoundary(originalClean);
+  const setupEnd = boundary?.from ?? originalClean.length;
   const numberingDepth = Number(
     [
       ...originalClean
@@ -462,7 +463,7 @@ function equationReferences(
       .replace(/\\setcounter\s*\{(?:secnumdepth|tocdepth)\}\s*\{-?\d+\}/gu, (command) =>
         " ".repeat(command.length),
       ) + originalClean.slice(setupEnd);
-  const begin = latexDocumentBoundary(clean)?.from ?? -1;
+  const begin = (clean === originalClean ? boundary : latexDocumentBoundary(clean))?.from ?? -1;
   const preamble = begin < 0 ? "" : clean.slice(0, begin);
   const documentClass = /\\documentclass\s*(?:\[[^\]]*\])?\s*\{([^{}]+)\}/u.exec(preamble)?.[1];
   const standardClass = !!documentClass && ["article", "book", "report"].includes(documentClass);

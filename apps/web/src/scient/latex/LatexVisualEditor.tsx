@@ -215,7 +215,7 @@ import type {
 } from "./latexSourceEditPlan";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
 import { LiveIndex } from "./scientTeXLive";
-import { liveEnabled, rangeEnabled, traceLive } from "./scientTeXSchedule";
+import { liveEnabled, rangeEnabled, scheduleLiveIndex, traceLive } from "./scientTeXSchedule";
 import { attachDesktopRange, RangeStep } from "./scientTeXDesktop";
 import { projectRangeParagraph } from "./scientTeXProjection";
 import { Dialog, DialogPopup, DialogTitle, DialogDescription } from "~/components/ui/dialog";
@@ -7711,6 +7711,10 @@ function LatexVisualEditorReady(
   );
   const currentSource = useRef(initial.source);
   const currentSnapshot = useRef(props.sourceSnapshot);
+  // The file revision that `currentSource` descends from. It moves only when
+  // the editor adopts a source, so a draft kept over an older source is never
+  // stamped with a newer file's revision.
+  const sourceRevision = useRef(props.fileRevision);
   const [compiler] = useState(() =>
     import.meta.env.DEV && liveEnabled() ? new LiveIndex() : null,
   );
@@ -7719,24 +7723,31 @@ function LatexVisualEditorReady(
     if (!compiler || document !== projection.current) return false;
     return compiler.canCompile(document, readProject(), currentSnapshot.current);
   });
+  const indexTask = useRef<ReturnType<typeof scheduleLiveIndex> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Schedule idle indexing of a committed source revision and cancel the browser callback on replacement.
   useEffect(() => {
     if (!compiler || props.projectIncomplete || !window.requestIdleCallback) return;
     const id = props.sourceSnapshot.id;
-    const install = (deadline: IdleDeadline) => {
+    const task = scheduleLiveIndex(() => {
       const project = readProject();
-      if (!project || currentSnapshot.current.id !== id || project.editorSnapshot.id !== id) return;
-      // Typing uses only the block directory. Full dependency discovery is
-      // available on demand for diagnostics, outside the editor's idle task.
-      if (deadline.timeRemaining() < 4) {
-        task = window.requestIdleCallback(install);
-        return;
-      }
-      compiler.install(projection.current, project);
+      if (
+        !project ||
+        sourceRevision.current !== props.fileRevision ||
+        currentSnapshot.current.id !== id ||
+        project.editorSnapshot.id !== id
+      )
+        return false;
+      const doc = projection.current;
+      if (doc.generated || doc.source !== project.document.source) return false;
+      compiler.install(doc, project);
+      return true;
+    });
+    indexTask.current = task;
+    return () => {
+      task.cancel();
+      indexTask.current = null;
     };
-    let task = window.requestIdleCallback(install);
-    return () => window.cancelIdleCallback(task);
-  }, [compiler, props.sourceSnapshot.id, props.projectIncomplete, readProject]);
+  }, [compiler, props.sourceSnapshot.id, props.projectIncomplete, props.fileRevision, readProject]);
   const ownedSnapshots = useRef(new Set([props.sourceSnapshot.id]));
   const sourceHistory = useRef(new WeakMap<ProseMirrorNode, LatexSourceHistory>());
   const acceptedProjectionRepair = useRef<{
@@ -7755,10 +7766,6 @@ function LatexVisualEditorReady(
   const readCompiledBibliography = useStableCallback(() => compiledBibliographySource.current);
   const readProjectIncomplete = useStableCallback(() => projectIncomplete.current);
   const readProjection = useStableCallback(() => projection.current);
-  // The file revision that `currentSource` descends from. It moves only when
-  // the editor adopts a source, so a draft kept over an older source is never
-  // stamped with a newer file's revision.
-  const sourceRevision = useRef(props.fileRevision);
   // Plugins live as long as the editor; they read the storage key here.
   const draftKeyRef = useRef(props.draftKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the draft storage key for editor plugins to read
@@ -8211,6 +8218,7 @@ function LatexVisualEditorReady(
     ) => {
       const previous = projection.current;
       projection.current = next;
+      if (previous !== next) indexTask.current?.wake();
       setSourceOnly(onlyProtectedBlocks(next));
       setDisplayedTitle(next.blocks.some((block) => block.node.attrs?.kind === "title"));
       const editor = editorRef.current;
@@ -10784,6 +10792,7 @@ function LatexVisualEditorReady(
       () => readProject() ?? null,
       rangeProjection,
       props.draftKey,
+      () => indexTask.current?.wake(),
     );
     rangeField.current = field;
     return () => {

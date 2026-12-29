@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { liveEnabled } from "./scientTeXSchedule";
+import { liveEnabled, scheduleLiveIndex } from "./scientTeXSchedule";
 import { LiveIndex } from "./scientTeXLive";
 import { assembleLatexProject } from "./latexProjectContext";
 import { createLatexEditorSourceSnapshot, type LatexSourceEdit } from "./latexSourceEditPlan";
@@ -15,6 +15,74 @@ it("requires an explicit development opt-in", () => {
     expect(liveEnabled()).toBe(true);
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it("retries a delayed project owner, coalesces wakes and cancels a pending retry", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", {
+    setTimeout,
+    clearTimeout,
+    requestIdleCallback: (run: IdleRequestCallback) =>
+      setTimeout(() => run({ didTimeout: false, timeRemaining: () => 8 }), 1),
+    cancelIdleCallback: clearTimeout,
+  });
+  try {
+    const install = vi
+      .fn()
+      .mockReturnValue(false)
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    const task = scheduleLiveIndex(install);
+    task.wake();
+    vi.runAllTimers();
+    expect(install).toHaveBeenCalledTimes(2);
+    task.wake();
+    vi.runAllTimers();
+    expect(install).toHaveBeenCalledTimes(8);
+    task.wake();
+    vi.advanceTimersByTime(1);
+    task.cancel();
+    vi.runAllTimers();
+    expect(install).toHaveBeenCalledTimes(9);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("refreshes a saved reading and a replaced projection only for the same editor owner", () => {
+  const root = "paper.tex";
+  const source = "\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}";
+  const owner = { documentId: "p", editVersion: 1 };
+  const file = { contents: source, revision: "before", truncated: false, owner };
+  const files = new Map([[root, file]]);
+  const { document, context } = assembleLatexProject(root, files, {
+    absent: { has: (p) => !files.has(p) },
+  });
+  const snapshot = createLatexEditorSourceSnapshot(document.source, source, context.setupSource);
+  const project = { document, files, editorSnapshot: snapshot };
+  const live = new LiveIndex();
+  const doc = projectLatexVisualDocument(source);
+  live.install(doc, project);
+  const entries = live.entries;
+  files.set(root, { ...file, revision: "saved" });
+  expect(live.canCompile(doc, project, snapshot)).toBe(false);
+  expect(live.install(doc, project)).toBeNull();
+  expect(live.entries).toBe(entries);
+  expect(live.canCompile(doc, project, snapshot)).toBe(true);
+  expect(live.install(doc, project)).toBeNull();
+  const replacement = projectLatexVisualDocument(source);
+  expect(live.install(replacement, project)).toBeTruthy();
+  expect(live.canCompile(doc, project, snapshot)).toBe(false);
+  expect(live.canCompile(replacement, project, snapshot)).toBe(true);
+  for (const changed of [
+    { ...owner, editVersion: 2 },
+    { ...owner, documentId: "q" },
+  ]) {
+    files.set(root, { ...file, owner: changed });
+    expect(live.install(replacement, project)).toBeNull();
+    expect(live.canCompile(replacement, project, snapshot)).toBe(false);
   }
 });
 

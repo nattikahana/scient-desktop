@@ -35,6 +35,7 @@ export function attachDesktopRange(
   read: () => VisualProjectSource | null,
   projection: () => LatexVisualDocument | null,
   recoveryKey: string,
+  requestIndex: () => void,
 ) {
   const root = view.dom;
   const workspace = root.closest<HTMLElement>(".scient-latex-visual-workspace");
@@ -121,7 +122,11 @@ export function attachDesktopRange(
       if (step.outcome?.accepted) first = false;
       return step.outcome ?? stale;
     });
-    if (!range) return;
+    if (!range) {
+      traceLive("range-index-unavailable", [position]);
+      requestIndex();
+      return;
+    }
     active = createScientTeXWindow(
       range,
       (_, result) => {

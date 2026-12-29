@@ -101,8 +101,15 @@ function applyOptions(store: LabelStore, options: string, proved: boolean): Labe
  * labels and the counters the document's language prints. A label Visual cannot prove is
  * drawn as its source; a standard label in an English document sets nothing.
  */
-let cached: [string, Record<string, string>] | null = null;
+let cached: {
+  source: string;
+  ordered: boolean;
+  key: string;
+  style: Record<string, string>;
+} | null = null;
 export function latexListLabelStyle(source: string, ordered = true): Record<string, string> {
+  // Selection and focus updates should not rescan the body to derive the cache key.
+  if (cached?.source === source && cached.ordered === ordered) return cached.style;
   const boundary = latexDocumentBoundary(source);
   const preambleEnd = boundary?.from ?? latexPreambleEnd(source);
   // The body counts once it names a label or a setter; otherwise typing there reads nothing.
@@ -117,7 +124,10 @@ export function latexListLabelStyle(source: string, ordered = true): Record<stri
       ? source
       : source.slice(0, preambleEnd);
   const key = `${ordered ? 1 : 0}${read}`;
-  if (cached?.[0] === key) return cached[1];
+  if (cached?.key === key) {
+    cached.source = source;
+    return cached.style;
+  }
   const preamble = latexWithoutComments(source.slice(0, preambleEnd));
   const language = latexDocumentLanguage(source.slice(0, preambleEnd));
   const counters =
@@ -192,6 +202,6 @@ export function latexListLabelStyle(source: string, ordered = true): Record<stri
       style[`--scient-latex-${kind}-label-${level}`] = content ?? cssString(`${fallback} `);
     }
   }
-  cached = [key, style];
+  cached = { source, ordered, key, style };
   return style;
 }

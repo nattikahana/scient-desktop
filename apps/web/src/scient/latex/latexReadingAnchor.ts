@@ -13,6 +13,7 @@ import {
   type PageGeometry,
 } from "./latexPagedGeometry";
 import { paperZoom } from "./latexNaturalMeasurement";
+import { rangeEnabled } from "./scientTeXSchedule";
 import { pagedSheetTop } from "./latexPagedSheets";
 import { afterLatexInputQuiet, latexInputQuietDelay } from "./latexInputPriority";
 
@@ -181,8 +182,14 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             inputLine = false;
           };
           let frame = 0;
+          let stopLayoutRead: (() => void) | undefined;
+          const cancelCorrection = () => {
+            stopLayoutRead?.();
+            stopLayoutRead = undefined;
+          };
           const scale = () => paperZoom(view);
           const capture = (above = false) => {
+            cancelCorrection();
             frame = 0;
             inputLine = false;
             declined = null;
@@ -224,6 +231,7 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             return anchor.element.isConnected ? anchor.element.getBoundingClientRect().top : null;
           };
           const correct = () => {
+            cancelCorrection();
             const scroll = scroller();
             if (!scroll || !anchor) return;
             if (anchor.edit && anchor.position !== null) {
@@ -270,6 +278,27 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             anchor.scrollTop = scroll.scrollTop;
             own = scroll.scrollTop;
           };
+          // Pagination has just changed the page DOM. While typing in chat,
+          // read the scale on initial resize delivery after layout, before
+          // paint. A new scroll or anchor supersedes the old correction.
+          const deferForChat = rangeEnabled();
+          const laidOut = () => {
+            if (
+              !deferForChat ||
+              inputLine ||
+              typeof ResizeObserver === "undefined" ||
+              !view.dom.ownerDocument.activeElement?.closest(".composer-tiptap")
+            ) {
+              correct();
+              return;
+            }
+            if (!anchor || frame || stopLayoutRead) return;
+            const held = anchor;
+            stopLayoutRead = observeResize(view.dom, () => {
+              cancelCorrection();
+              if (!disposed && held === anchor) correct();
+            });
+          };
           let correctionQueued = false;
           // One correction after the current task's changes, before any later
           // task or rendering update can see the reading line moved.
@@ -310,8 +339,10 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
               queueCorrection();
               return;
             }
+            cancelCorrection();
             cancelAnimationFrame(frame);
             frame = requestAnimationFrame(() => {
+              frame = 0;
               if (!inputLine) capture();
             });
           };
@@ -599,7 +630,7 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
           view.dom.addEventListener("beforeinput", anchorWriting);
           view.dom.addEventListener("scient-latex-math-preview", contentChanged);
           view.dom.addEventListener("load", contentChanged, true);
-          view.dom.addEventListener("scient-latex-layout", correct);
+          view.dom.addEventListener("scient-latex-layout", laidOut);
           view.dom.addEventListener(READING_LINE, readingLine);
           attach();
           sync();
@@ -649,7 +680,8 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
               view.dom.removeEventListener("beforeinput", anchorWriting);
               view.dom.removeEventListener("scient-latex-math-preview", contentChanged);
               view.dom.removeEventListener("load", contentChanged, true);
-              view.dom.removeEventListener("scient-latex-layout", correct);
+              cancelCorrection();
+              view.dom.removeEventListener("scient-latex-layout", laidOut);
               view.dom.removeEventListener(READING_LINE, readingLine);
               cancelAnimationFrame(frame);
               for (const stop of observed.values()) stop();

@@ -230,6 +230,42 @@ async function scrollEnded(scroll: HTMLElement) {
     .toBe(true);
 }
 
+it("coalesces pagination reads during chat and still corrects the line before paint", async () => {
+  const chat = document.createElement("input");
+  chat.className = "composer-tiptap";
+  document.body.append(chat);
+  const flags = ["scient.live", "scient.live.range"];
+  const previous = flags.map((key) => localStorage.getItem(key));
+  try {
+    for (const key of flags) localStorage.setItem(key, "on");
+    await using visual = await mount();
+    const at = await writeAt(visual, 22, 400);
+    chat.focus({ preventScroll: true });
+    const paper = visual.editor.view.dom;
+    const initial = at.top(at.start);
+    const bounds = vi.spyOn(paper, "getBoundingClientRect");
+    try {
+      paper.style.marginTop = "32px";
+      paper.dispatchEvent(new Event("scient-latex-layout"));
+      paper.dispatchEvent(new Event("scient-latex-layout"));
+      expect(bounds).not.toHaveBeenCalled();
+      await painted();
+      expect(bounds).toHaveBeenCalled();
+      expect(Math.abs(at.top(at.start) - initial)).toBeLessThanOrEqual(1);
+      expect(document.activeElement).toBe(chat);
+    } finally {
+      bounds.mockRestore();
+    }
+  } finally {
+    chat.remove();
+    flags.forEach((key, i) => {
+      const value = previous[i];
+      if (value == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    });
+  }
+});
+
 // Paragraphs and offsets are chosen in this fixture so that each edit changes glue on the
 // written line's page; the glue checks fail if a layout change stops it from doing so.
 describe("the line being written", () => {

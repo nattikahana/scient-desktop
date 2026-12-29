@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Temporary workspaces exercise the Node index directly.
+import { directoryLink } from "./directoryLink.testkit.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -243,7 +244,7 @@ describe("resolveLatexDocument", () => {
       "real/main.tex": String.raw`\documentclass{article}\input{chapter}`,
       "real/chapter.tex": "Chapter text.",
     });
-    await NodeFSP.symlink("real", NodePath.join(root, "alias"));
+    await directoryLink(NodePath.join(root, "real"), NodePath.join(root, "alias"));
 
     const result = await resolveSource(root, "alias/chapter.tex");
 

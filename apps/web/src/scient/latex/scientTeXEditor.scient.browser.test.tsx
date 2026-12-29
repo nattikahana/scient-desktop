@@ -11,6 +11,7 @@ import { assembleLatexProject } from "./latexProjectContext";
 import { planVisualProjectEdit } from "./latexProjectVisual";
 import { createLatexEditorSourceSnapshot, invertLatexSourcePatches } from "./latexSourceEditPlan";
 import { readMountedLatexVisualTestEditor, stubLatexReadingFonts } from "./latexVisualTestOwner";
+import { plainParagraphAtPoint } from "./scientTeXPagedInput";
 import { clearVisualDraft } from "./visualDrafts";
 import { clearTypingDraft } from "./visualTyping";
 import { readStoredRecovery } from "./visualRecovery";
@@ -111,9 +112,17 @@ it.each([false, true])(
       const field = () => container.querySelector<HTMLInputElement>(".scient-tex-range:enabled");
       const parked = container.querySelector<HTMLInputElement>(".scient-tex-range:disabled");
       if (native) {
-        // The page shifted between the pointer event and the caret hit test.
+        // Both identical paragraphs are eligible. A shift between pointer
+        // targeting and the caret hit test must never select the other copy.
         editor.view.focus();
-        const miss = editor.view.dom.firstElementChild!;
+        const first = editor.view.coordsAtPos(3);
+        expect(
+          plainParagraphAtPoint(editor.view, first.left, (first.top + first.bottom) / 2)?.index(0),
+        ).toBe(0);
+        expect(
+          plainParagraphAtPoint(editor.view, box.left, (box.top + box.bottom) / 2)?.index(0),
+        ).toBe(1);
+        const miss = editor.view.nodeDOM(0)!;
         const press = new MouseEvent("mousedown", {
           bubbles: true,
           cancelable: true,

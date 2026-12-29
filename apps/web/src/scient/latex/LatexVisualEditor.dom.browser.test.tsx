@@ -3,14 +3,14 @@ import "./scient-latex.css";
 import { fakeTimers, render as _fixtureRender, act } from "../../../test/render";
 import { waitForTestReceipt } from "../../../test/receipt";
 import type { Editor, NodeViewRenderer, NodeViewRendererProps } from "@tiptap/core";
-import type { LatexMathFieldHandle } from "./LatexMathField";
+import type { LatexMathFieldHandle } from "./scientTeX/LatexMathField";
 import { useImperativeHandle, useState, type ReactNode, type Ref } from "react";
 
 import { describe, expect, it, vi, type TestContext } from "vite-plus/test";
 
 // Test the actual ProseMirror transaction/save boundary. MathLive's native
 // shadow-DOM keyboard is checked in the running desktop, not simulated here.
-vi.mock("./LatexMathField", () => ({
+vi.mock("./scientTeX/LatexMathField", () => ({
   LatexMathField: ({ value, ref }: { value: string; ref: Ref<LatexMathFieldHandle> }) => {
     useImperativeHandle(ref, () => ({
       flush: () => true,
@@ -29,8 +29,8 @@ vi.mock("./LatexMathField", () => ({
 }));
 // These source-transaction cases use the interactive adapter above. Passive
 // math preparation and activation are exercised by the real browser cases.
-vi.mock("./mathReadingNodeView", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./mathReadingNodeView")>()),
+vi.mock("./scientTeX/formulaAdmission", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./scientTeX/formulaAdmission")>()),
   mathReadingNodeView: (props: NodeViewRendererProps, interactive: NodeViewRenderer) =>
     interactive(props),
 }));

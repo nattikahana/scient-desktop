@@ -1,4 +1,4 @@
-import { compileFormula } from "./scientTeX/formula";
+import { compileFormula } from "./formula";
 import type { MathPreviewContext, MathPreviewRequest } from "./mathReadingPreviewProtocol";
 
 const contexts = new Map<number, MathPreviewContext>();

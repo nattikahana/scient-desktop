@@ -1,3 +1,4 @@
+import { paintFormula } from "./mathReadingNodeView";
 import { useEffectEvent, useLayoutEffect, useRef } from "react";
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
@@ -11,7 +12,7 @@ import { LATEX_CANVAS_TEXT_MARKS } from "./latexTextFormatting";
 import { latexDirectionMark } from "./latexLanguage";
 import type { JSONContent } from "@tiptap/core";
 import { latexColorCss } from "./latexColorBoxes";
-import { installMathReadingPreview, mathReadingPreview } from "./mathReadingPreview";
+import { installMathReadingPreview } from "./mathReadingPreview";
 import { msg } from "gt-react";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 
@@ -31,7 +32,7 @@ export function appendLatexProsePreview(
   delete element.dataset.sourceFallback;
   const fragment = document.createDocumentFragment();
   const cancel: (() => void)[] = [];
-  const { content, macros, colors } = preview;
+  const { content, draw } = preview;
   let disposed = false;
   const append = (parent: globalThis.Node, node: JSONContent) => {
     if (node.type === "paragraph") {
@@ -57,16 +58,13 @@ export function appendLatexProsePreview(
     if (node.type === "latexInlineMath") {
       const formula = document.createElement("span");
       formula.className = "scient-latex-math-preview";
-      const tex = String(node.attrs?.tex ?? "");
-      formula.setAttribute("aria-label", tex);
       const content = installMathReadingPreview(formula).querySelector<HTMLElement>(
         "[data-math-preview-content]",
       )!;
       cancel.push(
-        mathReadingPreview(tex, false, macros, colors, (markup) => {
+        draw(node.attrs!.id, (markup) => {
           if (disposed) return;
-          if (markup === null) content.textContent = tex;
-          else content.innerHTML = markup;
+          paintFormula(formula, content, markup);
           content.dataset.mathPreviewReady = "true";
           formula.dispatchEvent(new CustomEvent("scient-latex-math-preview", { bubbles: true }));
         }),

@@ -11,7 +11,7 @@ import { useImperativeHandle, type Ref } from "react";
 
 import { describe, expect, it, vi, type TestContext } from "vite-plus/test";
 
-vi.mock("./LatexMathField", () => ({
+vi.mock("./scientTeX/LatexMathField", () => ({
   LatexMathField: ({ value, ref }: { value: string; ref: Ref<unknown> }) => {
     useImperativeHandle(ref, () => ({
       flush: () => true,

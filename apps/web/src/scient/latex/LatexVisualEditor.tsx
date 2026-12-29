@@ -1,3 +1,12 @@
+import { LatexMathEditingContext, type ActiveMathEditor } from "./scientTeX/FormulaNode";
+import {
+  equationCue,
+  formulaMenu,
+  LatexDisplayMath,
+  LatexInlineMath,
+  insertVisualMath,
+} from "./scientTeX/formulaNodes";
+import { useEditorEditable, caretBetweenObjects } from "./visualEditorSelection";
 import type { DocumentChange } from "./scientTeX/view";
 import { useDocumentOpening } from "./scientTeX/useDocumentOpening";
 import { useDocumentSession, completes } from "./scientTeX/useDocumentSession";
@@ -30,7 +39,6 @@ import type { PagedTableLayout } from "./latexPagedGeometry";
 import { resolvedLatexFontSize } from "./latexVisualLayout";
 import { useDocumentQuoteTarget } from "../annotations/documentQuoteTargets";
 import { latexQuote } from "../annotations/quoteFormat";
-import { copiedMathFieldSource, latexMathClipboardSource } from "./latexClipboard";
 import { LatexEnterSpaces } from "./latexEnterSpaces";
 import { LatexExamItemEnter } from "./latexExamItemKeys";
 import { catalogueFont } from "@scientfactory/scient-markdown/fonts";
@@ -67,12 +75,7 @@ import type { MarkdownCiteHandler } from "../markdownEditor/markdownCitation";
 import { randomUUID } from "~/lib/utils";
 import { LatexMathMenuItems, LATEX_CASES_TEMPLATE } from "./LatexMathMenuItems";
 import { LatexLongTableBand, type LongTableBand } from "./LatexLongTableBand";
-import {
-  activateLatexContext,
-  isLatexEditingMenuEvent,
-  latexContextRoot,
-  latexSelectEventOwner,
-} from "./latexContextEvents";
+import { isLatexEditingMenuEvent } from "./latexContextEvents";
 import type { JSONContent } from "@tiptap/core";
 import { type MatrixEnvironment } from "../math/input/matrix";
 import { customMathEdit } from "../keyboard/customMath";
@@ -164,7 +167,6 @@ import {
   type FocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -177,7 +179,7 @@ import { refreshProjectEntriesQuery } from "~/components/files/projectFilesQuery
 import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 
 import { EditorState, Plugin, NodeSelection, Selection, TextSelection } from "@tiptap/pm/state";
-import { Slice, type Node as ProseMirrorNode, type ResolvedPos } from "@tiptap/pm/model";
+import { Slice, type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { closeHistory, redoDepth, undoDepth } from "@tiptap/pm/history";
 import { LatexSourceStep, type LatexSourceHistory } from "./LatexSourceStep";
 import type {
@@ -193,8 +195,6 @@ import { rangeEnabled } from "./scientTeXSchedule";
 import { Dialog, DialogPopup, DialogTitle, DialogDescription } from "~/components/ui/dialog";
 import { Button } from "~/components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
-import { Switch } from "~/components/ui/switch";
-import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
 import { ChevronUp, CodeXml, XIcon } from "lucide-react";
 import type { EditorView } from "@tiptap/pm/view";
 import { LatexInsertMenu, LatexInsertMenuContent, type LatexInsertAction } from "./LatexInsertMenu";
@@ -299,13 +299,7 @@ import {
   removeLatexImageUpload,
 } from "./latexImageUploads";
 import { hasLatexGuidance, latexGuidancePlaceholders } from "./latexGuidance";
-import { LatexMathField, type LatexMathFieldHandle } from "./LatexMathField";
-import {
-  LATEX_OPEN_MATH,
-  mathReadingNodeView,
-  refreshMathReadingContext,
-  type MathReadingNodeOptions,
-} from "./mathReadingNodeView";
+import { LATEX_OPEN_MATH, refreshMathReadingContext } from "./scientTeX/formulaAdmission";
 import { LatexMathPalette } from "./LatexMathPalette";
 import { LatexMatrixDialog } from "./LatexMatrixDialog";
 import type { MathSymbol } from "./mathSymbols";
@@ -324,14 +318,6 @@ import {
 } from "./useLatexTableSelection";
 import { installLatexTableEditingGuides } from "./latexTableEditingGuides";
 import { latexDocumentObjectSelection } from "./latexDocumentObjectSelection";
-import {
-  captureLatexObjectDrag,
-  LatexWholeObjectSelection,
-  latexObjectSelectionAtPointer,
-  pointerInsideLatexObject,
-  setLatexObjectDragSelection,
-  selectionIncludingLatexObject,
-} from "./latexObjectSelection";
 import { afterEditorPaint } from "./afterEditorPaint";
 import { observeLatexWidth } from "./observeLatexWidth";
 import { createEditorBackgroundTask } from "./editorBackgroundTask";
@@ -358,14 +344,7 @@ import {
   handleLatexObjectClick,
   preserveLatexCaret,
 } from "./latexObjectCaret";
-import { compileEquation, labelEquation, toggleNumbering } from "./scientTeX/equation";
-import {
-  alignedMathBody,
-  isAlignedMath,
-  mathEnvironmentBody,
-  mathFieldSource,
-  mathPlacementAttributes,
-} from "./latexMathLayout";
+import { alignedMathBody } from "./latexMathLayout";
 import { LatexVisualRecoveryBar } from "./LatexVisualRecovery";
 import {
   canApplyRecovery,
@@ -392,7 +371,6 @@ import { LatexCitationControls } from "./LatexCitationControls";
 import { LatexCrossReferenceControl } from "./LatexCrossReferenceControl";
 import { LatexStatementToolbar } from "./LatexStatementToolbar";
 import { LatexStatementTitle } from "./LatexStatementTitle";
-import { mathStructureCommandReason, type MathArrayContext } from "./mathLiveSelection";
 import { LatexHeadingToolbar } from "./LatexHeadingToolbar";
 import { LatexHeadingNumberButton } from "./LatexHeadingNumberButton";
 import { changeLatexList, selectedLatexListType, type LatexListType } from "./latexListEditing";
@@ -434,7 +412,6 @@ import {
   clearLatexReferenceHighlight,
   navigateToFootnote,
 } from "./latexEquationReferences";
-import { positionEquationNumbers } from "./mathEquationNumbers";
 
 import {
   latexExamItemAttributes,
@@ -444,8 +421,6 @@ import {
 } from "./latexExamLists";
 import { latexCounterStepAttributes } from "./latexListCounters";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
-import { latexDisplayMathKind } from "./latexDisplayMathKinds";
-import { mathFieldKeptInside, narrowMathFieldEdit } from "./latexMathFieldEdit";
 import { latexPreambleEnd } from "./latexSourceSyntax";
 import { LatexTitleView } from "./LatexTitleView";
 import { LatexTableToolbar } from "./LatexTableToolbar";
@@ -460,7 +435,6 @@ import {
   LatexAuthoringContext,
   LatexDocumentAuthoring,
   editLatexObjectSource,
-  useLatexActionNotice,
 } from "./latexObjectAuthoring";
 import { insertLatexBlock, latexHrefNode } from "./latexInsertion";
 
@@ -725,98 +699,16 @@ const LatexSourceAttributes = Extension.create({
 /** The letter class's lines in a letter, drawn where they stand. */
 const LATEX_LETTER_LINES = new Set(["opening", "closing", "cc", "encl", "ps"]);
 
-function useEditorEditable(editor: Editor): boolean {
-  const subscribe = (changed: () => void) => {
-    editor.on("update", changed);
-    return () => {
-      editor.off("update", changed);
-    };
-  };
-  return useSyncExternalStore(
-    subscribe,
-    () => editor.isEditable,
-    () => false,
-  );
-}
-
-interface ActiveMathEditor {
-  id: string;
-  insert: (tex: string) => void;
-  changeType: (type: string) => void;
-  command: LatexMathFieldHandle["command"];
-  toggleTextFormat: LatexMathFieldHandle["toggleTextFormat"];
-  textFormatActive: LatexMathFieldHandle["textFormatActive"];
-  formattingAvailable: boolean;
-  flush: () => boolean;
-  dismiss: (keepDocumentSelection?: boolean) => void;
-  focus: () => void;
-  symbols: () => void;
-  undo: (redo: boolean) => void;
-}
 /**
  * An object that knows where the caret is inside it (a table knows its cell)
  * tells the footer, which otherwise sees only that the object is selected.
  */
 const LatexFooterPositionContext = createContext<(position: string | null) => void>(() => {});
-const LatexMathEditingContext = createContext<{
-  draftKey: string;
-  get: () => ActiveMathEditor | null;
-  activate: (controls: ActiveMathEditor) => void;
-  update: (controls: ActiveMathEditor) => void;
-  formatChanged: (id: string, state: string) => void;
-  setupSource: () => string;
-  deactivate: (id: string) => void;
-} | null>(null);
-
 function afterLocalEdit(doc: ProseMirrorNode, position: number): Selection {
   const at = Math.min(position, doc.content.size);
   const target = doc.nodeAt(at);
   const edge = doc.resolve(target?.isAtom && !target.isText ? at + target.nodeSize : at);
   return Selection.findFrom(edge, 1, true) ?? new GapCursor(edge);
-}
-
-/** The caret between two objects that meet at `edge`, where the document allows one. */
-function caretBetweenObjects(view: EditorView, edge: ResolvedPos): GapCursor | null {
-  const between = view.someProp("createSelectionBetween", (create) => create(view, edge, edge));
-  return between instanceof GapCursor ? between : null;
-}
-
-function insertVisualMath(
-  editor: Editor,
-  display: boolean,
-  tex = "",
-  pastedAttributes?: LatexVisualMathAttributes,
-): boolean {
-  if (!editor.isEditable) return false;
-  const type = display ? "latexDisplayMath" : "latexInlineMath";
-  return editor
-    .chain()
-    .focus()
-    .insertContent({
-      type,
-      attrs: pastedAttributes ?? { tex, wrapper: display ? "bracket" : "paren" },
-    })
-    .command(({ tr }) => {
-      const caret = tr.selection.from;
-      let nearestPosition = -1;
-      let nearestDistance = Infinity;
-      tr.doc.descendants((candidate, position) => {
-        if (
-          candidate.type.name !== type ||
-          candidate.attrs.sourceId != null ||
-          candidate.attrs.tex !== tex
-        )
-          return;
-        const distance = Math.abs(position + candidate.nodeSize - caret);
-        if (distance < nearestDistance) {
-          nearestPosition = position;
-          nearestDistance = distance;
-        }
-      });
-      if (nearestPosition >= 0) tr.setSelection(NodeSelection.create(tr.doc, nearestPosition));
-      return true;
-    })
-    .run();
 }
 
 /** Inserts a formula and opens its field in this task, so the next keys type into it. */
@@ -829,798 +721,6 @@ function insertOpenedMath(
   if (!insertVisualMath(editor, display, tex, attributes)) return false;
   withSelectedNodeView(editor, MATH_VIEW, (math) => math.dispatchEvent(new Event(LATEX_OPEN_MATH)));
   return true;
-}
-
-function LatexMathView({
-  node,
-  updateAttributes,
-  editor,
-  getPos,
-  selected,
-  decorations,
-}: NodeViewProps) {
-  const gt = useGT();
-  const messages = useMessages();
-  const mathSaveRefusal = gt`Not saved yet. Your input is kept here.`;
-  const activeMath = useContext(LatexMathEditingContext)!;
-  const selectedByDocument = decorations.some(
-    (decoration) => decoration.spec.latexDocumentSelected === true,
-  );
-  const controls = useRef<ActiveMathEditor | null>(null);
-  const display = node.type.name === "latexDisplayMath";
-  // A locked formula is drawn like any other but only Source can change it.
-  const editable = useEditorEditable(editor) && !node.attrs.lockedSource && !node.attrs.locked;
-  const mathField = useRef<LatexMathFieldHandle>(null);
-  const activationId = useId();
-  const mathRoot = useRef<HTMLDivElement>(null);
-  const equationRows = useLatexReferenceState(display ? editor : null, (current) => {
-    const position = getPos();
-    return current && typeof position === "number"
-      ? (latexEquationReferencesKey.getState(current.state)?.equations.get(position) ?? null)
-      : null;
-  });
-  const hasEquationNumbers = display && equationRows?.some((row) => row.display !== null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- positions equation number DOM nodes in the math root while display rows exist
-  useEffect(() => {
-    const root = mathRoot.current;
-    if (!root || !hasEquationNumbers || !equationRows) return;
-    return positionEquationNumbers(root, equationRows.length);
-  }, [hasEquationNumbers, equationRows]);
-  const mathBar = useRef<HTMLDivElement>(null);
-  const stopPointerSelection = useRef<(() => void) | null>(null);
-  const mathPointerId = useRef<number | null>(null);
-  const suppressSelectedActivation = useRef(false);
-  const attributes = {
-    tex: String(node.attrs.tex ?? ""),
-    environment: node.attrs.environment ? String(node.attrs.environment) : null,
-    wrapper: node.attrs.wrapper,
-    numbering: node.attrs.numbering,
-    numberingSource:
-      typeof node.attrs.numberingSource === "string" ? node.attrs.numberingSource : null,
-  } as const;
-  const [editing, setEditing] = useState(false);
-  const [dragOutside, setDragOutside] = useState(false);
-  const [paletteRequest, setPaletteRequest] = useState(0);
-  const [mathContext, setMathContext] = useState<MathArrayContext | null>(null);
-  const setShortcutHint = useLatexActionNotice();
-  const [sourceError, setSourceError] = useState<string | null>(null);
-  const documentSaveError = useContext(LatexDraftContext).saveError;
-  const displayedSourceError =
-    sourceError === mathSaveRefusal ? (documentSaveError ?? sourceError) : sourceError;
-  const commandContext = useContext(LatexCommandContext);
-  const completionContext = useRef(commandContext);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the command context for the math field to read
-  useLayoutEffect(() => {
-    completionContext.current = commandContext;
-  }, [commandContext]);
-
-  const dismiss = (keepDocumentSelection = false) => {
-    mathField.current?.clearSelection();
-    if (!keepDocumentSelection && !editor.isDestroyed && activeMath.get()?.id === activationId) {
-      const position = getPos();
-      const selection = editor.state.selection;
-      // Activation uses a node selection as the math field's edit anchor.
-      // Release only that anchor, never a range made by dragging out of math.
-      if (selection instanceof NodeSelection && selection.from === position)
-        preserveLatexCaret(editor.view);
-    }
-    setEditing(false);
-    setPaletteRequest(0);
-    activeMath.deactivate(activationId);
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for context-activate events on the latex context root DOM scope until unmount
-  useEffect(() => {
-    const deactivate = (event: Event) => {
-      if ((event as CustomEvent<string>).detail !== activationId) dismiss();
-    };
-    const scope = latexContextRoot(editor.view.dom);
-    scope.addEventListener("scient-latex-context-activate", deactivate);
-    return () => scope.removeEventListener("scient-latex-context-activate", deactivate);
-  }, [editor, activationId, dismiss]);
-
-  const focusOnOpen = useRef(false);
-  const activate = (focus = true) => {
-    if (!editable) return;
-    const position = getPos();
-    if (typeof position === "number" && editor.state.doc.nodeAt(position)) {
-      const selection = editor.state.selection;
-      if (!(selection instanceof NodeSelection && selection.from === position)) {
-        suppressSelectedActivation.current = true;
-        editor.view.dispatch(
-          editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, position)),
-        );
-      }
-    }
-    activateLatexContext(editor.view.dom, activationId);
-    setSourceError(null);
-    setEditing(true);
-    if (controls.current) activeMath.activate(controls.current);
-    if (!focus) return;
-    if (editing) mathField.current?.focus();
-    else focusOnOpen.current = true;
-  };
-
-  const activateRef = useRef(activate);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the activate callback for selection effects to call
-  useLayoutEffect(() => {
-    activateRef.current = activate;
-  });
-  // The field takes focus as the open state commits, not a frame later, when a key
-  // or an Escape may already have moved on.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the math field in the commit that opened it
-  useLayoutEffect(() => {
-    if (!focusOnOpen.current || !editing) return;
-    focusOnOpen.current = false;
-    mathField.current?.focus();
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for a math insert asking the new formula to open its field
-  useLayoutEffect(() => {
-    const element = mathRoot.current;
-    if (!element) return;
-    const open = () => flushSync(() => activateRef.current());
-    element.addEventListener(LATEX_OPEN_MATH, open);
-    return () => element.removeEventListener(LATEX_OPEN_MATH, open);
-  }, []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- activates the math field when the node becomes selected and editable
-  useEffect(() => {
-    if (suppressSelectedActivation.current) {
-      suppressSelectedActivation.current = false;
-      return;
-    }
-    // Pointer interaction already belongs to MathLive; never replay focus after
-    // it has placed the native caret or started a drag selection.
-    if (
-      !selected ||
-      !editable ||
-      editor.state.selection instanceof LatexWholeObjectSelection ||
-      mathRoot.current?.contains(document.activeElement)
-    )
-      return;
-    // The reading receiver already mounted this field. Let its verified
-    // focus event activate the toolbar once, after placement is possible.
-    // Keyboard entry and unstaged fields still need selection-driven focus.
-    const stage = mathRoot.current?.closest('[data-math-editor-staging="reading"]');
-    const receiver = stage?.ownerDocument.activeElement;
-    if (
-      stage?.querySelector("math-field") &&
-      receiver?.classList.contains("scient-latex-math-receiver") &&
-      receiver.parentElement?.parentElement === stage.parentElement
-    )
-      return;
-    activateRef.current();
-  }, [selected, editable, editor]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for outside pointer and focus events on the document while editing
-  useEffect(() => {
-    if (!editing) return;
-    const outside = (event: Event) => {
-      // Document focus is also used to extend a deliberate drag selection.
-      if (
-        event.type === "focusin" &&
-        (event.target === editor.view.dom ||
-          // During a delayed handoff the receiver is a sibling of the live
-          // field. Restoring its focus must not release this atom's anchor.
-          (event.target instanceof Element &&
-            event.target.matches(".scient-latex-math-receiver") &&
-            mathRoot.current
-              ?.closest('[data-math-editor-admission="pending"]')
-              ?.contains(event.target)) ||
-          mathPointerId.current !== null)
-      )
-        return;
-      const path = event.composedPath();
-      const completionOwner = latexSelectEventOwner(event);
-      if (
-        path.includes(mathRoot.current!) ||
-        path.includes(mathBar.current!) ||
-        (completionOwner && mathRoot.current?.contains(completionOwner)) ||
-        isLatexEditingMenuEvent(event, editor.view.dom)
-      )
-        return;
-      // MathLive mounts command suggestions on document.body, outside the node.
-      if (
-        path.some(
-          (target) => target instanceof Element && target.id === "mathlive-suggestion-popover",
-        )
-      )
-        return;
-      // Pointerdown can unmount the field before its native blur arrives.
-      // Publish while the field is connected, retaining refused input as a draft.
-      if (event.type === "pointerdown") mathField.current?.flush();
-      dismiss(
-        event instanceof PointerEvent &&
-          event.shiftKey &&
-          event.target instanceof Element &&
-          editor.view.dom.contains(event.target),
-      );
-    };
-    document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("focusin", outside, true);
-    return () => {
-      document.removeEventListener("pointerdown", outside, true);
-      document.removeEventListener("focusin", outside, true);
-    };
-  }, [editing, editor, dismiss]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases pointer selection and the active-math registration on unmount
-  useEffect(
-    () => () => {
-      stopPointerSelection.current?.();
-      activeMath.deactivate(activationId);
-    },
-    [activeMath, activationId],
-  );
-
-  const finish = (direction: -1 | 1 = 1, escape = false) => {
-    if (!mathField.current?.flush()) return;
-    mathField.current.clearSelection();
-    activeMath.deactivate(activationId);
-    setEditing(false);
-    setPaletteRequest(0);
-    const position = getPos();
-    if (position === undefined || editor.isDestroyed) return;
-    const current = editor.state.doc.nodeAt(position);
-    if (!current) return;
-    const boundary = direction > 0 ? position + current.nodeSize : position;
-    const transaction = editor.state.tr;
-    const adjacent =
-      direction > 0
-        ? transaction.doc.resolve(boundary).nodeAfter
-        : transaction.doc.resolve(boundary).nodeBefore;
-    const edge = transaction.doc.resolve(boundary);
-    // Escape adds no text and selects no object: an empty paragraph would
-    // consume the next undo, and the next key would replace a selected
-    // equation or remove a selected table. It leaves a caret between two
-    // objects where the document allows one, or at the nearest text.
-    const rest =
-      escape && display
-        ? (caretBetweenObjects(editor.view, edge) ??
-          Selection.findFrom(edge, direction, true) ??
-          Selection.findFrom(edge, direction > 0 ? -1 : 1, true))
-        : null;
-    const nextView =
-      display && direction > 0 && adjacent?.type.name === "latexRichPreview"
-        ? editor.view.nodeDOM(boundary)
-        : null;
-    if (rest) {
-      transaction.setSelection(rest);
-    } else if (
-      nextView instanceof HTMLElement &&
-      nextView.querySelector('[data-table-cell][contenteditable="true"]')
-    ) {
-      // An arrow onto a following table is navigation.
-      transaction.setSelection(NodeSelection.create(transaction.doc, boundary));
-    } else if (display && !adjacent?.isTextblock && editor.isEditable) {
-      const paragraph = editor.schema.nodes.paragraph!.create();
-      transaction.insert(boundary, paragraph);
-      transaction.setSelection(TextSelection.create(transaction.doc, boundary + 1));
-    } else {
-      transaction.setSelection(Selection.near(transaction.doc.resolve(boundary), direction));
-    }
-    editor.view.dispatch(transaction.scrollIntoView());
-    moveFocus(() => (editor.isDestroyed ? null : editor.view));
-  };
-
-  const releaseToDocumentSelection = () => {
-    activeMath.deactivate(activationId);
-    setEditing(false);
-    setPaletteRequest(0);
-  };
-  const extendOutside = (direction: -1 | 1) => {
-    const position = getPos();
-    if (position === undefined || editor.isDestroyed) return false;
-    const doc = editor.state.doc;
-    const current = doc.nodeAt(position);
-    if (!current) return false;
-    const end = position + current.nodeSize;
-    const anchor = direction > 0 ? position : end;
-    const head = direction > 0 ? end : position;
-    const nextSelection = selectionIncludingLatexObject(doc, position, anchor, head, direction);
-    suppressSelectedActivation.current = nextSelection instanceof NodeSelection;
-    mathField.current?.clearSelection();
-    editor.view.dispatch(editor.state.tr.setSelection(nextSelection));
-    releaseToDocumentSelection();
-    moveFocus(() => (editor.isDestroyed ? null : editor.view));
-    return true;
-  };
-
-  const startPointerSelection = (event: ReactPointerEvent<HTMLElement>) => {
-    if (
-      event.button !== 0 ||
-      !editable ||
-      !event.nativeEvent
-        .composedPath()
-        .some((target) => target instanceof Element && target.tagName === "MATH-FIELD")
-    )
-      return;
-    stopPointerSelection.current?.();
-    mathPointerId.current = event.pointerId;
-    let outside = false;
-    const move = (movement: PointerEvent) => {
-      const field = mathRoot.current?.querySelector("math-field");
-      const rect = field?.getBoundingClientRect();
-      if (!rect) return;
-      if (pointerInsideLatexObject(movement, rect)) {
-        setLatexObjectDragSelection(editor.view, null);
-        if (outside) {
-          outside = false;
-          setDragOutside(false);
-          // The math field still owns the original drag anchor. Restoring its
-          // focus lets its pointer handler derive the smaller selection again.
-          mathField.current?.focus();
-        }
-        return;
-      }
-      const position = getPos();
-      if (position === undefined || editor.isDestroyed) return;
-      const nextSelection = latexObjectSelectionAtPointer(editor.view, position, movement, rect);
-      if (!nextSelection) return;
-      suppressSelectedActivation.current = nextSelection instanceof NodeSelection;
-      if (!outside) {
-        outside = true;
-        setDragOutside(true);
-        mathField.current?.clearSelection();
-        editor.view.focus();
-      }
-      movement.preventDefault();
-      // Once the drag leaves the field, document selection owns the gesture;
-      // the field's selection handler must not repaint a partial formula over it.
-      movement.stopImmediatePropagation();
-      setLatexObjectDragSelection(editor.view, nextSelection);
-      editor.view.dispatch(editor.state.tr.setSelection(nextSelection).setMeta("pointer", true));
-    };
-    const stop = () => {
-      const endedOutside = outside;
-      stopPointerSelection.current = null;
-      mathPointerId.current = null;
-      if (endedOutside) {
-        mathField.current?.cancelPointerSelection();
-        mathField.current?.clearSelection();
-        setDragOutside(false);
-        releaseToDocumentSelection();
-        editor.view.focus();
-      }
-    };
-    const release = captureLatexObjectDrag(event, move, stop);
-    stopPointerSelection.current = () => {
-      release();
-      mathPointerId.current = null;
-      setDragOutside(false);
-    };
-  };
-
-  const changeType = (value: string) => {
-    if (!value.startsWith("inline-") && !editor.schema.nodes.latexDisplayMath) {
-      setShortcutHint(gt`Use inline math inside a table cell.`);
-      return;
-    }
-    if (attributes.numberingSource) {
-      setSourceError(
-        gt`Change the equation type in Source to keep its labels and numbering commands.`,
-      );
-      return;
-    }
-    if (!mathField.current?.flush()) return;
-    const position = getPos();
-    if (position === undefined) return;
-    const current = editor.state.doc.nodeAt(position);
-    if (!current) return;
-    const inline = value.startsWith("inline-");
-    const align = value === "aligned-equations";
-    if (align && isAlignedMath(String(current.attrs.tex ?? ""), attributes.environment)) return;
-    const nextAttributes = mathPlacementAttributes(
-      String(current.attrs.tex ?? ""),
-      attributes.environment,
-      value,
-    );
-    if (!nextAttributes) return;
-    if (inline === !display) {
-      updateAttributes(nextAttributes);
-      setSourceError(null);
-      return;
-    }
-    if (display) {
-      const inlineNode = editor.schema.nodes.latexInlineMath?.create(nextAttributes);
-      const paragraph = inlineNode ? editor.schema.nodes.paragraph?.create(null, inlineNode) : null;
-      if (paragraph) {
-        const transaction = editor.state.tr.replaceWith(
-          position,
-          position + node.nodeSize,
-          paragraph,
-        );
-        transaction.setSelection(NodeSelection.create(transaction.doc, position + 1));
-        editor.view.dispatch(transaction);
-      }
-      return;
-    }
-    const resolved = editor.state.doc.resolve(position);
-    if (resolved.parent.type.name !== "paragraph") {
-      setSourceError(gt`Move this formula into normal text before making it a separate equation.`);
-      return;
-    }
-    const displayNode = editor.schema.nodes.latexDisplayMath?.create(nextAttributes);
-    if (displayNode) {
-      const before = resolved.parent.cut(0, resolved.parentOffset);
-      const after = resolved.parent.cut(resolved.parentOffset + current.nodeSize);
-      const nodes = [
-        ...(before.content.size ? [before] : []),
-        displayNode,
-        ...(after.content.size ? [after] : []),
-      ];
-      const transaction = editor.state.tr.replaceWith(resolved.before(), resolved.after(), nodes);
-      transaction.setSelection(
-        NodeSelection.create(
-          transaction.doc,
-          resolved.before() + (before.content.size ? before.nodeSize : 0),
-        ),
-      );
-      editor.view.dispatch(transaction);
-    }
-  };
-
-  const openSymbols = () => {
-    setPaletteRequest((value) => value + 1);
-  };
-  const runMathShortcut = (id: string) => {
-    if (id === "math.palette") openSymbols();
-    else if (id === "math.inline" || id === "math.display")
-      changeType(id === "math.inline" ? "inline-paren" : "display-bracket");
-    else return false;
-    return true;
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this active-math editor record into the active-math registry
-  useLayoutEffect(() => {
-    const next: ActiveMathEditor = {
-      id: activationId,
-      insert: (tex) => {
-        mathField.current?.insert(tex);
-      },
-      changeType,
-      command: (command) => mathField.current?.command(command) ?? false,
-      toggleTextFormat: (format) => mathField.current?.toggleTextFormat(format) ?? false,
-      textFormatActive: (format) => mathField.current?.textFormatActive(format) ?? false,
-      formattingAvailable: true,
-      flush: () => mathField.current?.flush() ?? false,
-      dismiss,
-      focus: () => mathField.current?.focus(),
-      undo: (redo) => {
-        mathField.current?.command(redo ? "redo" : "undo");
-      },
-      symbols: openSymbols,
-    };
-    controls.current = next;
-    activeMath.update(next);
-  });
-
-  const { numbered, referenceLabel, numberingProtected } = compileEquation(attributes, display);
-  const structureRestriction =
-    attributes.numberingSource && referenceLabel === null
-      ? gt`Edit imported row numbering in Source to preserve its labels and tags.`
-      : null;
-  // Flush before deciding what to change. A pending keystroke can replace the equation.
-  const flushEquation = () => {
-    if (!mathField.current?.flush()) return null;
-    const position = getPos();
-    const current = position === undefined ? null : editor.state.doc.nodeAt(position);
-    if (!current || current.type !== node.type || current.attrs.lockedSource) return null;
-    return compileEquation({ ...current.attrs, tex: String(current.attrs.tex ?? "") }, true);
-  };
-  const changeNumbering = () => {
-    if (sourceError || numberingProtected) return;
-    const equation = flushEquation();
-    if (!equation) return;
-    const change = toggleNumbering(equation, completionContext.current.referenceSource?.() ?? "");
-    if (!change) return;
-    if (change.kind === "referenced") {
-      setShortcutHint(gt`The text refers to this equation. Remove those references first.`);
-    } else if (change.kind === "attributes") {
-      updateAttributes(change.attributes);
-      setSourceError(null);
-    } else changeType(change.type);
-  };
-  const changeReferenceLabel = (label: string) => {
-    if (sourceError || label === referenceLabel) return;
-    const equation = flushEquation();
-    const next = equation && labelEquation(equation, label);
-    if (next) updateAttributes(next);
-  };
-
-  const structureActions = mathContext
-    ? (
-        [
-          ["addRowAfter", gt`Add row below`],
-          ["removeRow", gt`Remove row`],
-          ["addColumnAfter", gt`Add column after`],
-          ["removeColumn", gt`Remove column`],
-        ] as const
-      ).map(([command, label]) => ({
-        command,
-        label,
-        reason: structureRestriction ?? mathStructureCommandReason(mathContext, command, messages),
-        run: () => {
-          if (!mathField.current?.command(command))
-            setShortcutHint(gt`Place the caret in the cell you want to change.`);
-        },
-      }))
-    : [];
-  const toolbarHost =
-    editing && editable
-      ? editor.view.dom
-          .closest(".scient-latex-visual-workspace")
-          ?.querySelector(".scient-latex-context-tools-slot")
-      : null;
-  const toolbar = toolbarHost
-    ? createPortal(
-        <div
-          ref={mathBar}
-          className="scient-latex-context-toolbar scient-latex-math-bar"
-          role="toolbar"
-          aria-label={gt`Math tools`}
-          data-context-name={display ? gt`Equation` : gt`Inline math`}
-          data-context-presentation="inline"
-          onClick={(event) => event.stopPropagation()}
-        >
-          {display && (
-            <>
-              <DockDivider />
-              <div className="flex h-6 shrink-0 items-center gap-1.5">
-                <label htmlFor={`${activationId}-numbering`}>
-                  <T>Numbered</T>
-                </label>
-                <ScientTooltip
-                  content={
-                    numberingProtected
-                      ? gt`Edit imported row numbering and tags in Source.`
-                      : numbered
-                        ? gt`Numbering is on. Click to turn it off.`
-                        : gt`Numbering is off. Click to turn it on.`
-                  }
-                >
-                  <Switch
-                    id={`${activationId}-numbering`}
-                    size="xs"
-                    data-latex-number-toggle=""
-                    aria-label={gt`Numbered`}
-                    checked={numbered}
-                    disabled={numberingProtected || Boolean(sourceError)}
-                    onMouseDown={(event) => {
-                      if (mathRoot.current?.contains(document.activeElement))
-                        event.preventDefault();
-                    }}
-                    onCheckedChange={changeNumbering}
-                  />
-                </ScientTooltip>
-              </div>
-            </>
-          )}
-          {display && numbered && referenceLabel !== null && (
-            <>
-              <DockDivider />
-              <LatexReferenceLabelControl
-                label={gt`Equation reference label`}
-                value={referenceLabel}
-                disabled={!editable || Boolean(sourceError)}
-                allowEmpty
-                commitOn="blur"
-                isAvailable={(value) =>
-                  !value ||
-                  value === referenceLabel ||
-                  !latexEquationReferencesKey.getState(editor.state)?.labels.has(value)
-                }
-                draftKey={`${activeMath.draftKey}:math:${getPos() ?? activationId}:label`}
-                onCommit={changeReferenceLabel}
-              />
-            </>
-          )}
-          {mathContext && (
-            <>
-              <DockDivider />
-              <DockMenu
-                commandScope="latex"
-                label={gt`Rows & columns`}
-                side="top"
-                icon={
-                  <span>
-                    <T>Rows &amp; columns</T>
-                  </span>
-                }
-              >
-                {structureActions.map(({ command, label, reason, run }) => (
-                  <DockCommandItem
-                    key={command}
-                    disabled={Boolean(reason)}
-                    title={reason ?? undefined}
-                    onClick={run}
-                  >
-                    {label}
-                  </DockCommandItem>
-                ))}
-              </DockMenu>
-            </>
-          )}
-          <LatexMathPalette
-            showTrigger={false}
-            openRequest={paletteRequest}
-            onOpenRequestHandled={(request) =>
-              setPaletteRequest((pending) => (pending === request ? 0 : pending))
-            }
-            sourceOpen={false}
-            onOpen={() => mathField.current?.focus()}
-            onInsert={(symbol) =>
-              symbol.action
-                ? mathField.current?.command(symbol.action)
-                : mathField.current?.insert(symbol.latex)
-            }
-            onReturnToMath={() => mathField.current?.focus()}
-          />
-          {sourceError ? (
-            <div className="scient-latex-math-bar-error" role="status">
-              {displayedSourceError}
-            </div>
-          ) : null}
-        </div>,
-        toolbarHost,
-      )
-    : null;
-  return (
-    <NodeViewWrapper
-      ref={mathRoot}
-      data-latex-context-root={activationId}
-      as={display ? "div" : "span"}
-      className={display ? "scient-latex-visual-display-math" : "scient-latex-visual-inline-math"}
-      contentEditable={false}
-      data-selected={selected || editing || undefined}
-      data-document-selected={
-        selectedByDocument || ((!editing || dragOutside) && selected) || undefined
-      }
-      data-empty={!attributes.tex.trim() || undefined}
-      data-equation-numbered={hasEquationNumbers || undefined}
-      onPointerDownCapture={startPointerSelection}
-      onClick={(event: MouseEvent<HTMLElement>) => {
-        // MathLive already placed the caret (or drag selection) at the clicked
-        // symbol. Only clicks in the surrounding whitespace need help focusing.
-        if (
-          event.nativeEvent
-            .composedPath()
-            .some((target) => target instanceof Element && target.tagName === "MATH-FIELD")
-        )
-          return;
-        if (display) {
-          const fieldBounds = mathRoot.current
-            ?.querySelector("math-field,.scient-latex-math-preview:not([hidden])")
-            ?.getBoundingClientRect();
-          if (fieldBounds && event.clientX > fieldBounds.right + 4) {
-            finish(1);
-            return;
-          }
-          if (fieldBounds && event.clientX < fieldBounds.left - 4) {
-            finish(-1);
-            return;
-          }
-        }
-        activate();
-      }}
-    >
-      <LatexMathField
-        ref={mathField}
-        draftKey={`${activeMath.draftKey}:math:${getPos() ?? activationId}`}
-        value={mathFieldSource(attributes.tex, attributes.environment)}
-        display={display}
-        editing={editable && editing && !dragOutside}
-        disabled={!editable}
-        structureDisabledReason={structureRestriction}
-        onContextChange={(next) =>
-          setMathContext((previous) =>
-            previous?.environment === next?.environment &&
-            previous?.row === next?.row &&
-            previous?.column === next?.column &&
-            previous?.rows === next?.rows &&
-            previous?.columns === next?.columns
-              ? previous
-              : next,
-          )
-        }
-        onFormattingChange={(state) => activeMath.formatChanged(activationId, state)}
-        formatCopiedMath={(tex) =>
-          copiedMathFieldSource(
-            attributes,
-            mathEnvironmentBody(tex, attributes.environment),
-            display,
-          )
-        }
-        parsePastedMath={(source) => {
-          const parsed = latexMathClipboardSource(source);
-          return parsed
-            ? mathFieldSource(parsed.attributes.tex, parsed.attributes.environment ?? null)
-            : null;
-        }}
-        onShortcutHint={setShortcutHint}
-        onShortcut={runMathShortcut}
-        onFocus={() => activate(false)}
-        onExit={finish}
-        onExtendOutside={extendOutside}
-        onUndo={(redo) => {
-          if (!mathField.current?.flush()) return false;
-          return redo ? editor.commands.redo() : editor.commands.undo();
-        }}
-        onRemoveEmpty={(direction) => {
-          if (!mathField.current?.isEmpty()) return false;
-          const position = getPos();
-          if (position === undefined || !editor.isEditable || editor.isDestroyed) return false;
-          const current = editor.state.doc.nodeAt(position);
-          if (!current || current.type !== node.type) return false;
-          const transaction = editor.state.tr.delete(position, position + current.nodeSize);
-          const boundary = Math.min(position, transaction.doc.content.size);
-          const caret =
-            Selection.findFrom(transaction.doc.resolve(boundary), direction, true) ??
-            Selection.findFrom(transaction.doc.resolve(boundary), -direction, true);
-          if (caret) transaction.setSelection(caret);
-          else {
-            transaction.insert(boundary, editor.schema.nodes.paragraph!.create());
-            transaction.setSelection(TextSelection.create(transaction.doc, boundary + 1));
-          }
-          editor.view.dispatch(transaction.scrollIntoView());
-          if (!editor.state.doc.eq(transaction.doc)) return false;
-          activeMath.deactivate(activationId);
-          moveFocus(() => (editor.isDestroyed ? null : editor.view));
-          return true;
-        }}
-        onChange={(tex, baseline, kept) => {
-          const published = mathEnvironmentBody(tex, attributes.environment);
-          // The field wraps an environment's body: what the user kept of the body.
-          const wrapper = latexDisplayMathKind(attributes.environment)?.field;
-          const keptBody =
-            kept === null || published === tex
-              ? kept
-              : wrapper
-                ? mathFieldKeptInside(kept, wrapper.opening, wrapper.closing, baseline, tex)
-                : null;
-          const position = getPos();
-          // A late publication from a view the document has since replaced
-          // must not write through its stale position.
-          const live = position === undefined ? null : editor.state.doc.nodeAt(position);
-          // Only the bytes the user changed are written; the rest keeps its authored spelling.
-          const body = narrowMathFieldEdit(
-            String((live?.type === node.type ? live : node).attrs.tex ?? ""),
-            mathEnvironmentBody(baseline, attributes.environment),
-            published,
-            keptBody,
-          );
-          if (body !== null && editor.isEditable && live?.type === node.type) {
-            if (body !== live.attrs.tex) updateAttributes({ tex: body });
-          }
-          const accepted = String(
-            (position === undefined ? node : editor.state.doc.nodeAt(position))?.attrs.tex ??
-              node.attrs.tex ??
-              "",
-          );
-          const saved = body !== null && accepted.trim() === body.trim();
-          setSourceError(saved ? null : mathSaveRefusal);
-          return {
-            accepted: saved,
-            value: mathFieldSource(accepted, attributes.environment),
-          };
-        }}
-      />
-      {hasEquationNumbers && equationRows && (
-        <span className="scient-latex-equation-numbers" contentEditable={false}>
-          {equationRows.map((row, index) => (
-            <span
-              // oxlint-disable-next-line react/no-array-index-key -- These are layout slots aligned to math rows, including repeated unnumbered rows.
-              key={index}
-              data-latex-equation-row={index}
-              aria-label={row.number ? gt`Equation ${{ number: row.number }}` : undefined}
-            >
-              {row.display ?? ""}
-            </span>
-          ))}
-        </span>
-      )}
-      {toolbar}
-    </NodeViewWrapper>
-  );
 }
 
 /** Sent by Insert › Footnote to the new note's view, which opens its text field. */
@@ -1915,9 +1015,7 @@ function LatexInlineCommandView({
               target.row === 0 &&
               target.position >= 0 &&
               target.position < current.state.doc.content.size
-                ? /^\s*([A-Za-z]+(?:\([a-zA-Z, ]{1,16}\))?)\s*:?=/.exec(
-                    String(current.state.doc.nodeAt(target.position)?.attrs.tex ?? ""),
-                  )?.[1]
+                ? equationCue(current, target.position)
                 : undefined,
             kind: target.kind,
             title: target.title,
@@ -5203,89 +4301,6 @@ function LatexRichPreviewView({
   );
 }
 
-function stopMathControlEvent({ event }: { event: Event }): boolean {
-  // A math-field is a custom element, so Tiptap's default INPUT/TEXTAREA check
-  // misses it. Let it own symbol selection, clipboard and keyboard interaction.
-  return event
-    .composedPath()
-    .some((target) => target instanceof Element && target.tagName === "MATH-FIELD");
-}
-
-function mathNodeView(
-  { readingContext, beginGesture }: MathReadingNodeOptions,
-  sourceFor: (node: ProseMirrorNode) => string,
-): NodeViewRenderer {
-  const interactive = ReactNodeViewRenderer(LatexMathView, { stopEvent: stopMathControlEvent });
-  return readingContext
-    ? (props) => mathReadingNodeView(props, interactive, readingContext, sourceFor, beginGesture)
-    : interactive;
-}
-
-const LatexInlineMath = Node.create<MathReadingNodeOptions>({
-  name: "latexInlineMath",
-  group: "inline",
-  inline: true,
-  marks: "",
-  atom: true,
-  selectable: true,
-  addOptions() {
-    return { readingContext: null };
-  },
-  addAttributes() {
-    return {
-      tex: { default: "" },
-      wrapper: { default: "paren" },
-      locked: { default: null, rendered: false },
-    };
-  },
-  parseHTML() {
-    return [{ tag: "span[data-latex-inline-math]" }];
-  },
-  renderHTML({ HTMLAttributes }) {
-    return ["span", { ...HTMLAttributes, "data-latex-inline-math": "" }];
-  },
-  addNodeView() {
-    return mathNodeView(this.options, (node) => String(node.attrs.tex ?? ""));
-  },
-});
-
-const LatexDisplayMath = Node.create<MathReadingNodeOptions>({
-  name: "latexDisplayMath",
-  group: "block",
-  atom: true,
-  selectable: true,
-  addOptions() {
-    return { readingContext: null };
-  },
-  addAttributes() {
-    return {
-      tex: { default: "" },
-      environment: { default: null },
-      wrapper: { default: "bracket" },
-      sourceId: { default: null, rendered: false },
-      numbering: { default: null, rendered: false },
-      numberingSource: { default: null, rendered: false },
-      lockedSource: { default: null, rendered: false },
-      groupLabel: { default: null, rendered: false },
-      locked: { default: null, rendered: false },
-    };
-  },
-  parseHTML() {
-    return [{ tag: "div[data-latex-display-math]" }];
-  },
-  renderHTML({ HTMLAttributes }) {
-    return ["div", { ...HTMLAttributes, "data-latex-display-math": "" }];
-  },
-  addNodeView() {
-    return mathNodeView(this.options, (node) =>
-      mathFieldSource(
-        String(node.attrs.tex ?? ""),
-        node.attrs.environment ? String(node.attrs.environment) : null,
-      ),
-    );
-  },
-});
-
 const LatexInlineCommand = Node.create({
   name: "latexInlineCommand",
   group: "inline",
@@ -8305,17 +7320,7 @@ function LatexVisualEditorReady(
   const mathMenu = useEditorState({
     editor,
     selector: ({ editor: current }) => {
-      const selection = current?.state.selection;
-      const math = selection instanceof NodeSelection ? selection.node : null;
-      return {
-        placement:
-          math?.type.name === "latexInlineMath"
-            ? ("inline-math" as const)
-            : math?.type.name === "latexDisplayMath"
-              ? ("equation" as const)
-              : ("" as const),
-        protected: Boolean(math?.attrs.numberingSource),
-      };
+      return formulaMenu(current);
     },
   });
 

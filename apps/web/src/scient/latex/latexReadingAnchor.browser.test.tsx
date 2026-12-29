@@ -17,8 +17,8 @@ const previews = vi.hoisted(() => ({
     for (const complete of this.held.splice(0)) complete();
   },
 }));
-vi.mock("./mathReadingPreview", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./mathReadingPreview")>();
+vi.mock("./scientTeX/mathReadingPreview", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./scientTeX/mathReadingPreview")>();
   return {
     ...actual,
     mathReadingPreview: (...args: Parameters<typeof actual.mathReadingPreview>) => {

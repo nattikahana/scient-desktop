@@ -520,7 +520,7 @@ it.each([
 });
 
 // SCIENT-FORK:START - the local-rendering tests exercise the private real-editor fixture.
-import { refreshMathReadingContext } from "./mathReadingNodeView";
+import { refreshMathReadingContext } from "./scientTeX/formulaAdmission";
 
 function localFixture() {
   const f = _createFixture();
@@ -531,6 +531,78 @@ function contentAt(f: _Fixture, index: number) {
   const preview = readers(f)[index]!.querySelector(".scient-latex-math-preview")!;
   return preview.shadowRoot!.querySelector<HTMLElement>("[data-math-preview-content]")!;
 }
+
+it("keeps the second twin's caret across reflow and reopens the exact edited fraction", async () => {
+  const body = String.raw`First $\frac{1}{2}$.
+
+Second $\frac{1}{2}$.`;
+  const edited = body.replace("Second $\\frac{1}{2}", "Second $\\frac{1}{278}");
+  let saved: string;
+  {
+    await using f = localFixture();
+    await mount(f, body);
+    const original = f.source;
+    const [first, second] = readers(f);
+    const id = second!.dataset.formulaId;
+    expect(id).toBeTruthy();
+    expect(first!.dataset.formulaId).not.toBe(id);
+    expect(second!.outerHTML).not.toContain("\\frac");
+    const preview = second!.querySelector(".scient-latex-math-preview")!;
+    expect(preview.getAttribute("aria-label")).toBe("1 over 2");
+    const digit = [...contentAt(f, 1).querySelectorAll("span")].find(
+      (n) => !n.children.length && n.textContent === "2",
+    )!;
+    const { rect, hit } = await denominator(f, digit);
+    await batch([
+      ...click(rect.left + rect.width * 0.8, rect.top + rect.height / 2),
+      ...press("7", "Digit7", 55, { text: "7" }),
+    ]);
+    expect(hit()).toBe(true);
+    await advanceAdmissionClock(600);
+    await vi.waitFor(() =>
+      expect(f.source).toBe(original.replace(body, edited.replace("278}", "27}"))),
+    );
+    const field = second!.querySelector<MathfieldElement>("math-field")!;
+    expect(field.closest("[data-formula-id]")?.getAttribute("data-formula-id")).toBe(id);
+    await rendered(f);
+    const selection = field.selection;
+    const before = field.getBoundingClientRect();
+    f.host.style.width = "780px";
+    await advanceAdmissionClock(600);
+    await rendered(f);
+    expect(field.hasFocus()).toBe(true);
+    expect(field.selection).toEqual(selection);
+    const after = field.getBoundingClientRect();
+    expect([after.left, after.width]).not.toEqual([before.left, before.width]);
+    await userEvent.keyboard("8");
+    await advanceAdmissionClock(600);
+    saved = original.replace(body, edited);
+    await vi.waitFor(() => expect(f.source).toBe(saved));
+    const ed = editor(f);
+    await act(() => ed.commands.undo());
+    await advanceAdmissionClock(600);
+    const grouped = f.source === original;
+    if (!grouped) {
+      expect(f.source).toBe(saved.replace("278}", "27}"));
+      await act(() => ed.commands.undo());
+      await advanceAdmissionClock(600);
+    }
+    expect(f.source).toBe(original);
+    await act(() => ed.commands.redo());
+    await advanceAdmissionClock(600);
+    if (!grouped) {
+      await act(() => ed.commands.redo());
+      await advanceAdmissionClock(600);
+    }
+    expect(f.source).toBe(saved);
+    saved = f.source;
+  }
+  await using reopened = localFixture();
+  await mountDocument(reopened, saved);
+  expect(reopened.source).toBe(saved);
+  expect(contentAt(reopened, 0).textContent).not.toContain("278");
+  expect(contentAt(reopened, 1).textContent).toContain("278");
+});
 
 it("carries the clicked denominator through translation during admission", async () => {
   await using f = localFixture();
@@ -579,10 +651,15 @@ it("keeps a staged composing receiver and the admitted field across unrelated re
 // SCIENT-FORK:END
 
 async function mount(_fixture: _Fixture, body: string, preamble = "") {
-  if (window.innerWidth !== 1400 || window.innerHeight !== 900) await page.viewport(1400, 900);
-  _fixture.publishSource(
+  await mountDocument(
+    _fixture,
     `\\documentclass{article}\n\\usepackage{amsmath}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}`,
   );
+}
+
+async function mountDocument(_fixture: _Fixture, saved: string) {
+  if (window.innerWidth !== 1400 || window.innerHeight !== 900) await page.viewport(1400, 900);
+  _fixture.publishSource(saved);
   clearVisualDraft(draftKey);
   _fixture.host = document.createElement("div");
   _fixture.host.style.cssText =

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { processVisualDocument } from "../visualProcessing";
-import { warmMathReadingPreview } from "../mathReadingPreview";
+import { warmMathReadingPreview } from "./mathReadingPreview";
 import { retainEquationDatabase } from "../equationCheckpoint";
 import { restoreHeldKeys } from "../visualRecovery";
 import { prepareVisualTypingRecovery, type JournalOffer } from "../visualTypingJournal";

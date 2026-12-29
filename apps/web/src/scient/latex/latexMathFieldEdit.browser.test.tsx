@@ -287,6 +287,29 @@ describe("an edit in the mounted math field", () => {
     });
   });
 
+  it("rejects a label change while the text still refers to that equation", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture0(fixture));
+    await mount(
+      fixture,
+      "See \\eqref{eq:keep}.\n\n\\begin{equation}x=1\\label{eq:keep}\\end{equation}",
+    );
+    const original = fixture.source;
+    await openField(fixture);
+    const label = fixture.host.querySelector<HTMLTextAreaElement>(
+      "[aria-label='Equation reference label']",
+    )!;
+    await userEvent.click(label);
+    await act(() => label.select());
+    await userEvent.keyboard("eq:changed");
+    await act(() => label.blur());
+    await advanceAdmissionClock(600);
+    expect(fixture.source).toBe(original);
+    await expect
+      .element(page.getByText("The text refers to this equation. Remove those references first."))
+      .toBeInTheDocument();
+  });
+
   it.each<[string, string, string, string?]>([
     // A label's own line goes with it: the blank line would not build.
     ["\n  \\label{eq:a}\n  c = d\n", "\n  c = d\n", "\\hyperref[eq:uno]{see it}% keep\n"],

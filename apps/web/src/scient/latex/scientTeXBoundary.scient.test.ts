@@ -43,6 +43,41 @@ it("keeps the paragraph renderer dependent only on the public display types", ()
     expect(isolated("scientTeXInput.ts", example), example).toBe(false);
 });
 
+it("limits formula presentation to the public view, DOM and UI controls", () => {
+  const allowed = new Set([
+    "./scientTeX/view",
+    "gt-react",
+    "~/scient/bidi/englishInterfaceMessages",
+    "./mathReadingAdmission.css",
+    "react",
+    "react-dom",
+    "@tiptap/react",
+    "~/components/ui/switch",
+    "./LatexReferenceLabelControl",
+    "../writing/dockChrome",
+    "~/scient/presentation/ScientTooltip",
+  ]);
+  for (const name of ["FormulaSurface.tsx", "mathReadingNodeView.ts"]) {
+    const text = read(name);
+    const { staticImports, dynamicImports, staticExports } = inspect(name, text);
+    expect(dynamicImports, name).toHaveLength(0);
+    expect(
+      staticExports.flatMap((e) => e.entries).some((e) => e.moduleRequest),
+      name,
+    ).toBe(false);
+    for (const { moduleRequest, entries } of staticImports) {
+      expect(allowed.has(moduleRequest.value), moduleRequest.value).toBe(true);
+      if (moduleRequest.value === "@tiptap/react")
+        expect(entries.map((e) => e.importName.name)).toEqual(["NodeViewWrapper"]);
+      if (moduleRequest.value === "./scientTeX/view")
+        expect(entries.every((e) => e.isType)).toBe(true);
+    }
+    expect(text, name).not.toMatch(
+      /\\\\[A-Za-z]+|\b(?:attrs|source|tex|raw|numberingSource|lockedSource|getSource|getValue|postMessage|require|NodeViewProps|NodeViewRendererProps)\b/u,
+    );
+  }
+});
+
 // Legacy code still shares source-bearing nodes. Ratchet direct dependencies
 // and reads per file until each of these consumers moves to the strict check.
 const legacy =

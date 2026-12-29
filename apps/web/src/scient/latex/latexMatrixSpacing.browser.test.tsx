@@ -6,7 +6,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 import type { MathfieldElement } from "mathlive";
 import { insertMatrix } from "../math/input/matrix";
-import { LatexMathField, type LatexMathFieldHandle } from "./LatexMathField";
+import { LatexMathField, type LatexMathFieldHandle } from "./scientTeX/LatexMathField";
 import "./scient-latex.css";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({

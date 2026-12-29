@@ -1,3 +1,4 @@
+import { mathReadingPreview } from "./mathReadingPreview";
 import type { JSONContent } from "@tiptap/core";
 import { compileScientTeX } from "../latexVisualDocument";
 import { visualSetup } from "./setup";
@@ -17,5 +18,24 @@ export function compilePreview(source: string, editor: boolean, rootSource: stri
       (node.content ?? []).every(supported));
   if (projection.rawBlocks || !content.every(supported)) return null;
   const { math, colors } = projection.setup ?? visualSetup(rootSource);
-  return { content, macros: math.macros, colors };
+  // Inline previews expose only an occurrence ID. Reuse the parser's tree
+  // without mutating any cached nodes or serializing the macro dictionary.
+  const fields = new Map<string, string>();
+  function project(node: JSONContent): JSONContent {
+    if (node.type === "latexInlineMath") {
+      const id = "inline-" + fields.size;
+      fields.set(id, String(node.attrs?.tex ?? ""));
+      return { type: node.type, attrs: { id }, ...(node.marks ? { marks: node.marks } : {}) };
+    }
+    return node.content ? { ...node, content: node.content.map(project) } : node;
+  }
+  return {
+    content: content.map(project),
+    draw(id: string, complete: (markup: string | null) => void) {
+      const value = fields.get(id);
+      return value === undefined
+        ? () => {}
+        : mathReadingPreview(value, false, math.macros, colors, complete);
+    },
+  };
 }

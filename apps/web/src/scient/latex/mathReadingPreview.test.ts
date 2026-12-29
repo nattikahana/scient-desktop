@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import type { MathPreviewRequest } from "./mathReadingPreviewProtocol";
+import type { MathPreviewRequest } from "./scientTeX/mathReadingPreviewProtocol";
 
 // These tests exercise worker ownership and cancellation, not formula layout.
 vi.mock("mathlive", () => ({
@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 it("distinguishes a worker failure from unsupported input and permits a fresh conversion", async () => {
-  const { mathReadingPreview } = await import("./mathReadingPreview");
+  const { mathReadingPreview } = await import("./scientTeX/mathReadingPreview");
   const failed = vi.fn();
   const recovered = vi.fn();
   const macros = {};
@@ -63,7 +63,7 @@ it("distinguishes a worker failure from unsupported input and permits a fresh co
 });
 
 it("resumes queued formulas immediately when the active formula loses its last subscriber", async () => {
-  const { mathReadingPreview } = await import("./mathReadingPreview");
+  const { mathReadingPreview } = await import("./scientTeX/mathReadingPreview");
   const obsolete = vi.fn();
   const current = vi.fn();
   const cancelFirst = mathReadingPreview("first", false, {}, undefined, obsolete);
@@ -90,7 +90,7 @@ it("resumes queued formulas immediately when the active formula loses its last s
 });
 
 it("does not remove a newer retry when a failed conversion's remaining view is canceled", async () => {
-  const { mathReadingPreview } = await import("./mathReadingPreview");
+  const { mathReadingPreview } = await import("./scientTeX/mathReadingPreview");
   const firstRetry = vi.fn();
   const secondRetry = vi.fn();
   const canceled = vi.fn();
@@ -119,7 +119,7 @@ it("does not remove a newer retry when a failed conversion's remaining view is c
 });
 
 it("bounds lookahead and gives each formula its own deadline after the previous reply", async () => {
-  const { mathReadingPreview } = await import("./mathReadingPreview");
+  const { mathReadingPreview } = await import("./scientTeX/mathReadingPreview");
   const replies = Array.from({ length: 12 }, () => vi.fn());
   replies.forEach((reply, i) =>
     mathReadingPreview(String(i), false, {}, undefined, reply, () => (i === 11 ? 2 : 0)),
@@ -150,7 +150,7 @@ it("bounds lookahead and gives each formula its own deadline after the previous 
 });
 
 it("keeps the worker and the remaining queue when a later sent formula is cancelled", async () => {
-  const { mathReadingPreview } = await import("./mathReadingPreview");
+  const { mathReadingPreview } = await import("./scientTeX/mathReadingPreview");
   const received: string[] = [];
   const send = (name: string) =>
     mathReadingPreview(name, false, {}, undefined, (value) => received.push(value!));
@@ -180,7 +180,7 @@ it("reprioritizes on scroll, shared subscriber cancellation and new visibility",
     },
   );
   const { observeMathReadingPriority } = await import("./mathReadingPriority");
-  const { mathReadingPreview } = await import("./mathReadingPreview");
+  const { mathReadingPreview } = await import("./scientTeX/mathReadingPreview");
   const elements = Array.from({ length: 48 }, () => ({}) as Element);
   const release = elements.map((element) => observeMathReadingPriority(element));
   const done = vi.fn();

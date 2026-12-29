@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { warmVisualProcessing } from "./visualProcessing";
-import { warmMathReadingPreview } from "./mathReadingPreview";
+import { warmMathReadingPreview } from "./scientTeX/mathReadingPreview";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { isLatexPreviewFile } from "~/components/files/filePreviewMode";
 import { useProjectFileQuery } from "~/components/files/projectFilesQueryState";

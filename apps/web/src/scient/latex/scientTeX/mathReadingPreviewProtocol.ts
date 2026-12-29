@@ -1,5 +1,5 @@
 import type { MacroDictionary } from "mathlive";
-import type { DocumentMathMacro } from "./latexDocumentMacros";
+import type { DocumentMathMacro } from "../latexDocumentMacros";
 
 export type MathPreviewContext = {
   macros: MacroDictionary;

@@ -38,3 +38,22 @@ export interface DocumentChange {
   readonly revision: string;
   readonly changed: readonly ChangedObject[] | "all";
 }
+
+/** The identifier follows one mounted occurrence across layout and local edits. */
+export interface FormulaReading {
+  readonly id: string;
+  readonly display: boolean;
+  readonly locked: boolean;
+  readonly empty: boolean;
+}
+
+export interface FormulaView extends FormulaReading {
+  readonly numbered: boolean;
+  readonly referenceLabel: string | null;
+  readonly actions: {
+    readonly toggleNumbering: boolean;
+    readonly editLabel: boolean;
+    readonly changeStructure: boolean;
+    readonly changePlacement: boolean;
+  };
+}

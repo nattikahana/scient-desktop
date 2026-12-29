@@ -1,15 +1,17 @@
-import { shortcutLetter } from "../keyboard/keys";
-import { LATEX_DRAG_DISTANCE } from "./latexObjectSelection";
-import { focusAdmittedMathField } from "./mathFieldAdmissionFocus";
-import { attachShortcutHost } from "../keyboard/host";
-import { getKeyboardPreferences, subscribeKeyboardPreferences } from "../keyboard/preferences";
-import { mathCommand } from "../math/input/catalog";
+import { installMathReadingPreview } from "../mathReadingPreview";
+import { paintFormula } from "../mathReadingNodeView";
+import { shortcutLetter } from "../../keyboard/keys";
+import { LATEX_DRAG_DISTANCE } from "../latexObjectSelection";
+import { focusAdmittedMathField } from "../mathFieldAdmissionFocus";
+import { attachShortcutHost } from "../../keyboard/host";
+import { getKeyboardPreferences, subscribeKeyboardPreferences } from "../../keyboard/preferences";
+import { mathCommand } from "../../math/input/catalog";
 import { MathfieldElement, type MacroDictionary } from "mathlive";
 import { readLocalApi } from "~/localApi";
 import { showContextMenuFallback } from "~/contextMenuFallback";
 import { toastManager } from "~/components/ui/toast";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { observeMathFieldReadiness } from "./mathFieldReadiness";
+import { observeMathFieldReadiness } from "../mathFieldReadiness";
 import {
   MATH_FORMATTING_ARGUMENTS,
   enterMathArgument,
@@ -19,7 +21,7 @@ import {
   mathTextFormattingSource,
   toggleMathTextFormat,
   type MathTextFormat,
-} from "./mathTextFormatting";
+} from "../mathTextFormatting";
 import {
   forwardRef,
   useContext,
@@ -30,47 +32,43 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
-import { LatexDraftContext, restoredLatexFieldDraft } from "./LatexTextField";
-import { afterEditorPaint } from "./afterEditorPaint";
-import { createEditorBackgroundTask } from "./editorBackgroundTask";
-import { scheduleMathFieldMount } from "./mathFieldMountQueue";
-import { observeMathReadingPriority } from "./mathReadingPriority";
-import { retainMathField } from "./mathFieldPool";
-import { captureMathField, restoreMathField, type MathFieldSnapshot } from "./mathFieldSnapshot";
-import { refreshMathFieldAccessibleLabel } from "./mathFieldAccessibility";
-import {
-  installMathReadingPreview,
-  mathReadingPreview,
-  mathReadingPreviewContextId,
-} from "./mathReadingPreview";
-import { createLatexFieldJournal } from "./latexFieldJournal";
+import { LatexDraftContext, restoredLatexFieldDraft } from "../LatexTextField";
+import { afterEditorPaint } from "../afterEditorPaint";
+import { createEditorBackgroundTask } from "../editorBackgroundTask";
+import { scheduleMathFieldMount } from "../mathFieldMountQueue";
+import { observeMathReadingPriority } from "../mathReadingPriority";
+import { retainMathField } from "../mathFieldPool";
+import { captureMathField, restoreMathField, type MathFieldSnapshot } from "../mathFieldSnapshot";
+import { refreshMathFieldAccessibleLabel } from "../mathFieldAccessibility";
+import { mathReadingPreview, mathReadingPreviewContextId } from "./mathReadingPreview";
+import { createLatexFieldJournal } from "../latexFieldJournal";
 import "mathlive/fonts.css";
-import { installMathEditingGuides } from "./mathEditingGuides";
-import { installMathMatrixSpacing } from "./mathMatrixSpacing";
-import { editableMathMacros, installMathMacroEditing, lockedMathMacros } from "./mathMacroEditing";
-import { mathSymbolMacros } from "./mathSymbolPresentation";
-import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
-import { LatexCommandContext } from "./LatexCompletionContext";
-import { latexColorCss } from "./latexColorBoxes";
-import { mathLiveFontDeclarations } from "./mathLiveFontDeclarations";
-import { installMathCommandCompletion } from "./mathLiveCommandCompletion";
-import { installLatexMathViewport } from "./latexMathViewport";
-import { installMathSelectionSession } from "./mathSelectionSession";
-import type { LatexKeptRuns } from "./latexEditRanges";
+import { installMathEditingGuides } from "../mathEditingGuides";
+import { installMathMatrixSpacing } from "../mathMatrixSpacing";
+import { editableMathMacros, installMathMacroEditing, lockedMathMacros } from "../mathMacroEditing";
+import { mathSymbolMacros } from "../mathSymbolPresentation";
+import { LatexDocumentMathContext } from "../LatexDocumentMathContext";
+import { LatexCommandContext } from "../LatexCompletionContext";
+import { latexColorCss } from "../latexColorBoxes";
+import { mathLiveFontDeclarations } from "../mathLiveFontDeclarations";
+import { installMathCommandCompletion } from "../mathLiveCommandCompletion";
+import { installLatexMathViewport } from "../latexMathViewport";
+import { installMathSelectionSession } from "../mathSelectionSession";
+import type { LatexKeptRuns } from "../latexEditRanges";
 import {
   latexMathTokenKeys,
   mathFieldKeptAfter,
   mathFieldKeptFrom,
   type MathFieldInput,
   type MathFieldKept,
-} from "./latexMathFieldEdit";
-import { mathFieldTopIsDisplay, mathInputPlace } from "./mathFieldInputPlace";
+} from "../latexMathFieldEdit";
+import { mathFieldTopIsDisplay, mathInputPlace } from "../mathFieldInputPlace";
 import {
   latexSelectionCommand,
   runLatexSelectionCommand,
   readLatexSelection,
   retainLatexSelection,
-} from "./latexSelectionSession";
+} from "../latexSelectionSession";
 import {
   createMathSelectionGeometry,
   applyMathSelection,
@@ -104,7 +102,7 @@ import {
   type MathRectangleSelection,
   type MathSelectionGeometry,
   type MathSelectionPoint,
-} from "./mathLiveSelection";
+} from "../mathLiveSelection";
 import { msg } from "gt-react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
@@ -1634,8 +1632,7 @@ export const LatexMathField = forwardRef<
             const reading = installMathReadingPreview(preview.current).querySelector<HTMLElement>(
               "[data-math-preview-content]",
             )!;
-            if (markup === null) reading.textContent = currentConfiguration.current.value;
-            else reading.innerHTML = markup;
+            paintFormula(preview.current, reading, markup);
             previewPending = false;
             preview.current.dataset.mathPreviewReady = "true";
             container.dispatchEvent(
@@ -1809,7 +1806,11 @@ export const LatexMathField = forwardRef<
   }, [disabled, value, reportDraft, draftId, fieldSource]);
   return (
     <span ref={host} className="scient-latex-mathfield" contentEditable={false}>
-      <span ref={preview} className="scient-latex-math-preview" aria-label={value} />
+      <span
+        ref={preview}
+        className="scient-latex-math-preview"
+        aria-label={display ? m(msg("Display equation")) : m(msg("Inline equation"))}
+      />
     </span>
   );
 });

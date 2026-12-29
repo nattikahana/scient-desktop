@@ -2,7 +2,7 @@ import { convertLatexToMarkup } from "mathlive/ssr";
 import { mathLiveFontDeclarations } from "../mathLiveFontDeclarations";
 import { mathTextFormattingInput } from "../mathTextFormatting";
 import { latexColorCss } from "../latexColorBoxes";
-import type { MathPreviewContext } from "../mathReadingPreviewProtocol";
+import type { MathPreviewContext } from "./mathReadingPreviewProtocol";
 
 // Worker-only backend. Keep the static typesetter out of the main editor bundle.
 export function compileFormula(

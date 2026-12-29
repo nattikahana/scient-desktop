@@ -4,7 +4,7 @@ import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
 import type { MathfieldElement } from "mathlive";
-import { LatexMathField } from "./LatexMathField";
+import { LatexMathField } from "./scientTeX/LatexMathField";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
 

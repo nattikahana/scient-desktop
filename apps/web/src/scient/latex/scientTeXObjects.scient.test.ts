@@ -1,3 +1,4 @@
+import { formulaView } from "./scientTeX/formulaBinding";
 import { expect, it } from "vite-plus/test";
 import { applyLatexVisualDocumentChange, compileScientTeX } from "./latexVisualDocument";
 import { compileEquation, labelEquation, toggleNumbering } from "./scientTeX/equation";
@@ -83,4 +84,36 @@ it("applies live graphic width and preserves table note spelling outside the pre
   });
   expect(compileGraphic("2in", options).width).toBe("2in");
   expect(lockedCellPreview("value\\tnote{a}")).toBe("value\\textsuperscript{a}");
+});
+
+it("exposes only occurrence IDs, display facts and supported actions for formulas", () => {
+  const tex = "\\frac{1}{2}";
+  const view = formulaView("second", {
+    type: { name: "latexDisplayMath" },
+    attrs: {
+      tex,
+      environment: "equation",
+      lockedSource: "private",
+      numberingSource: "private",
+    },
+  });
+  expect(view).toEqual({
+    id: "second",
+    display: true,
+    locked: true,
+    empty: false,
+    numbered: true,
+    referenceLabel: null,
+    actions: {
+      changeStructure: false,
+      changePlacement: false,
+      editLabel: false,
+      toggleNumbering: false,
+    },
+  });
+  const preview = compilePreview("$" + tex + "$ and $" + tex + "$", false)!;
+  const fields = preview.content[0]!.content!.filter((item) => item.type === "latexInlineMath");
+  expect(fields).toHaveLength(2);
+  expect(fields[0]!.attrs!.id).not.toEqual(fields[1]!.attrs!.id);
+  expect(JSON.stringify(preview)).not.toContain("frac");
 });

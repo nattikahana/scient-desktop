@@ -8,6 +8,31 @@ import type { ScientTeXRangeEditor } from "./scientTeXRange";
 import { attachScientTeXInput } from "./scientTeXInput";
 import type { createScientTeXWindow } from "./scientTeXWindow";
 
+export function plainParagraphAtPoint(view: EditorView, left: number, top: number) {
+  const root = view.dom;
+  const paragraph = root.ownerDocument.elementFromPoint(left, top)?.closest("p");
+  if (
+    !paragraph ||
+    paragraph.parentElement !== root ||
+    root.hasAttribute("data-latex-loading") ||
+    !latexPagedKey.getState(view.state)?.plan
+  )
+    return null;
+  const position = pagedPositionAtPoint(view, left, top);
+  if (position === null) return null;
+  const at = view.state.doc.resolve(position);
+  if (
+    at.depth !== 1 ||
+    at.parent.type.name !== "paragraph" ||
+    view.nodeDOM(at.before(1)) !== paragraph ||
+    at.parent.childCount !== 1 ||
+    !at.parent.firstChild?.isText ||
+    at.parent.firstChild.marks.length
+  )
+    return null;
+  return at;
+}
+
 // An experiment over an existing, read-only Visual layout. Never translate
 // positions from partial loading, a replacement document or nested content.
 export function attachPagedRange(
@@ -37,22 +62,8 @@ export function attachPagedRange(
 
   function activate(left: number, top: number) {
     if (!current()) return false;
-    const hit = root.ownerDocument.elementFromPoint(left, top);
-    const paragraph = hit?.closest("p");
-    if (!paragraph || paragraph.parentElement !== root) return false;
-    const position = pagedPositionAtPoint(view, left, top);
-    if (position === null) return false;
-    const at = doc.resolve(position);
-    if (
-      at.depth !== 1 ||
-      at.parent.type.name !== "paragraph" ||
-      view.nodeDOM(at.before(1)) !== paragraph ||
-      at.parent.childCount !== 1 ||
-      !at.parent.firstChild?.isText ||
-      at.parent.firstChild.marks.length ||
-      editor.preview(at.index(0)) !== at.parent.textContent
-    )
-      return false;
+    const at = plainParagraphAtPoint(view, left, top);
+    if (!at || editor.preview(at.index(0)) !== at.parent.textContent) return false;
     return host.activate(at.index(0), 0, at.parentOffset);
   }
 

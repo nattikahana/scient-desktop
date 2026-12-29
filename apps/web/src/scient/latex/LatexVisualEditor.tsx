@@ -215,7 +215,8 @@ import type {
 } from "./latexSourceEditPlan";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
 import { LiveIndex } from "./scientTeXLive";
-import { liveEnabled } from "./scientTeXSchedule";
+import { liveEnabled, rangeEnabled } from "./scientTeXSchedule";
+import { attachDesktopRange, RangeStep } from "./scientTeXDesktop";
 import { Dialog, DialogPopup, DialogTitle, DialogDescription } from "~/components/ui/dialog";
 import { Button } from "~/components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
@@ -8263,6 +8264,7 @@ function LatexVisualEditorReady(
     (
       edit: LatexSourceEdit,
       requestedSnapshot?: LatexEditorSourceSnapshot,
+      expectedTarget?: LatexVisualEditRequest["expectedTarget"],
     ): LatexVisualEditOutcome => {
       const snapshot = requestedSnapshot ?? currentSnapshot.current;
       if (
@@ -8274,25 +8276,27 @@ function LatexVisualEditorReady(
           accepted: false,
           reason: gt`The source snapshot is no longer current.`,
         };
-      const project = compiler && readProject();
+      const project = expectedTarget ? null : compiler && readProject();
       const target = project && compiler?.target(project, edit);
       const physicalTarget = target?.origin.physical;
       const outcome = onEdit.current({
         snapshot,
         edit,
-        ...(target && physicalTarget?.owner && physicalTarget.occurrence !== undefined
-          ? {
-              expectedTarget: {
-                path: physicalTarget.path,
-                revision: physicalTarget.revision,
-                documentId: physicalTarget.owner.documentId,
-                editVersion: physicalTarget.owner.editVersion,
-                occurrence: physicalTarget.occurrence,
-                start: target.start,
-                end: target.end,
-              },
-            }
-          : {}),
+        ...(expectedTarget
+          ? { expectedTarget }
+          : target && physicalTarget?.owner && physicalTarget.occurrence !== undefined
+            ? {
+                expectedTarget: {
+                  path: physicalTarget.path,
+                  revision: physicalTarget.revision,
+                  documentId: physicalTarget.owner.documentId,
+                  editVersion: physicalTarget.owner.editVersion,
+                  occurrence: physicalTarget.occurrence,
+                  start: target.start,
+                  end: target.end,
+                },
+              }
+            : {}),
         ...(quietAdmission.current ? { quiet: true } : {}),
       });
       if (outcome.accepted) {
@@ -9135,7 +9139,13 @@ function LatexVisualEditorReady(
     }
     // Distinguish a conversion refusal from a valid edit the source owner cannot yet accept.
     if (!edit) transaction.setMeta("latexWriterRefused", true);
-    const outcome = edit ? acceptSourceEdit(edit, snapshot) : null;
+    const fieldStep =
+      import.meta.env.DEV && sourceSteps[0] instanceof RangeStep ? sourceSteps[0] : null;
+    if (fieldStep && fieldStep.request.snapshot !== snapshot) return false;
+    const outcome = edit
+      ? acceptSourceEdit(edit, snapshot, fieldStep?.request.expectedTarget)
+      : null;
+    if (fieldStep) fieldStep.outcome = outcome;
     const supported = outcome?.accepted === true;
     if (outcome?.accepted && edit) {
       let history = sourceSteps[0]?.history;
@@ -10734,6 +10744,36 @@ function LatexVisualEditorReady(
     };
   }, [editor]);
   const registerBackgroundCommit = props.registerBackgroundCommit;
+  const rangeField = useRef<ReturnType<typeof attachDesktopRange>>(null);
+  const rangeProjection = useStableCallback(() =>
+    editBlocked.current ||
+    deferredSource.current ||
+    pendingTyping.current ||
+    pendingSourceEdit.current ||
+    pendingFields.current.size ||
+    activeMath.get() ||
+    props.projectIncomplete ||
+    !props.canEditRoot
+      ? null
+      : projection.current,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind the optional native input to the mounted editor DOM
+  useLayoutEffect(() => {
+    if (!import.meta.env.DEV || !compiler || !editor || !rangeEnabled()) return;
+    const field = attachDesktopRange(
+      editor.view,
+      compiler,
+      () => readProject() ?? null,
+      rangeProjection,
+      props.draftKey,
+    );
+    rangeField.current = field;
+    return () => {
+      rangeField.current = null;
+      field?.dispose();
+    };
+  }, [compiler, editor, props.draftKey, readProject, rangeProjection]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register both ways of publishing pending editor input until unmount
   useLayoutEffect(() => {
     const composing = () => {
@@ -10747,9 +10787,13 @@ function LatexVisualEditorReady(
     };
     const flushCells = () => flushPendingCells(editor?.view.dom);
     const state = (): LatexInputState =>
-      composing() ? "composing" : pendingFields.current.size > 0 ? "unconverted" : "clean";
+      composing()
+        ? "composing"
+        : pendingFields.current.size > 0 || rangeField.current?.dirty
+          ? "unconverted"
+          : "clean";
     registerFinishEditing?.((reason) => {
-      if (composing()) return false;
+      if (composing() || rangeField.current?.flush() === false) return false;
       flushCells();
       // Save and the following build can both finish input. Blurring prose
       // schedules a selection clear that swallows the next key after Save.
@@ -10789,6 +10833,7 @@ function LatexVisualEditorReady(
       inspect: state,
       commit: () => {
         if (composing()) return "composing";
+        if (rangeField.current?.flush() === false) return "unconverted";
         flushCells();
         activeMath.get()?.flush();
         flushTyping();

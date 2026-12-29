@@ -6,6 +6,14 @@ export function liveEnabled() {
   }
 }
 
+export function rangeEnabled() {
+  try {
+    return liveEnabled() && localStorage.getItem("scient.live.range") === "on";
+  } catch {
+    return false;
+  }
+}
+
 export function traceLive(kind: string, detail: (number | string | boolean)[]) {
   if (!import.meta.env.DEV) return;
   const name = "live:" + kind;

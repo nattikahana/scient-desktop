@@ -31,6 +31,38 @@ it("publishes short edits during startup without waiting for a worker or blockin
   }
 });
 
+it("flushes a queued burst exactly once and leaves no late work after discard or teardown", () => {
+  const f = rangeFixture("Twin.");
+  const { jobs, project } = delayed();
+  let queued: (() => void) | undefined;
+  const publication = {
+    schedule(task: () => void) {
+      queued = task;
+    },
+    cancel() {
+      queued = undefined;
+    },
+  };
+  const view = createScientTeXWindow(f, vi.fn(), project, undefined, publication);
+  const field = view.open(0)!;
+  field.input("Twina.");
+  field.input("Twinab.");
+  expect(view.dirty).toBe(true);
+  expect(jobs).toHaveLength(0);
+  expect(view.flush()).toBe(true);
+  expect(queued).toBeUndefined();
+  expect(f.preview(0)).toBe("Twinab.");
+  field.input("Rejected!");
+  expect(view.revert()).toBe(true);
+  expect(queued).toBeUndefined();
+  expect(field.value).toBe("Twinab.");
+  field.input("Another.");
+  queued?.();
+  view.dispose();
+  jobs[0]!.deliver();
+  expect(f.writes).toHaveLength(1);
+});
+
 it("prioritizes a pending edit over full opens and speculative previews", () => {
   const requests: VisualProcessingRequest[] = [];
   class TestWorker extends EventTarget {

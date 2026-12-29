@@ -1,4 +1,5 @@
 import { randomUUID } from "~/lib/utils";
+import type { createEditorBackgroundTask } from "./editorBackgroundTask";
 import { latexOwnedSourcePatch, type LatexVisualEditOutcome } from "./latexSourceEditPlan";
 import { fragmentCandidate } from "./scientTeXFragment";
 import { createRangePreparation, prepareFragment } from "./scientTeXPreparation";
@@ -15,6 +16,7 @@ export function createScientTeXWindow(
   publish: Published,
   project = prepareFragment,
   recoveryKey?: string,
+  publication?: ReturnType<typeof createEditorBackgroundTask>,
 ) {
   const preparation = createRangePreparation(project);
   let active: ReturnType<typeof bind> | undefined;
@@ -49,6 +51,7 @@ export function createScientTeXWindow(
     }
 
     function cancel() {
+      publication?.cancel();
       const previous = pending;
       pending = undefined;
       previous?.cancel?.();
@@ -117,6 +120,7 @@ export function createScientTeXWindow(
       version++;
       recoverable();
       if (draft === saved || composing) cancel();
+      else if (publication) publication.schedule(schedule);
       else schedule();
     }
     range.registerFinishEditing(flush);
@@ -129,6 +133,12 @@ export function createScientTeXWindow(
       },
       input,
       flush,
+      cancel,
+      revert() {
+        if (composing) return false;
+        input(saved);
+        return true;
+      },
     };
   }
 
@@ -142,14 +152,24 @@ export function createScientTeXWindow(
     return active;
   }
 
+  function dispose() {
+    active?.cancel();
+    closed = true;
+    preparation.dispose();
+    active = undefined;
+  }
   return {
     prepare,
     open,
+    dispose,
+    get dirty() {
+      return active?.dirty ?? false;
+    },
+    flush: () => active?.flush() ?? true,
+    revert: () => active?.revert() ?? true,
     close() {
       if (active && !active.flush()) return false;
-      closed = true;
-      preparation.dispose();
-      active = undefined;
+      dispose();
       return true;
     },
   };

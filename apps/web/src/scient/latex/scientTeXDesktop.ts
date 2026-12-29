@@ -1,3 +1,4 @@
+import type { ChangedObject } from "./scientTeX/view";
 import { closeHistory } from "@tiptap/pm/history";
 import { Slice } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
@@ -24,6 +25,7 @@ export class RangeStep extends LatexSourceStep {
     readonly request: LatexVisualEditRequest,
     readonly position: number,
     readonly fragment: LatexVisualDocument,
+    readonly changed: ChangedObject,
   ) {
     super(0, 0, Slice.empty, { edit: request.edit, inverse: null });
   }
@@ -73,6 +75,10 @@ export function attachDesktopRange(
       return;
     const block = doc.blocks[position];
     if (!block || block.source !== at.parent.textContent) return;
+    const entry = index.entries[position];
+    const object = entry?.objects.find((o) => o.part.role === "text");
+    if (!entry || !object) return;
+    const changed = { objectId: object.id, occurrenceId: entry.id };
     const start = at.start();
     let first = true;
     const range = createScientTeXRangeEditor(index, doc, read, (request, fragment) => {
@@ -108,7 +114,7 @@ export function attachDesktopRange(
       // One transaction goes through Visual's guard, history and file writer.
       const tr = view.state.tr;
       if (first) closeHistory(tr);
-      const step = new RangeStep(request, position, fragment);
+      const step = new RangeStep(request, position, fragment, changed);
       tr.insertText(
         patch.replacement,
         start + patch.start - block.from,

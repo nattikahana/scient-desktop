@@ -1,3 +1,4 @@
+import type { ChangedObject } from "./scientTeX/view";
 import type { LatexEditTracker } from "./latexEditTracker";
 import type { VisualProjectSource } from "./latexProjectRanges";
 import type { LatexEditorSourceSnapshot, LatexVisualEditRequest } from "./latexSourceEditPlan";
@@ -28,6 +29,7 @@ const fragments = new WeakMap<
 >();
 
 export interface CompiledEdit {
+  changed: ChangedObject;
   change: LatexVisualDocumentChange;
   expectedTarget: NonNullable<LatexVisualEditRequest["expectedTarget"]>;
   paragraph?: LatexVisualEditRequest["paragraph"];
@@ -109,6 +111,7 @@ export function compileScientTeXEdit(
   traceLive("compile", [snapshot.id, position, target.role, block.source.length]);
   return {
     change: result,
+    changed: { objectId: target.origin.id, occurrenceId: entry.id },
     expectedTarget: {
       path,
       revision,

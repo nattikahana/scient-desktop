@@ -1,3 +1,4 @@
+import type { DocumentChange } from "./scientTeX/view";
 import "../../index.css";
 import "./scient-latex.css";
 import { useState } from "react";
@@ -6,7 +7,7 @@ import { expect, it } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
 import { pagedLayoutSettled } from "./latexPagedGeometry";
 import { render } from "../../../test/render";
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexVisualEditor, type FinishLatexEditing } from "./LatexVisualEditor";
 import { assembleLatexProject } from "./latexProjectContext";
 import { publishParagraph } from "./scientTeXPublication";
 import { planVisualProjectEdit } from "./latexProjectVisual";
@@ -18,13 +19,14 @@ import { clearTypingDraft } from "./visualTyping";
 import { readStoredRecovery } from "./visualRecovery";
 
 it.each([
-  [false, false, false],
-  [false, false, true],
-  [true, false, false],
-  [true, true, false],
+  [false, false, false, false],
+  [false, false, true, false],
+  [true, false, false, false],
+  [true, true, false, false],
+  [false, false, false, true],
 ] as const)(
-  "checks the second occurrence and publishes once (native field %s, local assembly %s, math %s)",
-  async (native, local, math) => {
+  "checks the second occurrence (native field %s, local assembly %s, math %s, consecutive saves %s)",
+  async (native, local, math, rapid) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     const root = "paper.tex";
     const key = "scienttex-editor-test";
@@ -74,12 +76,19 @@ it.each([
       };
     };
     let current = project(initial);
+    const changes: DocumentChange[] = [];
     const targets: number[] = [];
+    let save: FinishLatexEditing | null = null;
+    const finish = () => save?.("save");
     function Harness() {
       const [value, setValue] = useState(current);
       return (
         <LatexVisualEditor
           draftKey={key}
+          registerFinishEditing={(fn) => {
+            save = fn;
+          }}
+          onDocumentChange={(change) => changes.push(change)}
           source={value.document.source}
           fileRevision="r"
           disabled={false}
@@ -138,6 +147,26 @@ it.each([
       const editor = readMountedLatexVisualTestEditor(screen.container)!;
       const pos = editor.state.doc.child(0).nodeSize + 3;
       await expect.poll(() => pagedLayoutSettled(editor.view)).toBe(true);
+      if (rapid) {
+        // Keep both writes in one task so idle indexing cannot intervene.
+        const count = performance.getEntriesByName("live:delta").length;
+        editor.commands.insertContentAt(pos, "X");
+        expect(finish()).toBe(true);
+        editor.commands.insertContentAt(pos + 1, "y");
+        expect(finish()).toBe(true);
+        expect(performance.getEntriesByName("live:delta")).toHaveLength(count);
+        const edited = initial.slice(0, at) + "Xy" + initial.slice(at);
+        expect(current.document.source).toBe(edited);
+        expect(writes).toBe(2);
+        await Promise.resolve();
+        expect(changes).toHaveLength(2);
+        expect(changes[1]?.revision).not.toBe(changes[0]?.revision);
+        expect(editor.commands.undo()).toBe(true);
+        expect(current.document.source).toBe(initial);
+        expect(editor.commands.redo()).toBe(true);
+        expect(current.document.source).toBe(edited);
+        return;
+      }
       if (math) {
         let pos = -1;
         editor.state.doc.descendants((node, at) => {
@@ -233,6 +262,12 @@ it.each([
       expect(writes).toBe(1);
       expect(readStoredRecovery(key)).toBeNull();
       expect(targets).toEqual([at]);
+      expect(changes).toStrictEqual([
+        {
+          revision: expect.any(String),
+          changed: [{ objectId: expect.any(String), occurrenceId: expect.any(String) }],
+        },
+      ]);
       if (!native) {
         const marks = performance.getEntriesByName("live:compile") as PerformanceMark[];
         expect(marks.map((mark) => mark.detail.slice(1, 3))).toEqual([[1, "text"]]);
@@ -254,6 +289,8 @@ it.each([
         expect(current.document.source).toBe(edited);
         expect(field()).toBeNull();
         expect(targets).toEqual([at, at + 1]);
+        expect(changes[1]?.changed).toEqual(changes[0]?.changed);
+        expect(changes[1]?.revision).not.toBe(changes[0]?.revision);
         expect(parked?.disabled).toBe(true);
         expect(parked?.value).toBe("");
         const marks = performance.getEntriesByName("live:range-owner") as PerformanceMark[];

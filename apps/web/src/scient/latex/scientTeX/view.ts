@@ -27,3 +27,14 @@ export interface ParagraphPort {
   replace(edit: ReplaceText): ParagraphView | null;
   close(): boolean;
 }
+
+export interface ChangedObject {
+  readonly objectId: string;
+  readonly occurrenceId: string;
+}
+
+/** A successful document write. Rebuild the view if a local target is unknown. */
+export interface DocumentChange {
+  readonly revision: string;
+  readonly changed: readonly ChangedObject[] | "all";
+}

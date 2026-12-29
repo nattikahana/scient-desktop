@@ -17,7 +17,14 @@ const maxLength = 8192;
 // cannot infer macro definitions or repair a change in block structure.
 export function fragmentCandidate(source: string) {
   if (!source || source.length > maxLength || source.trim() !== source) return false;
-  const literal = source.replace(/\\[dt]?frac\{\d+\}\{\d+\}|\\[[\]()]/gu, "");
+  let literal = source.replace(/\\[[\]()]/gu, "");
+  // Reduce complete numeric subexpressions from the inside out. Never
+  // consume an unknown command or unbalanced argument as a fraction.
+  for (let depth = 0; depth < 32 && literal.includes("\\"); depth++) {
+    const next = literal.replace(/\\[dt]?frac\{\d+\}\{\d+\}/gu, "0");
+    if (next === literal) return false;
+    literal = next;
+  }
   return !/[\\{}%#&\r\n]/u.test(literal);
 }
 

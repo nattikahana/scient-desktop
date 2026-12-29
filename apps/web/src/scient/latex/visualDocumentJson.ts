@@ -15,19 +15,22 @@ function documentEnvelope(doc: DocumentNode): JSONContent {
   return json;
 }
 
+/** Serialize a single immutable block without assembling the whole paper. */
+export function visualBlockJson(node: DocumentNode): JSONContent {
+  let json = nodes.get(node);
+  if (!json) {
+    json = node.toJSON() as JSONContent;
+    nodes.set(node, json);
+  }
+  return json;
+}
+
 /** ProseMirror nodes are immutable; unchanged blocks retain their wire identity. */
 export function visualDocumentJson(doc: DocumentNode): JSONContent {
   const cached = documents.get(doc);
   if (cached) return cached;
   const content: JSONContent[] = [];
-  doc.forEach((node) => {
-    let json = nodes.get(node);
-    if (!json) {
-      json = node.toJSON() as JSONContent;
-      nodes.set(node, json);
-    }
-    content.push(json);
-  });
+  doc.forEach((node) => content.push(visualBlockJson(node)));
   const json = documentEnvelope(doc);
   if (content.length) json.content = content;
   documents.set(doc, json);

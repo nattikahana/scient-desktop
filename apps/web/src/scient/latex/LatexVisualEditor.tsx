@@ -215,6 +215,7 @@ import type {
 } from "./latexSourceEditPlan";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
 import { LiveIndex } from "./scientTeXLive";
+import { compileScientTeXEdit, type CompiledEdit } from "./scientTeXCompiler";
 import { liveEnabled, rangeEnabled, scheduleLiveIndex, traceLive } from "./scientTeXSchedule";
 import { attachDesktopRange, RangeStep } from "./scientTeXDesktop";
 import { projectRangeParagraph } from "./scientTeXProjection";
@@ -7891,6 +7892,7 @@ function LatexVisualEditorReady(
         expected: string;
         snapshot: LatexEditorSourceSnapshot;
         change: LatexVisualDocumentChange;
+        compiled?: CompiledEdit;
         published?: false;
       }
     | null
@@ -7935,6 +7937,7 @@ function LatexVisualEditorReady(
     document: ProseMirrorNode;
     previousProjection: LatexVisualDocument;
     change: LatexVisualDocumentChange;
+    compiled?: CompiledEdit;
   } | null>(null);
   const cancelSourcePublish = useRef<(() => void) | null>(null);
   const projectionParser = useRef(projectLatexVisualDocument);
@@ -8413,7 +8416,12 @@ function LatexVisualEditorReady(
     pendingSourceEdit.current = null;
     reportDraft("source-publication", false);
     const { expected, change, snapshot } = pending;
-    const outcome = acceptSourceEdit(change.edit, snapshot);
+    const outcome = acceptSourceEdit(
+      change.edit,
+      snapshot,
+      pending.compiled?.expectedTarget,
+      pending.compiled?.paragraph,
+    );
     if (outcome.accepted) {
       const history = sourceHistory.current.get(pending.document);
       for (const queued of queuedSourceHistory.current) {
@@ -8522,6 +8530,27 @@ function LatexVisualEditorReady(
       installProjection(projection.current, true);
     });
   });
+  const compileLive = useStableCallback((doc: ProseMirrorNode, ranges: LatexEditTracker | null) => {
+    if (
+      !import.meta.env.DEV ||
+      !compiler ||
+      ranges?.doc !== doc ||
+      acceptedProjectionRepair.current ||
+      deferredSource.current ||
+      editBlocked.current ||
+      projectIncomplete.current ||
+      currentSource.current !== currentSnapshot.current.source
+    )
+      return null;
+    return compileScientTeXEdit(
+      compiler,
+      readProject(),
+      currentSnapshot.current,
+      projection.current,
+      ranges,
+    );
+  });
+
   const handleUpdate = useStableCallback(
     (
       doc: ProseMirrorNode,
@@ -8538,14 +8567,18 @@ function LatexVisualEditorReady(
         return true;
       }
       let changed: LatexVisualDocumentChange | null;
+      let compiled: CompiledEdit | null | undefined;
       if (
         cached?.doc === doc &&
         !cached.published &&
         cached.expected === expected &&
         cached.snapshot.id === currentSnapshot.current.id
-      )
+      ) {
+        compiled = cached.compiled;
         changed = cached.change;
-      else {
+      } else if (retainLiveText && (compiled = compileLive(doc, ranges))) {
+        changed = compiled.change;
+      } else {
         // What the editor changed is read on the whole document, before a pending empty
         // paragraph is left out of what is written.
         const content = retainLiveText
@@ -8587,6 +8620,7 @@ function LatexVisualEditorReady(
         document: doc,
         previousProjection,
         change: changed,
+        ...(compiled ? { compiled } : {}),
       };
       reportDraft("source-publication", true);
       cancelSourcePublish.current?.();
@@ -8805,6 +8839,12 @@ function LatexVisualEditorReady(
           editor.view.composing
         )
           return;
+        const compiled = compileLive(doc, editRanges.current);
+        if (compiled) {
+          accepted.current = { doc, expected, snapshot, change: compiled.change, compiled };
+          finish();
+          return;
+        }
         // Recovery needs only the immutable PM document. Rebind the full
         // source tree only if this edit is still current after the checkpoint.
         const content = pendingVisualContent(doc);
@@ -9119,12 +9159,16 @@ function LatexVisualEditorReady(
       return false;
     }
     const carried = edits.length ? undefined : carryPiece(transaction, state);
-    const content =
-      edits.length || carried !== undefined
-        ? null
-        : pendingVisualContent(transaction.doc, transaction.before);
     // Counted from the accepted document, so its blocks are the projection's.
-    const tracked = content ? latexEditsAfter(editRanges.current, [transaction]) : null;
+    const convert = !edits.length && carried === undefined;
+    const tracked = convert ? latexEditsAfter(editRanges.current, [transaction]) : null;
+    const pasted = ["paste", "drop"].includes(transaction.getMeta("uiEvent"));
+    const compiled =
+      tracked && !sourceSteps.length && !pasted && !isHistoryTransaction(transaction)
+        ? compileLive(transaction.doc, tracked)
+        : null;
+    const content =
+      convert && !compiled ? pendingVisualContent(transaction.doc, transaction.before) : null;
     const local =
       fieldStep && nativeEdit && sourceSteps.length === 1 && snapshot.setupSource === expected
         ? projectRangeParagraph(
@@ -9136,7 +9180,8 @@ function LatexVisualEditorReady(
           )
         : null;
     const change =
-      sourceSteps.length && edits.length
+      compiled?.change ??
+      (sourceSteps.length && edits.length
         ? nativeEdit && !nativeEdit.physical?.length
           ? (local ??
             explicitSourceChange.current(
@@ -9150,7 +9195,7 @@ function LatexVisualEditorReady(
               projection.current,
               latexEditedContent(tracked, transaction.doc, content),
               {
-                pasted: ["paste", "drop"].includes(transaction.getMeta("uiEvent")),
+                pasted,
                 origins: latexBlockOrigins(
                   tracked,
                   transaction.doc,
@@ -9159,7 +9204,7 @@ function LatexVisualEditorReady(
                 ...(items ? { items } : {}),
               },
             )
-          : null;
+          : null);
     const edit = nativeEdit ?? carried ?? change?.edit;
     if (
       edit &&
@@ -9181,8 +9226,8 @@ function LatexVisualEditorReady(
       ? acceptSourceEdit(
           edit,
           snapshot,
-          fieldStep?.request.expectedTarget,
-          block ? { from: block.from, to: block.to } : undefined,
+          compiled?.expectedTarget ?? fieldStep?.request.expectedTarget,
+          block ? { from: block.from, to: block.to } : compiled?.paragraph,
         )
       : null;
     if (outcome?.accepted && outcome.reusedAssembly && transaction.selection.$from.depth === 1) {

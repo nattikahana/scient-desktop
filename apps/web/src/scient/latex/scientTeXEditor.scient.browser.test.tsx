@@ -18,17 +18,23 @@ import { clearTypingDraft } from "./visualTyping";
 import { readStoredRecovery } from "./visualRecovery";
 
 it.each([
-  [false, false],
-  [true, false],
-  [true, true],
+  [false, false, false],
+  [false, false, true],
+  [true, false, false],
+  [true, true, false],
 ] as const)(
-  "checks the second occurrence and publishes once (native field %s, local assembly %s)",
-  async (native, local) => {
+  "checks the second occurrence and publishes once (native field %s, local assembly %s, math %s)",
+  async (native, local, math) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     const root = "paper.tex";
     const key = "scienttex-editor-test";
+    const twin = math ? "Twin $\\frac{1}{2}$." : "Twin paragraph.";
     const initial =
-      "\\documentclass{article}\n\\begin{document}\nTwin paragraph.\n\nTwin paragraph.\n" +
+      "\\documentclass{article}\n\\begin{document}\n" +
+      twin +
+      "\n\n" +
+      twin +
+      "\n" +
       (local ? "\nLast paragraph.\n" : "") +
       "\\end{document}";
     const at = initial.lastIndexOf("Twin") + 2;
@@ -37,6 +43,7 @@ it.each([
     localStorage.setItem("scient.live.range", native ? "on" : "off");
     localStorage.setItem("scient.live", "on");
     performance.clearMarks("live:delta");
+    performance.clearMarks("live:compile");
     performance.clearMarks("live:range-owner");
     performance.clearMarks("live:range-layout");
     let writes = 0;
@@ -131,6 +138,31 @@ it.each([
       const editor = readMountedLatexVisualTestEditor(screen.container)!;
       const pos = editor.state.doc.child(0).nodeSize + 3;
       await expect.poll(() => pagedLayoutSettled(editor.view)).toBe(true);
+      if (math) {
+        let pos = -1;
+        editor.state.doc.descendants((node, at) => {
+          if (node.type.name === "latexInlineMath") pos = at;
+        });
+        const atom = editor.state.doc.nodeAt(pos)!;
+        const start = initial.lastIndexOf("2}") + 1;
+        const edited = initial.slice(0, start) + "7" + initial.slice(start);
+        editor.view.dispatch(
+          editor.state.tr.setNodeMarkup(pos, undefined, {
+            ...atom.attrs,
+            tex: "\\frac{1}{27}",
+          }),
+        );
+        await expect.poll(() => current.document.source).toBe(edited);
+        expect(targets).toEqual([start]);
+        expect(writes).toBe(1);
+        const marks = performance.getEntriesByName("live:compile") as PerformanceMark[];
+        expect(marks.map((mark) => mark.detail.slice(1, 3))).toEqual([[1, "denominator"]]);
+        expect(editor.commands.undo()).toBe(true);
+        await expect.poll(() => current.document.source).toBe(initial);
+        expect(editor.commands.redo()).toBe(true);
+        await expect.poll(() => current.document.source).toBe(edited);
+        return;
+      }
       const box = editor.view.coordsAtPos(pos);
       const field = () => container.querySelector<HTMLInputElement>(".scient-tex-range:enabled");
       const parked = container.querySelector<HTMLInputElement>(".scient-tex-range:disabled");
@@ -201,6 +233,10 @@ it.each([
       expect(writes).toBe(1);
       expect(readStoredRecovery(key)).toBeNull();
       expect(targets).toEqual([at]);
+      if (!native) {
+        const marks = performance.getEntriesByName("live:compile") as PerformanceMark[];
+        expect(marks.map((mark) => mark.detail.slice(1, 3))).toEqual([[1, "text"]]);
+      }
       await expect.poll(() => performance.getEntriesByName("live:delta").length).toBeGreaterThan(1);
       if (native) {
         if (local) {

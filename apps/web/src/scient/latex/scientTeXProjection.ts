@@ -73,15 +73,32 @@ export function projectRangeParagraph(
   const content = visualDocumentJson(doc);
   const node = content.content?.[position];
   if (!node || !plain(node, text)) return null;
+  return replaceCompiledBlock(previous, edit, position, node, parsed.node, text);
+}
+
+// Preserve the live editor node for selection and the freshly parsed node for
+// future source mappings. Only addresses after the changed block move.
+export function replaceCompiledBlock(
+  previous: LatexVisualDocument,
+  edit: LatexSourceEdit,
+  position: number,
+  node: JSONContent,
+  sourceNode: JSONContent,
+  text: string,
+): LatexVisualDocumentChange {
+  const old = previous.blocks[position]!;
   const source = edit.source.slice(0, old.from) + text + edit.source.slice(old.to);
   const delta = text.length - old.source.length;
-  const blocks = previous.blocks.map((block, i) => {
-    if (i === position)
-      return { ...block, node, sourceNode: parsed.node, source: text, to: block.to + delta };
-    return i > position && delta
-      ? { ...block, from: block.from + delta, to: block.to + delta }
-      : block;
-  });
+  const blocks = previous.blocks.slice();
+  blocks[position] = { ...old, node, sourceNode, source: text, to: old.to + delta };
+  if (delta) {
+    for (let i = position + 1; i < blocks.length; i++) {
+      const block = blocks[i]!;
+      blocks[i] = { ...block, from: block.from + delta, to: block.to + delta };
+    }
+  }
+  const content = previous.content.content?.slice() ?? previous.blocks.map((b) => b.node);
+  content[position] = node;
   return {
     source,
     edit,
@@ -90,7 +107,7 @@ export function projectRangeParagraph(
       ...previous,
       source,
       blocks,
-      content: { ...previous.content, content: blocks.map((b) => b.node) },
+      content: { ...previous.content, content },
     },
   };
 }

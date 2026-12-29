@@ -36,6 +36,8 @@ export interface LatexEditorSourceSnapshot {
 export interface LatexVisualEditRequest {
   readonly snapshot: LatexEditorSourceSnapshot;
   readonly edit: LatexSourceEdit;
+  /** A verified plain paragraph in the old projection. Never authorizes a write. */
+  readonly paragraph?: { readonly from: number; readonly to: number };
   /** Extra assertion for a known live field. Never a substitute for planning. */
   readonly expectedTarget?: {
     readonly path: string;
@@ -56,6 +58,7 @@ export interface LatexVisualEditRequest {
 export type LatexVisualEditOutcome =
   | {
       readonly accepted: true;
+      readonly reusedAssembly?: boolean;
       readonly snapshot: LatexEditorSourceSnapshot;
       readonly inverseEdit: LatexSourceEdit;
     }

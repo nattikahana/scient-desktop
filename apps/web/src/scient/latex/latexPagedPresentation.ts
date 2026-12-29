@@ -19,7 +19,8 @@ import {
 import { appendLatexProsePreview } from "./LatexProsePreview";
 import { latexRunningPageFields, latexRunningPageStyle } from "./latexPageLayouts";
 import { createPageWindow, pageWindowEnabled } from "./latexPageWindow";
-import { rangeEnabled } from "./scientTeXSchedule";
+import { rangeEnabled, traceLive } from "./scientTeXSchedule";
+import { retainParagraphLines, type Measurement, type Part } from "./latexParagraphMeasurement";
 import { deferScrollReveals } from "./scientTeXReveals";
 import { latexBlockFootnotes, latexEquationReferencesKey } from "./latexEquationReferences";
 import { documentLayoutSettings } from "./latexDocumentLayoutSettings";
@@ -33,26 +34,6 @@ import {
 
 import { presentPagedSheets, pagedPageNumbering } from "./latexPagedSheets";
 
-interface Part {
-  readonly unit: PagedUnit;
-  readonly from: number;
-  readonly to: number;
-  readonly naturalTop: number;
-  readonly row?: number | undefined;
-  readonly passive?: PassiveBoundary | undefined;
-  /** The line starts after a hyphenation break inside a word. */
-  readonly hyphenated?: boolean | undefined;
-}
-interface Measurement {
-  readonly parts: readonly Part[];
-  readonly height: number;
-  readonly marginTop: number;
-  readonly marginBottom: number;
-  readonly wordSpacing?: number;
-  readonly lastLineEnd?: number;
-  readonly displayIndent?: number;
-  readonly nestedDisplays?: readonly { from: number; to: number }[];
-}
 interface Region {
   readonly node: DocumentNode;
   readonly position: number;
@@ -650,12 +631,15 @@ export const LatexPagedPresentation = Extension.create<{
   addProseMirrorPlugins() {
     const source = this.options.source;
     const screenPage = this.options.screenPage;
+    let paragraphEdit: Transaction | undefined;
     return [
       new Plugin<Presentation>({
         key: latexPagedKey,
         state: {
           init: () => ({ decorations: DecorationSet.empty, plan: null, geometry: [], revision: 0 }),
           apply(tr, previous) {
+            if (tr.docChanged)
+              paragraphEdit = tr.getMeta("scientTeXParagraph") === undefined ? undefined : tr;
             const next = tr.getMeta(latexPagedKey) as Presentation | undefined;
             return (
               next ??
@@ -723,7 +707,14 @@ export const LatexPagedPresentation = Extension.create<{
             for (const record of records) {
               const first = !reported.has(record.target);
               reported.add(record.target);
-              if (first && reportsReservedSize(record)) continue;
+              // A delayed first report after a reveal can describe exactly
+              // the height already reserved. No sibling has moved in that case.
+              if (
+                (first ||
+                  (reveals && rendering.has(record.target) && !resized.has(record.target))) &&
+                reportsReservedSize(record)
+              )
+                continue;
               resized.add(record.target);
               const left = settling.get(record.target);
               if (rendering.delete(record.target)) pageRevealed(record.target);
@@ -751,7 +742,9 @@ export const LatexPagedPresentation = Extension.create<{
             HTMLElement,
             { node: DocumentNode; measurement: Measurement; layout: unknown; previous: unknown }
           >();
+          let pendingParagraph: Transaction | undefined;
           const schedule = (cancel = true) => {
+            pendingParagraph = undefined;
             progress.pending = true;
             if (!cancel && running) {
               refresh = true;
@@ -814,6 +807,52 @@ export const LatexPagedPresentation = Extension.create<{
               top: profile.marginTopIn * 96,
               bottom: profile.marginBottomIn * 96,
             };
+            const edit = pendingParagraph;
+            pendingParagraph = undefined;
+            if (edit && previousPlan && edit.doc === doc && visibilityChangedFrom === Infinity) {
+              const position = edit.getMeta("scientTeXParagraph") as number;
+              const node = doc.nodeAt(position);
+              const element = view.nodeDOM(position);
+              const prior = element instanceof HTMLElement && measuredElements.get(element);
+              if (
+                prior &&
+                element instanceof HTMLElement &&
+                node?.type.name === "paragraph" &&
+                prior.node === edit.before.nodeAt(position) &&
+                prior.node.sameMarkup(node) &&
+                prior.layout === null &&
+                prior.previous === "block" &&
+                !dirty.has(node) &&
+                !dirty.has(prior.node) &&
+                doc.resolve(position + node.nodeSize).nodeAfter?.type.name !== "latexDisplayMath" &&
+                element.checkVisibility({ contentVisibilityAuto: true }) &&
+                !element.querySelector(
+                  ".scient-latex-pagination-gap,.scient-paged-line,.scient-paged-hyphen",
+                )
+              ) {
+                const next = measured(
+                  view,
+                  { node, element, position },
+                  dimensions.height - dimensions.top - dimensions.bottom,
+                  screenPage() === null,
+                );
+                const retained = retainParagraphLines(
+                  prior.measurement,
+                  next,
+                  position,
+                  edit.mapping,
+                );
+                traceLive("range-layout", [!!retained]);
+                if (retained && generation === epoch && !refresh && view.state.doc === doc) {
+                  measuredElements.set(element, { ...prior, node, measurement: retained });
+                  cache.set(node, retained);
+                  measurementContexts.set(node, { previous: "block", layout: null });
+                  progress.pending = false;
+                  view.dom.dispatchEvent(new CustomEvent("scient-latex-layout", { bubbles: true }));
+                  return;
+                }
+              }
+            }
             const entries: Entry[] = [];
             const resizedContent = new Set<HTMLElement>();
             // A changed natural height moves later DOM siblings even across an
@@ -2072,10 +2111,27 @@ export const LatexPagedPresentation = Extension.create<{
           return {
             update(_view, before) {
               if (view.state.doc === before.doc) return;
+              const local =
+                reveals &&
+                !progress.pending &&
+                !running &&
+                !frame &&
+                paragraphEdit?.before === before.doc &&
+                paragraphEdit.doc === view.state.doc
+                  ? paragraphEdit
+                  : undefined;
+              paragraphEdit = undefined;
               // An edit pages its own blocks again. Others still wait for a late report:
               // the edit's pass reuses their measurements.
               settling = new WeakMap();
               const { doc } = view.state;
+              if (local) {
+                const element = view.nodeDOM(local.getMeta("scientTeXParagraph") as number);
+                if (element instanceof Element) rendering.delete(element);
+                schedule();
+                pendingParagraph = local;
+                return;
+              }
               const from = doc.content.findDiffStart(before.doc.content);
               const end = doc.content.findDiffEnd(before.doc.content);
               if (from != null && end)

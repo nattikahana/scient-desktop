@@ -1247,15 +1247,15 @@ function referenceInput(node: DocumentNode): string {
 /** Ordinary source has setup plus model-owned counter events. Any source-wide
  * counter customization keeps the conservative whole-source invalidation path.
  */
-function referenceSourceInput(source: string): string {
+function referenceSourceInput(source: string) {
   const clean = latexWithoutComments(activeLatexSource(source));
   const boundary = latexDocumentBoundary(clean)?.from ?? 0;
   const body = clean.slice(boundary);
   return /\\(?:setcounter|addtocounter|counterwithin|counterwithout|numberwithin|catcode|frontmatter|backmatter|includeonly|newtheoremstyle|newtheorem|theoremstyle|newenvironment|renewenvironment|newcommand|renewcommand|def|gdef|xdef|captionof|captionsetup|subcaptionsetup|the[A-Za-z]+|footnotemark|footnotetext|usepackage|RequirePackage|lstlistingname)\b|showonlyrefs|numberbychapter\s*=/u.test(
     body,
   )
-    ? clean
-    : clean.slice(0, boundary);
+    ? { value: clean, preambleOnly: false }
+    : { value: clean.slice(0, boundary), preambleOnly: boundary > 0 };
 }
 
 const emptyBibliography: LinkedBibliography = [];
@@ -1288,12 +1288,16 @@ export function latexEquationReferences(
   let countedLinked: LinkedBibliography | undefined;
   let lastSource: string | undefined;
   let sourceInput = "";
+  let preambleOnly = false;
   const currentSourceInput = () => {
     const next = source();
     if (next !== lastSource) {
       lastSource = next;
-      sourceInput = referenceSourceInput(next);
+      const input = referenceSourceInput(next);
+      sourceInput = input.value;
+      preambleOnly = input.preambleOnly;
       if (/\\(?:bibliography|printbibliography)\b/u.test(next)) {
+        preambleOnly = false;
         sourceInput += JSON.stringify(bibliographyRequest(next));
       }
     }
@@ -1379,6 +1383,18 @@ export function latexEquationReferences(
         if (!transaction.docChanged) return previous;
         // Text edits preserve numbering and labels; heading edits update only their titles.
         if (isOrdinaryTyping(transaction)) {
+          // A verified plain body paragraph contributes no counters. Preserve
+          // the model signature and preamble across the source acknowledgement.
+          if (
+            preambleOnly &&
+            lastSource !== undefined &&
+            transaction.getMeta("scientTeXPreviousSource") === lastSource &&
+            !transaction.selection.$from.parent.textContent.includes("showonlyrefs")
+          ) {
+            lastSource = source();
+            const signature = referenceInputs.get(transaction.before);
+            if (signature !== undefined) referenceInputs.set(transaction.doc, signature);
+          }
           const mapped = mapReferences(previous, transaction);
           if (decoratedDocument === transaction.before && decoratedReferences === previous) {
             headingDecorations = headingDecorations.map(transaction.mapping, transaction.doc);

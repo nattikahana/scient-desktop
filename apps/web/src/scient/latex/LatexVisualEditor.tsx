@@ -586,7 +586,7 @@ import {
 import { useLatexPinchZoom } from "./useLatexPinchZoom";
 import { isLatexSmallPiece } from "./latexLockedPieces";
 import { latexUrlAddressFits } from "./latexUrlAddress";
-import { latexListLabelStyle } from "./latexListLabels";
+import { latexListLabelStyle, retainParagraphLabels } from "./latexListLabels";
 import {
   latexProjectionBlockIndex,
   latexShownBlocks,
@@ -8274,6 +8274,7 @@ function LatexVisualEditorReady(
       edit: LatexSourceEdit,
       requestedSnapshot?: LatexEditorSourceSnapshot,
       expectedTarget?: LatexVisualEditRequest["expectedTarget"],
+      paragraph?: LatexVisualEditRequest["paragraph"],
     ): LatexVisualEditOutcome => {
       const snapshot = requestedSnapshot ?? currentSnapshot.current;
       if (
@@ -8291,6 +8292,7 @@ function LatexVisualEditorReady(
       const outcome = onEdit.current({
         snapshot,
         edit,
+        ...(paragraph ? { paragraph } : {}),
         ...(expectedTarget
           ? { expectedTarget }
           : target && physicalTarget?.owner && physicalTarget.occurrence !== undefined
@@ -9164,9 +9166,20 @@ function LatexVisualEditorReady(
     // Distinguish a conversion refusal from a valid edit the source owner cannot yet accept.
     if (!edit) transaction.setMeta("latexWriterRefused", true);
     if (fieldStep) traceLive("range-owner", [!!change, !!local]);
+    const block = local && fieldStep ? projection.current.blocks[fieldStep.position] : null;
     const outcome = edit
-      ? acceptSourceEdit(edit, snapshot, fieldStep?.request.expectedTarget)
+      ? acceptSourceEdit(
+          edit,
+          snapshot,
+          fieldStep?.request.expectedTarget,
+          block ? { from: block.from, to: block.to } : undefined,
+        )
       : null;
+    if (outcome?.accepted && outcome.reusedAssembly && transaction.selection.$from.depth === 1) {
+      retainParagraphLabels(snapshot.source, outcome.snapshot.source);
+      transaction.setMeta("scientTeXPreviousSource", snapshot.source);
+      transaction.setMeta("scientTeXParagraph", transaction.selection.$from.before(1));
+    }
     if (fieldStep) {
       traceLive("range-accepted", [!!outcome?.accepted]);
       fieldStep.outcome = outcome;

@@ -57,6 +57,7 @@ import { beginScientUiOperation } from "~/scient/analytics/client";
 import { createVisualEditAnalytics } from "./visualEditAnalytics";
 import { msg, T, useGT } from "gt-react";
 import { traceLive } from "./scientTeXSchedule";
+import { publishParagraph } from "./scientTeXPublication";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 interface FileState {
@@ -1035,13 +1036,24 @@ export function LatexProjectVisualEditor(props: Props) {
     const nextAbsent = absentPaths(nextStates);
     const nextUnreadable = unreadablePaths(nextStates);
     if (request.expectedTarget) traceLive("range-assemble", []);
-    const next = assembleLatexProject(root, nextFiles, {
-      absent: nextAbsent,
-      unreadable: nextUnreadable,
-      fragment,
-    });
+    const local =
+      request.paragraph &&
+      request.expectedTarget?.path === root &&
+      plan.edits.size === 1 &&
+      plan.edits.has(root) &&
+      project?.document === current.document &&
+      sameAssembly(editorProjection, root, fragment, current.files, nextAbsent, nextUnreadable)
+        ? publishParagraph(project, request, current.files.get(root), nextFiles.get(root))
+        : null;
+    const next =
+      local ??
+      assembleLatexProject(root, nextFiles, {
+        absent: nextAbsent,
+        unreadable: nextUnreadable,
+        fragment,
+      });
     const { document: nextDocument, context: nextContext } = next;
-    if (request.expectedTarget) traceLive("range-assembled", []);
+    if (request.expectedTarget) traceLive("range-assembled", [!!local]);
     const nextSnapshot = createLatexEditorSourceSnapshot(
       nextDocument.source,
       nextFiles.get(root)?.contents,
@@ -1079,6 +1091,7 @@ export function LatexProjectVisualEditor(props: Props) {
     return {
       accepted: true,
       snapshot: nextSnapshot,
+      ...(local ? { reusedAssembly: true } : {}),
       inverseEdit: { source: nextSnapshot.source, patches: [], physical: inverses },
     };
   };

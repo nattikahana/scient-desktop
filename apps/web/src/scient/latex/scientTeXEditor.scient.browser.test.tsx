@@ -8,6 +8,7 @@ import { pagedLayoutSettled } from "./latexPagedGeometry";
 import { render } from "../../../test/render";
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { assembleLatexProject } from "./latexProjectContext";
+import { publishParagraph } from "./scientTeXPublication";
 import { planVisualProjectEdit } from "./latexProjectVisual";
 import { createLatexEditorSourceSnapshot, invertLatexSourcePatches } from "./latexSourceEditPlan";
 import { readMountedLatexVisualTestEditor, stubLatexReadingFonts } from "./latexVisualTestOwner";
@@ -16,14 +17,20 @@ import { clearVisualDraft } from "./visualDrafts";
 import { clearTypingDraft } from "./visualTyping";
 import { readStoredRecovery } from "./visualRecovery";
 
-it.each([false, true])(
-  "checks the second occurrence and publishes once (native field %s)",
-  async (native) => {
+it.each([
+  [false, false],
+  [true, false],
+  [true, true],
+] as const)(
+  "checks the second occurrence and publishes once (native field %s, local assembly %s)",
+  async (native, local) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     const root = "paper.tex";
     const key = "scienttex-editor-test";
     const initial =
-      "\\documentclass{article}\n\\begin{document}\nTwin paragraph.\n\nTwin paragraph.\n\\end{document}";
+      "\\documentclass{article}\n\\begin{document}\nTwin paragraph.\n\nTwin paragraph.\n" +
+      (local ? "\nLast paragraph.\n" : "") +
+      "\\end{document}";
     const at = initial.lastIndexOf("Twin") + 2;
     const old = localStorage.getItem("scient.live");
     const prior = localStorage.getItem("scient.live.range");
@@ -31,6 +38,7 @@ it.each([false, true])(
     localStorage.setItem("scient.live", "on");
     performance.clearMarks("live:delta");
     performance.clearMarks("live:range-owner");
+    performance.clearMarks("live:range-layout");
     let writes = 0;
     const project = (source: string) => {
       const files = new Map([
@@ -49,6 +57,7 @@ it.each([false, true])(
       });
       return {
         document,
+        context,
         files,
         editorSnapshot: createLatexEditorSourceSnapshot(
           document.source,
@@ -72,7 +81,8 @@ it.each([false, true])(
           onOpenSource={() => {}}
           sourceSnapshot={value.editorSnapshot}
           readLiveProject={() => current}
-          onEdit={({ snapshot, edit, expectedTarget }) => {
+          onEdit={(request) => {
+            const { snapshot, edit, expectedTarget } = request;
             const plan = planVisualProjectEdit(
               current.document,
               edit,
@@ -86,10 +96,23 @@ it.each([false, true])(
             const patches = plan.edits.get(root)!.patches;
             const source = applyDocumentSourcePatches(snapshot.source, patches);
             writes++;
+            const previous = current;
             current = project(source);
+            const reused =
+              local &&
+              request.paragraph &&
+              publishParagraph(
+                previous,
+                request,
+                previous.files.get(root),
+                current.files.get(root),
+              );
+            if (reused)
+              expect(reused).toEqual({ document: current.document, context: current.context });
             setValue(current);
             return {
               accepted: true,
+              reusedAssembly: !!reused,
               snapshot: current.editorSnapshot,
               inverseEdit: { source, patches: invertLatexSourcePatches(snapshot.source, patches) },
             };
@@ -180,6 +203,16 @@ it.each([false, true])(
       expect(targets).toEqual([at]);
       await expect.poll(() => performance.getEntriesByName("live:delta").length).toBeGreaterThan(1);
       if (native) {
+        if (local) {
+          await expect
+            .poll(() =>
+              performance
+                .getEntriesByName("live:range-layout")
+                .map((mark) => (mark as PerformanceMark).detail),
+            )
+            .toEqual([[true]]);
+          expect(pagedLayoutSettled(editor.view)).toBe(true);
+        }
         await userEvent.keyboard("y{Enter}");
         const edited = initial.slice(0, at) + "Xy" + initial.slice(at);
         expect(current.document.source).toBe(edited);

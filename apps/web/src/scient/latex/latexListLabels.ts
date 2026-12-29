@@ -105,8 +105,15 @@ let cached: {
   source: string;
   ordered: boolean;
   key: string;
+  preambleOnly: boolean;
   style: Record<string, string>;
 } | null = null;
+// Only a verified body paragraph can advance a preamble-only cache entry.
+// Documents with body label commands still derive the key from the full text.
+export function retainParagraphLabels(before: string, after: string) {
+  if (cached?.ordered && cached.source === before && cached.preambleOnly) cached.source = after;
+}
+
 export function latexListLabelStyle(source: string, ordered = true): Record<string, string> {
   // Selection and focus updates should not rescan the body to derive the cache key.
   if (cached?.source === source && cached.ordered === ordered) return cached.style;
@@ -126,6 +133,7 @@ export function latexListLabelStyle(source: string, ordered = true): Record<stri
   const key = `${ordered ? 1 : 0}${read}`;
   if (cached?.key === key) {
     cached.source = source;
+    cached.preambleOnly = read !== source;
     return cached.style;
   }
   const preamble = latexWithoutComments(source.slice(0, preambleEnd));
@@ -202,6 +210,6 @@ export function latexListLabelStyle(source: string, ordered = true): Record<stri
       style[`--scient-latex-${kind}-label-${level}`] = content ?? cssString(`${fallback} `);
     }
   }
-  cached = { source, ordered, key, style };
+  cached = { source, ordered, key, preambleOnly: read !== source, style };
   return style;
 }

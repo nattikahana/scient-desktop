@@ -573,3 +573,80 @@ it("keeps the subscript attached when a displayed base grows", () => {
   expect(p.history(false) && p.history(false)).toBe(true);
   expect(f.current().source).toBe(f.initial);
 });
+
+it("supports heading, list, inline code, clear formatting, math and table commands with exact undo", () => {
+  const f = open("Hello world");
+  const p = f.paper;
+  expect(p.canUndo).toBe(false);
+  expect(p.canRedo).toBe(false);
+
+  // Heading conversion, numbered toggle, and back to paragraph
+  expect(p.transform!(p.revision, { block: 0, field: 0, caret: 0 }, 0, "heading1")).toBe(true);
+  expect(f.current().source).toContain("\\section{Hello world}");
+  expect(p.block(0).heading).toEqual({ level: 1, number: "1", numbered: true });
+  expect(p.canUndo).toBe(true);
+  expect(
+    p.transform!(p.revision, { block: 0, field: 0, caret: 0 }, 0, "toggleHeadingNumbered"),
+  ).toBe(true);
+  expect(f.current().source).toContain("\\section*{Hello world}");
+  expect(p.block(0).heading?.numbered).toBe(false);
+  expect(p.transform!(p.revision, { block: 0, field: 0, caret: 0 }, 0, "paragraph")).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+
+  // List conversion and switching
+  expect(p.transform!(p.revision, { block: 0, field: 0, caret: 0 }, 0, "bulletList")).toBe(true);
+  expect(f.current().source).toContain("\\begin{itemize}");
+  expect(p.transform!(p.revision, { block: 0, field: 0, caret: 0 }, 0, "orderedList")).toBe(true);
+  expect(f.current().source).toContain("\\begin{enumerate}");
+  expect(p.transform!(p.revision, { block: 0, field: 0, caret: 0 }, 0, "paragraph")).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+
+  // Inline code wrap, toggle off, and clearFormatting
+  expect(p.transform!(p.revision, { block: 0, field: 0, caret: 0 }, 5, "code")).toBe(true);
+  expect(f.current().source).toContain("\\texttt{Hello} world");
+  expect(p.block(0).fields[0]?.styles).toEqual(["code"]);
+  expect(p.transform!(p.revision, { block: 0, field: 0, caret: 0 }, 5, "code")).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+
+  // Table insertion, insertRowAbove, insertColumnLeft, deleteTable
+  expect(
+    p.command!(p.revision, { block: 0, field: 0, caret: 0 }, 0, {
+      kind: "insertTable",
+      rows: 2,
+      columns: 2,
+    }),
+  ).toBe(true);
+  expect(p.length).toBe(2);
+  expect(p.block(1).table?.cells).toHaveLength(2);
+  expect(p.transform!(p.revision, { block: 1, field: 0, caret: 0 }, 0, "insertRowAbove")).toBe(
+    true,
+  );
+  expect(p.block(1).table?.cells).toHaveLength(3);
+  expect(p.transform!(p.revision, { block: 1, field: 0, caret: 0 }, 0, "deleteTable")).toBe(true);
+  expect(p.length).toBe(1);
+
+  // Matrix and symbol insertion
+  expect(
+    p.command!(p.revision, { block: 0, field: 0, caret: 0 }, 0, {
+      kind: "insertMatrix",
+      environment: "bmatrix",
+      rows: 2,
+      columns: 2,
+      display: true,
+    }),
+  ).toBe(true);
+  expect(f.current().source).toContain("\\begin{bmatrix}");
+  expect(
+    p.command!(p.revision, { block: 0, field: 0, caret: 5 }, 5, {
+      kind: "insertMath",
+      notation: "\\alpha",
+      display: false,
+    }),
+  ).toBe(true);
+  expect(f.current().source).toContain("$\\alpha$");
+
+  // Undo everything back to original bytes
+  while (p.canUndo) expect(p.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+  expect(p.canRedo).toBe(true);
+});

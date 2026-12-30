@@ -1,12 +1,125 @@
 import { createPortal } from "react-dom";
-import type { ReactNode } from "react";
-import { randomUUID } from "~/lib/utils";
-import { useLayoutEffect, useRef, useState } from "react";
-import { useGT } from "gt-react";
-import { useStableCallback } from "~/hooks/useStableCallback";
-import { mountInk } from "@scientfactory/ink";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { T, useGT, useMessages } from "gt-react";
+import {
+  ChevronUp,
+  FileText,
+  Heading1,
+  Heading2,
+  Heading3,
+  Heading4,
+  Heading5,
+  Heading6,
+  XIcon,
+} from "lucide-react";
+import {
+  mountInk,
+  type InkAction,
+  type InkCommand,
+  type InkPageMetrics,
+  type InkSearchState,
+  type InkStyle,
+  type InkViewState,
+} from "@scientfactory/ink";
 import { commitScientexEdit } from "@scientfactory/scientex-integration";
+import { randomUUID } from "~/lib/utils";
+import { observeResize } from "~/lib/observeResize";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { Button } from "~/components/ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
+import {
+  MenuCheckboxItem,
+  MenuRadioGroup,
+  MenuSeparator,
+  MenuShortcut,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+} from "~/components/ui/menu";
+import { ScientTooltip } from "~/scient/presentation/ScientTooltip";
+import {
+  applyPdfZoomStep,
+  clampPdfPage,
+  PDF_FIT_WIDTH_PADDING,
+  pdfFitWidthScale,
+} from "../../pdf/pdfReaderModel";
+import { FontControls } from "../../writing/FontControls";
+import { TextMenu, TextMenuItems } from "../../writing/TextMenu";
+import { DocumentReaderControls, type ReaderSearch } from "../../writing/DocumentReaderControls";
+import { DocumentFooter } from "../../writing/DocumentFooter";
+import {
+  ScientFindBar,
+  type ScientFindBarController,
+  type ScientFindBarState,
+} from "../../writing/ScientFindBar";
+import { ReaderBarHostContext, useHostedReaderShortcuts } from "../../writing/readerBarHost";
+import { WritingCommandIcon } from "../../writing/commandIcons";
+import { WRITING_COMMAND_LABELS, type WritingCommandId } from "../../writing/commandNames";
+import { useFormattingRowVisible } from "../../writing/formattingRowPreference";
+import {
+  DockButton,
+  DockCommandCheckboxItem,
+  DockCommandItem,
+  DockCommandRadioItem,
+  DockDivider,
+  DockMenu,
+  DockOverflowRow,
+  MenuRow,
+} from "../../writing/dockChrome";
+import { scientMarkdownShortcut } from "../../markdownEditor/shortcuts";
+import { attachShortcutHost } from "../../keyboard/host";
+import { commandShortcut, menuShortcut } from "../../keyboard/presentation";
+import {
+  commandKeys,
+  getKeyboardPreferences,
+  subscribeKeyboardPreferences,
+} from "../../keyboard/preferences";
+import { labelKeys } from "../../keyboard/keys";
+import { WritingShortcutsDialog } from "../../keyboard/WritingShortcutsDialog";
+import { customMathEdit } from "../../keyboard/customMath";
+import { commandEdit, mathCommand } from "../../math/input/catalog";
+import type { MatrixEnvironment } from "../../math/input/matrix";
+import { VisualWorkspace } from "../VisualWorkspace";
+import { LatexContextTools } from "../LatexContextTools";
+import { LatexFooterSubmenu } from "../LatexFooterSubmenu";
+import {
+  LatexInsertMenu,
+  LatexInsertMenuContent,
+  type LatexInsertAction,
+} from "../LatexInsertMenu";
+import { LatexMathMenuItems } from "../LatexMathMenuItems";
+import { LatexMatrixDialog } from "../LatexMatrixDialog";
+import { LatexDocumentAuthoring } from "../latexObjectAuthoring";
+import { observeLatexWidth } from "../observeLatexWidth";
+import { useLatexPinchZoom } from "../useLatexPinchZoom";
+import {
+  CSS_PIXELS_PER_INCH,
+  latexVisualFontMetrics,
+  latexVisualLayoutProfile,
+  TEX_POINTS_PER_INCH,
+} from "../latexVisualLayout";
+import { latexDocumentLanguage, latexLanguageFont } from "../latexLanguage";
+import { latexDocumentColors } from "../latexColorBoxes";
+import { latexDocumentLinkColors } from "../latexDocumentLinks";
+import { latexDocumentHeadingStyles } from "../latexTypingShortcuts";
+import { latexFontAvailable, latexFontEngine } from "../latexFontCommands";
+import type { LatexVisualEditRequest } from "../latexSourceEditPlan";
 import { createInkSession } from "./inkDocument";
+import { SessionSurfaces, useWorkspaceSurfaces } from "./SessionSurfaces";
+import { SymbolPicker } from "./SymbolPicker";
+import { readerValue } from "./readerValue";
 import {
   checkpointVisualDraft,
   readPersistedVisualDraft,
@@ -16,7 +129,40 @@ import { typingDraftIdentity } from "./visualTyping";
 import { isRecoveryUnstored, parkUnappliedInput, readStoredRecovery } from "./visualRecovery";
 import type { LatexVisualEditorProps } from "./LatexVisualEditor";
 import type { LatexVisualDocument } from "./model";
-import type { LatexVisualEditRequest } from "../latexSourceEditPlan";
+
+const EMPTY_INK_STATE: InkViewState = {
+  active: null,
+  selectionStart: 0,
+  selectionEnd: 0,
+  multiBlock: false,
+  selectedText: "",
+  selectedWords: null,
+  totalWords: 0,
+  math: false,
+  paragraph: true,
+  listing: false,
+  figure: false,
+  title: false,
+  heading: null,
+  list: null,
+  statement: null,
+  table: null,
+  styles: [],
+  actions: [],
+  canUndo: false,
+  canRedo: false,
+  pageCount: 1,
+  outline: [],
+  state: "clean",
+};
+
+const EMPTY_SEARCH: InkSearchState = {
+  query: "",
+  caseSensitive: false,
+  wholeWord: false,
+  activeIndex: 0,
+  total: 0,
+};
 
 export function inkEnabled(settings: LatexVisualEditorProps) {
   try {
@@ -38,6 +184,76 @@ export function inkEnabled(settings: LatexVisualEditorProps) {
   }
 }
 
+function InkVisualNotice(props: { message: ReactNode; children: ReactNode }) {
+  return (
+    <div className="scient-latex-visual-notice" role="status" aria-live="polite">
+      <Popover modal={false}>
+        <PopoverTrigger
+          render={<button type="button" className="scient-latex-visual-notice-text" />}
+        >
+          <span>{props.message}</span>
+          <ChevronUp aria-hidden />
+        </PopoverTrigger>
+        <PopoverPopup side="top" align="start" width="md" padding="comfortable">
+          <p className="text-xs">{props.message}</p>
+          <div className="mt-2 flex flex-wrap gap-1">{props.children}</div>
+        </PopoverPopup>
+      </Popover>
+      {props.children}
+    </div>
+  );
+}
+
+function InkReaderControls({
+  position,
+  ...props
+}: Omit<ComponentProps<typeof DocumentReaderControls>, "page"> & {
+  position: ReturnType<typeof readerValue<number>>;
+}) {
+  const page = useSyncExternalStore(position.subscribe, position.read, position.read);
+  return <DocumentReaderControls {...props} page={Math.min(page, Math.max(1, props.pageCount))} />;
+}
+
+function InkDraftIndicator({ drafts }: { drafts: ReturnType<typeof readerValue<boolean>> }) {
+  const gt = useGT();
+  const pending = useSyncExternalStore(drafts.subscribe, drafts.read, drafts.read);
+  return pending ? (
+    <ScientTooltip content={gt`Editing draft: complete the field to update the LaTeX source.`}>
+      <span className="scient-latex-footer-draft" aria-label={gt`Editing draft`}>
+        •
+      </span>
+    </ScientTooltip>
+  ) : null;
+}
+
+function InkEditingStatus({
+  drafts,
+  label,
+  hint,
+}: {
+  drafts: ReturnType<typeof readerValue<boolean>>;
+  label: string;
+  hint: string;
+}) {
+  const gt = useGT();
+  const pending = useSyncExternalStore(drafts.subscribe, drafts.read, drafts.read);
+  return (
+    <span className="sr-only" role="status">
+      {[label, pending ? gt`Editing draft` : null, hint].filter(Boolean).join(". ")}
+    </span>
+  );
+}
+
+function documentInsertActions(actions: readonly LatexInsertAction[]) {
+  return actions.filter(
+    (action) =>
+      !action.id.startsWith("heading-") &&
+      action.id !== "paragraph" &&
+      !action.id.startsWith("document-") &&
+      action.group !== "Math",
+  );
+}
+
 export function InkEditor({
   settings,
   projection,
@@ -52,9 +268,57 @@ export function InkEditor({
   projection: LatexVisualDocument;
   standard: () => void;
 }) {
-  const host = useRef<HTMLDivElement>(null);
   const gt = useGT();
+  const messages = useMessages();
+  const ownerId = useId();
+  const surfaces = useWorkspaceSurfaces();
+  const readerHost = useContext(ReaderBarHostContext);
+
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const visualScroll = useRef<HTMLDivElement>(null);
+  const zoomFrame = useRef<HTMLDivElement>(null);
+  const paperStage = useRef<HTMLDivElement>(null);
+  const paperHostRef = useRef<HTMLDivElement | null>(null);
+  const writingToolbar = useRef<HTMLDivElement>(null);
+  const linkAnchor = useRef<HTMLDivElement>(null);
+  const measuredStage = useRef<{ element: HTMLElement; height: number } | null>(null);
+  const dockRef = useRef<HTMLDivElement | null>(null);
+
   const [targets, setTargets] = useState(new Map<number, HTMLElement>());
+  const [writingRowVisible, setWritingRowVisible] = useFormattingRowVisible();
+  const [navigationOpen, setNavigationOpen] = useState(false);
+  const [zoomMode, setZoomMode] = useState<"fit" | number>("fit");
+  const [fitZoom, setFitZoom] = useState(1);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState<boolean | null>(null);
+  const [shortcutHint, setShortcutHint] = useState("");
+  const [insertOpen, setInsertOpen] = useState(false);
+  const [mathPicker, setMathPicker] = useState<"matrix" | "symbols" | null>(null);
+  const [matrixEnvironment, setMatrixEnvironment] = useState<MatrixEnvironment>("bmatrix");
+  const [newHeadingNumbered, setNewHeadingNumbered] = useState(true);
+  const [activeObjectPosition, setActiveObjectPosition] = useState<string | null>(null);
+
+  // Search state
+  const [findOpen, setFindOpen] = useState(false);
+  const [findFocusRequest, setFindFocusRequest] = useState(0);
+  const [searchFocus, setSearchFocus] = useState(0);
+  const [searchState, setSearchState] = useState<InkSearchState>(EMPTY_SEARCH);
+
+  const [livePage] = useState(() => readerValue(1));
+  const [drafts] = useState(() => readerValue(false));
+  const [pageCount, setPageCount] = useState(1);
+  const [inkState, setInkState] = useState<InkViewState>(EMPTY_INK_STATE);
+
+  useSyncExternalStore(
+    subscribeKeyboardPreferences,
+    getKeyboardPreferences,
+    getKeyboardPreferences,
+  );
+  const shortcutLabel = (id: string) =>
+    commandKeys(id)
+      .map((keys) => labelKeys(keys))
+      .join(" / ");
+
   const write = useStableCallback((request: LatexVisualEditRequest) =>
     commitScientexEdit(
       settings,
@@ -82,12 +346,16 @@ export function InkEditor({
   );
   const identity = useRef(settings.sourceOwner);
   const editing = useStableCallback((value: boolean) => settings.onEditingChange(value));
-  const draft = useStableCallback((value: boolean) => settings.onLocalDraftChange?.(value));
+  const draft = useStableCallback((value: boolean) => {
+    drafts.set(value);
+    settings.onLocalDraftChange?.(value);
+  });
   const opened = useStableCallback(() =>
     settings.onOpenResult?.({ outcome: session.editable ? "editable" : "source-only-content" }),
   );
   const { draftKey, registerBackgroundCommit, registerFinishEditing, liveHistory } = settings;
   const binding = useRef<ReturnType<typeof mountInk> | null>(null);
+
   const [labels] = useState(() => ({
     commands: gt`Editing commands`,
     bold: gt`Bold`,
@@ -115,11 +383,12 @@ export function InkEditor({
     row: gt`Row`,
     column: gt`Column`,
   }));
-  const writing = gt`Paragraph`,
-    formula = gt`Formula`,
-    protectedContent = gt`Open protected content in Source`;
+  const writing = gt`Paragraph`;
+  const formula = gt`Formula`;
+  const protectedContent = gt`Open protected content in Source`;
   const unstored = gt`Recovery storage is full. Copy your text before leaving.`;
   const refused = gt`This edit could not be applied. Copy your text here. Escape returns to the paper and keeps a recovery copy.`;
+
   const eligible =
     session.eligible &&
     !settings.disabled &&
@@ -131,12 +400,191 @@ export function InkEditor({
         settings.environmentId &&
         (settings.rootRelativePath || settings.relativePath)
       ));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind one canvas viewport and its native input to this document
+
+  const readOnly = Boolean(settings.disabled || settings.projectIncomplete);
+
+  // Compute exact Visual paper presentation geometry and styles.
+  const setupSource = settings.sourceSnapshot.setupSource;
+  const layout = latexVisualLayoutProfile(setupSource);
+  const documentLanguage = latexDocumentLanguage(setupSource);
+  const documentLinks = latexDocumentLinkColors(setupSource);
+  const colors = latexDocumentColors(setupSource);
+  const fontEngine = latexFontEngine(setupSource);
+  const headingStyles = latexDocumentHeadingStyles(layout.documentClass);
+  const pageHeight = layout.paperHeightIn * CSS_PIXELS_PER_INCH;
+  const paperWidth = layout.paperWidthIn * CSS_PIXELS_PER_INCH;
+  const canvasWidth = paperWidth;
+  const bodyPixels = (layout.fontSizePt * CSS_PIXELS_PER_INCH) / TEX_POINTS_PER_INCH;
+  const readableZoom = 12 / bodyPixels;
+  const screenPage = (() => {
+    if (zoomMode !== "fit" || fitZoom >= readableZoom) return null;
+    const width = (fitZoom * paperWidth) / readableZoom;
+    const margins = (layout.marginLeftIn + layout.marginRightIn) * CSS_PIXELS_PER_INCH;
+    const kept = Math.min(margins, Math.max(2 * bodyPixels, width - (paperWidth - margins)));
+    const left = margins > 0 ? (layout.marginLeftIn * CSS_PIXELS_PER_INCH) / margins : 0.5;
+    return {
+      paperWidthIn: width / CSS_PIXELS_PER_INCH,
+      marginLeftIn: (kept * left) / CSS_PIXELS_PER_INCH,
+      marginRightIn: (kept * (1 - left)) / CSS_PIXELS_PER_INCH,
+    };
+  })();
+  const shownWidth = screenPage ? screenPage.paperWidthIn * CSS_PIXELS_PER_INCH : canvasWidth;
+  const zoom = zoomMode === "fit" ? (screenPage ? readableZoom : fitZoom) : zoomMode;
+  const texPixels = (points: number) => `${(points * CSS_PIXELS_PER_INCH) / TEX_POINTS_PER_INCH}px`;
+  const paperColors = Object.fromEntries(
+    Object.entries(colors).map(([name, value]) => [`--scient-color-${name}`, value]),
+  );
+  const paperStyle = {
+    ...paperColors,
+    "--scient-latex-link-color": documentLinks.link,
+    "--scient-latex-citation-color": documentLinks.citation,
+    "--scient-latex-url-color": documentLinks.url,
+    "--scient-latex-link-frame": documentLinks.linkFrame,
+    "--scient-latex-url-frame": documentLinks.urlFrame,
+    "--scient-latex-citation-frame": documentLinks.citationFrame,
+    "--scient-latex-link-frame-width": documentLinks.frameWidth,
+    ...Object.fromEntries(
+      Object.entries(latexVisualFontMetrics(layout.baseFontPt)).flatMap(
+        ([name, [size, baseline]]) => [
+          [`--scient-latex-size-${name}`, texPixels(size)],
+          [`--scient-latex-baseline-${name}`, texPixels(baseline)],
+        ],
+      ),
+    ),
+    "--scient-latex-paper-width": `${shownWidth}px`,
+    "--scient-latex-canvas-width": `${shownWidth}px`,
+    "--scient-latex-paper-height": `${pageHeight}px`,
+    "--scient-latex-text-height": `calc(${pageHeight}px - ${layout.marginTopIn + layout.marginBottomIn}in)`,
+    "--scient-latex-margin-top": `${layout.marginTopIn}in`,
+    "--scient-latex-margin-right": `${screenPage?.marginRightIn ?? layout.marginRightIn}in`,
+    "--scient-latex-margin-bottom": `${layout.marginBottomIn}in`,
+    "--scient-latex-margin-left": `${screenPage?.marginLeftIn ?? layout.marginLeftIn}in`,
+    "--scient-latex-font-size": texPixels(layout.fontSizePt),
+    "--scient-latex-normal-ex": texPixels(layout.fontSizePt * 0.43056),
+    "--scient-latex-font-family": layout.fontFamily,
+    "--scient-latex-sans-font": layout.sansFontFamily,
+    "--scient-latex-mono-font": layout.monoFontFamily,
+    "--scient-latex-hebrew-font": latexLanguageFont(
+      documentLanguage.hebrewFont,
+      '"David", "Noto Serif Hebrew", serif',
+    ),
+    "--scient-latex-english-font": latexLanguageFont(
+      documentLanguage.englishFont,
+      '"KaTeX_Main", "Cambria", serif',
+    ),
+    "--scient-latex-text-direction": documentLanguage.directionKnown
+      ? documentLanguage.direction
+      : "ltr",
+    "--scient-latex-paragraph-direction": documentLanguage.directionKnown
+      ? documentLanguage.direction
+      : "ltr",
+    "--scient-latex-text-align": layout.textAlign,
+    "--scient-latex-line-height": String(layout.lineHeight),
+  } as CSSProperties;
+
+  const pageMetrics: InkPageMetrics = {
+    paperWidth: shownWidth,
+    paperHeight: pageHeight,
+    marginTop: layout.marginTopIn * CSS_PIXELS_PER_INCH,
+    marginBottom: layout.marginBottomIn * CSS_PIXELS_PER_INCH,
+    marginLeft: (screenPage?.marginLeftIn ?? layout.marginLeftIn) * CSS_PIXELS_PER_INCH,
+    marginRight: (screenPage?.marginRightIn ?? layout.marginRightIn) * CSS_PIXELS_PER_INCH,
+    gap: 24,
+    fontSize: Math.round(bodyPixels),
+  };
+  const pageMetricsKey = JSON.stringify(pageMetrics);
+  const initialPageMetrics = useRef(pageMetrics);
+
+  const measureFitZoom = useStableCallback(() => {
+    const scroll = visualScroll.current;
+    if (!scroll) return null;
+    const scale = pdfFitWidthScale(scroll.clientWidth, canvasWidth);
+    if (scale === null || Math.round(scale * 100) <= 0) return null;
+    return scale;
+  });
+
+  const fitting = zoomMode === "fit";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe width only while it determines the page scale
   useLayoutEffect(() => {
-    if (!eligible) return;
+    const scroll = visualScroll.current;
+    if (!scroll || !fitting) return;
+    const scale = pdfFitWidthScale(scroll.clientWidth, canvasWidth);
+    if (scale !== null && Math.round(scale * 100) > 0) setFitZoom(scale);
+    return observeLatexWidth(scroll, (width) => {
+      const next = pdfFitWidthScale(width, canvasWidth);
+      if (next !== null && Math.round(next * 100) > 0) setFitZoom(next);
+    });
+  }, [canvasWidth, fitting]);
+
+  const changeZoom = useLatexPinchZoom(visualScroll, zoom, setZoomMode, () => {});
+  const fitWidth = () => {
+    const scale = measureFitZoom() ?? fitZoom;
+    changeZoom(scale, () => {
+      setFitZoom(scale);
+      setZoomMode("fit");
+    });
+  };
+
+  const syncZoomFrame = useStableCallback((scale: number = zoom) => {
+    const frame = zoomFrame.current;
+    const stage = paperStage.current;
+    if (!frame || !stage) return;
+    const height = stage.offsetHeight;
+    measuredStage.current = { element: stage, height };
+    const nextHeight = `${height * scale}px`;
+    if (frame.style.height !== nextHeight) frame.style.height = nextHeight;
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs the zoom frame DOM height to the paper stage via a ResizeObserver until unmount
+  useLayoutEffect(() => {
+    const stage = paperStage.current;
+    if (!stage) return;
+    syncZoomFrame();
+    return observeResize(stage, (entries) => {
+      const entry = entries.find((value) => value.target === stage);
+      if (!entry) return;
+      const height = entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
+      if (measuredStage.current?.element === stage && measuredStage.current.height === height)
+        return;
+      measuredStage.current = { element: stage, height };
+      syncZoomFrame();
+    });
+  }, [syncZoomFrame]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resizes the zoom frame DOM node when the zoom changes
+  useLayoutEffect(() => {
+    syncZoomFrame(zoom);
+    binding.current?.syncLayout();
+  }, [syncZoomFrame, zoom]);
+
+  const handlePageChange = useStableCallback((page: number, count: number) => {
+    livePage.set(page);
+    setPageCount((current) => (current === count ? current : count));
+  });
+
+  const handleLayoutChange = useStableCallback(() => {
+    syncZoomFrame();
+  });
+
+  // oxlint-disable-next-line t3code/no-manual-memo -- keep one stable paper host connector so Ink stays mounted across rerenders
+  const connectPaper = useCallback((element: HTMLDivElement | null) => {
+    paperHostRef.current = element;
+    return () => {
+      if (paperHostRef.current === element) paperHostRef.current = null;
+    };
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind one Ink engine viewport directly inside VisualPaper
+  useLayoutEffect(() => {
+    if (!eligible || !paperHostRef.current || !visualScroll.current) return;
     let held: ReturnType<typeof parkUnappliedInput> | null = null;
     const id = randomUUID();
-    const view = mountInk(host.current!, session.paper, {
+    const view = mountInk(paperHostRef.current, session.paper, {
+      toolbar: false,
+      scrollContainer: visualScroll.current,
+      pageMetrics: initialPageMetrics.current,
+      onPageChange: handlePageChange,
+      onLayoutChange: handleLayoutChange,
       labels,
       figures: setTargets,
       writing,
@@ -153,8 +601,18 @@ export function InkEditor({
       },
     });
     binding.current = view;
+    setInkState(view.snapshot());
+    setPageCount(view.pageCount());
+    livePage.set(view.page());
+    syncZoomFrame();
+    const unsubscribe = view.subscribe(() => {
+      const next = view.snapshot();
+      setInkState(next);
+      setPageCount((current) => (current === next.pageCount ? current : next.pageCount));
+    });
     opened();
     return () => {
+      unsubscribe();
       binding.current = null;
       view.unmount();
       editing(false);
@@ -172,7 +630,22 @@ export function InkEditor({
     protectedContent,
     refused,
     unstored,
+    handlePageChange,
+    handleLayoutChange,
+    syncZoomFrame,
+    livePage,
   ]);
+
+  const appliedMetricsKey = useRef(pageMetricsKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sync page geometry changes into the mounted Ink viewport
+  useLayoutEffect(() => {
+    if (!eligible) return;
+    if (appliedMetricsKey.current === pageMetricsKey) return;
+    appliedMetricsKey.current = pageMetricsKey;
+    binding.current?.syncLayout(JSON.parse(pageMetricsKey) as InkPageMetrics);
+    syncZoomFrame();
+  }, [eligible, pageMetricsKey, syncZoomFrame]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the current owner's save and history callbacks without rebuilding the viewport
   useLayoutEffect(() => {
     if (!eligible) return;
@@ -180,20 +653,20 @@ export function InkEditor({
     registerBackgroundCommit?.({ inspect, commit: inspect });
     registerFinishEditing?.(() => inspect() === "clean");
     if (settings.sourceOwner)
-      liveHistory?.((redo) => inspect() === "clean" && session.paper.history(redo));
+      liveHistory?.((redo) => inspect() === "clean" && (binding.current?.history(redo) ?? false));
     return () => {
       liveHistory?.(null);
       registerFinishEditing?.(null);
       registerBackgroundCommit?.(null);
     };
   }, [
-    session,
     eligible,
     registerBackgroundCommit,
     registerFinishEditing,
     liveHistory,
     settings.sourceOwner,
   ]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a competing document change invalidates the display addresses and requires fresh preparation
   useLayoutEffect(() => {
     if (
@@ -221,31 +694,1320 @@ export function InkEditor({
     session,
     standard,
   ]);
+
+  // Command dispatch through Ink
+  const runAction = useStableCallback((action: InkAction) => {
+    if (readOnly) return false;
+    const view = binding.current;
+    if (!view) return false;
+    view.focus({ preventScroll: true });
+    const ok = view.apply(action);
+    if (!ok) setNotice(gt`This change is unavailable here.`);
+    return ok;
+  });
+
+  const runInkCommand = useStableCallback((cmd: InkCommand, failureMessage?: string) => {
+    if (readOnly) return false;
+    const ok = binding.current?.command(cmd) ?? false;
+    if (!ok) setNotice(failureMessage ?? gt`This change is unavailable here.`);
+    return ok;
+  });
+
+  const undo = useStableCallback(() => {
+    if (readOnly) return;
+    binding.current?.history(false);
+    binding.current?.focus({ preventScroll: true });
+  });
+  const redo = useStableCallback(() => {
+    if (readOnly) return;
+    binding.current?.history(true);
+    binding.current?.focus({ preventScroll: true });
+  });
+
+  const hasAction = (action: InkAction) => inkState.actions.includes(action);
+  const returnToEditor = useStableCallback((outside?: boolean) => {
+    if (!outside) binding.current?.focus({ preventScroll: true });
+  });
+
+  // Search controller wired to Ink
+  const closeFind = useStableCallback(() => {
+    setFindOpen(false);
+    binding.current?.clearFind();
+    setSearchState(EMPTY_SEARCH);
+    binding.current?.focus({ preventScroll: true });
+  });
+  const showFind = useStableCallback(() => {
+    setFindOpen(true);
+    setFindFocusRequest((v) => v + 1);
+  });
+  const findController: ScientFindBarController = {
+    view: { focus: () => binding.current?.focus({ preventScroll: true }) },
+    configureFind: (input) => {
+      const next = binding.current?.find(input.query, {
+        caseSensitive: input.caseSensitive,
+        wholeWord: input.wholeWord,
+      });
+      setSearchState(next ?? EMPTY_SEARCH);
+    },
+    navigateFind: (direction) => {
+      const next = binding.current?.navigateFind(direction);
+      if (next) setSearchState(next);
+    },
+    replaceFind: (replacement, all) => {
+      if (readOnly) return false;
+      const ok = binding.current?.replaceFind(replacement, all) ?? false;
+      if (ok) {
+        const next = binding.current?.find(searchState.query, {
+          caseSensitive: searchState.caseSensitive,
+          wholeWord: searchState.wholeWord,
+        });
+        if (next) setSearchState(next);
+      }
+      return ok;
+    },
+    closeFind,
+    setFindOpen: (open) => (open ? showFind() : closeFind()),
+  };
+  const findSnapshot: ScientFindBarState = {
+    editable: !readOnly,
+    findActiveIndex: searchState.activeIndex,
+    findCaseSensitive: searchState.caseSensitive,
+    findFocusRequest,
+    findMatchCount: searchState.total,
+    findOpen,
+    findQuery: searchState.query,
+    findWholeWord: searchState.wholeWord,
+  };
+  const headerSearch: ReaderSearch = {
+    query: searchState.query,
+    current: searchState.total > 0 ? searchState.activeIndex + 1 : 0,
+    total: searchState.total,
+    notFound: searchState.query !== "" && searchState.total === 0,
+    focusRequest: searchFocus,
+    onQuery: (query) =>
+      findController.configureFind({
+        query,
+        caseSensitive: searchState.caseSensitive,
+        wholeWord: searchState.wholeWord,
+      }),
+    onNavigate: (backwards) => findController.navigateFind(backwards ? -1 : 1),
+    onClear: () =>
+      findOpen
+        ? closeFind()
+        : findController.configureFind({ query: "", caseSensitive: false, wholeWord: false }),
+    onLeave: () => binding.current?.focus({ preventScroll: true }),
+  };
+
+  const runReaderAction = useStableCallback((command: string) => {
+    if (command === "pdf.find") setSearchFocus((request) => request + 1);
+    else if (command === "pdf.zoomIn") applyPdfZoomStep(zoom, "in", changeZoom);
+    else if (command === "pdf.zoomOut") applyPdfZoomStep(zoom, "out", changeZoom);
+    else if (command === "pdf.actualSize") changeZoom(1);
+    else return false;
+    return true;
+  });
+  const readerAction = useRef(runReaderAction);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the reader action callback for the shortcut host to call
+  useLayoutEffect(() => {
+    readerAction.current = runReaderAction;
+  });
+  useHostedReaderShortcuts(readerAction);
+
+  const insertTable = useStableCallback((rows: number, columns: number) => {
+    if (readOnly) return;
+    const ok = binding.current?.command({ kind: "insertTable", rows, columns });
+    if (!ok) setNotice(gt`This change is unavailable here.`);
+  });
+
+  const insertActions: LatexInsertAction[] = [
+    ...headingStyles.slice(0, 3).map(({ level, label }) => ({
+      id: `heading-${level}`,
+      label: messages(label),
+      description: gt`Add a heading to the document outline`,
+      group: "Text",
+      disabled: !hasAction(`heading${level}` as InkAction),
+      run: () =>
+        void runAction(
+          (newHeadingNumbered ? `heading${level}` : `heading${level}Unnumbered`) as InkAction,
+        ),
+    })),
+    {
+      id: "paragraph",
+      label: messages(WRITING_COMMAND_LABELS.text),
+      description: gt`Continue with ordinary text`,
+      group: "Text",
+      disabled: !hasAction("paragraph"),
+      run: () => void runAction("paragraph"),
+    },
+    {
+      id: "inline-math",
+      label: gt`Inline math`,
+      description: gt`Write mathematics within a sentence (Alt+=)`,
+      group: "Math",
+      disabled: !hasAction("inlineMath"),
+      run: () => void runAction("inlineMath"),
+    },
+    {
+      id: "equation",
+      label: gt`Display math`,
+      description: gt`Write an equation on its own line`,
+      group: "Math",
+      disabled: !hasAction("displayMath"),
+      run: () => void runAction("displayMath"),
+    },
+    {
+      id: "aligned",
+      label: gt`Aligned equations`,
+      description: gt`Write multiple equations aligned at a relation`,
+      group: "Math",
+      disabled: !hasAction("aligned"),
+      run: () => void runAction("aligned"),
+    },
+    {
+      id: "matrix",
+      label: gt`Matrix`,
+      description: gt`Choose rows, columns, and brackets`,
+      group: "Math",
+      run: () => setMathPicker("matrix"),
+    },
+    {
+      id: "cases",
+      label: gt`Cases`,
+      description: gt`Write a piecewise expression with conditions`,
+      group: "Math",
+      disabled: !hasAction("cases"),
+      run: () => void runAction("cases"),
+    },
+    {
+      id: "math-symbols",
+      label: gt`Symbols`,
+      description: gt`Find symbols, fractions, roots, and other math structures`,
+      group: "Math",
+      run: () => setMathPicker("symbols"),
+    },
+    {
+      id: "figure",
+      label: gt`Figure`,
+      description: gt`Choose an image from your project`,
+      group: "Objects",
+      disabled: true,
+      disabledReason: gt`Inserting a new figure is not yet supported in this engine.`,
+      run: () => {},
+    },
+    ...(
+      [
+        "theorem",
+        "definition",
+        "proof",
+        "lemma",
+        "claim",
+        "proposition",
+        "corollary",
+        "example",
+        "remark",
+      ] as const
+    ).map((environment) => ({
+      id: environment,
+      label: environment[0]!.toUpperCase() + environment.slice(1),
+      description: gt`Add an academic statement`,
+      group: "Academic",
+      run: () => {
+        runInkCommand(
+          { kind: "insertBlock", block: environment },
+          gt`This block requires a declaration in the document preamble.`,
+        );
+      },
+    })),
+    {
+      id: "reference",
+      disabled: true,
+      disabledReason: gt`Inserting cross-references is not yet supported in this engine.`,
+      label: gt`Cross-reference`,
+      description: gt`Refer to a labelled heading, equation, figure, table, or theorem`,
+      group: "References",
+      run: () => {},
+    },
+    {
+      id: "citation",
+      disabled: true,
+      disabledReason: gt`Inserting citations is not yet supported in this engine.`,
+      label: gt`Citation`,
+      description: gt`Cite one or more bibliography sources`,
+      group: "References",
+      run: () => {},
+    },
+    {
+      id: "link",
+      disabled: true,
+      disabledReason: gt`Inserting links is not yet supported in this engine.`,
+      label: messages(WRITING_COMMAND_LABELS.link),
+      description: gt`Link text to a web or email address`,
+      group: "References",
+      run: () => {},
+    },
+    {
+      id: "footnote",
+      disabled: true,
+      disabledReason: gt`Inserting footnotes is not yet supported in this engine.`,
+      label: gt`Footnote`,
+      description: gt`Add a note to this text`,
+      group: "References",
+      run: () => {},
+    },
+    {
+      id: "code",
+      label: gt`Code block`,
+      description: gt`Insert a text block`,
+      group: "Text blocks",
+      run: () => {
+        runInkCommand({ kind: "insertBlock", block: "code" });
+      },
+    },
+    {
+      id: "verbatim",
+      label: gt`Literal text`,
+      description: gt`Insert a text block`,
+      group: "Text blocks",
+      run: () => {
+        runInkCommand({ kind: "insertBlock", block: "verbatim" });
+      },
+    },
+    {
+      id: "bibliography",
+      disabled: true,
+      disabledReason: gt`Inserting a bibliography is not yet supported in this engine.`,
+      label: gt`Bibliography`,
+      description: gt`Insert a reference list`,
+      group: "References",
+      run: () => {},
+    },
+    {
+      id: "abstract",
+      label: gt`Abstract`,
+      description: gt`Add a summary`,
+      group: "Academic",
+      run: () => {
+        runInkCommand({ kind: "insertBlock", block: "abstract" });
+      },
+    },
+    {
+      id: "contents",
+      disabled: true,
+      disabledReason: gt`Inserting a table of contents is not yet supported in this engine.`,
+      label: gt`Table of contents`,
+      description: gt`Use the document headings`,
+      group: "References",
+      run: () => {},
+    },
+    {
+      id: "verse",
+      disabled: true,
+      disabledReason: gt`Inserting verse blocks is not yet supported in this engine.`,
+      label: gt({ context: "A LaTeX block for poetry" })`Verse`,
+      description: gt`Insert a text block`,
+      group: "Text blocks",
+      run: () => {},
+    },
+    {
+      id: "pagebreak",
+      label: gt`Page break`,
+      description: gt`Start the next content on a new page`,
+      group: "Layout",
+      disabled: !hasAction("pageBreak"),
+      run: () => void runAction("pageBreak"),
+    },
+  ];
+
+  // Keyboard shortcuts wired to Ink and Visual controls
+  const shortcutAction = useStableCallback((id: string) => {
+    if (id.startsWith("pdf.")) return runReaderAction(id);
+    if (id === "latex.shortcuts") {
+      setShortcutsOpen(true);
+      return true;
+    }
+    if (id === "latex.outline") {
+      setNavigationOpen((open) => !open);
+      return true;
+    }
+    if (readOnly) return false;
+    if (id === "latex.bold") return runAction("bold");
+    if (id === "latex.italic") return runAction("italic");
+    if (id === "latex.underline") return runAction("underline");
+    if (id === "latex.inlineCode") return runAction("code");
+    if (id === "latex.clearFormatting") return runAction("clearFormatting");
+    if (id === "latex.paragraph") return runAction("paragraph");
+    if (id === "latex.section")
+      return runAction(newHeadingNumbered ? "heading1" : "heading1Unnumbered");
+    if (id === "latex.subsection")
+      return runAction(newHeadingNumbered ? "heading2" : "heading2Unnumbered");
+    if (id === "latex.subsubsection")
+      return runAction(newHeadingNumbered ? "heading3" : "heading3Unnumbered");
+    if (id === "latex.bulletList") return runAction("bulletList");
+    if (id === "latex.orderedList") return runAction("orderedList");
+    if (id === "latex.table") {
+      insertTable(2, 2);
+      return true;
+    }
+    if (id === "math.palette") {
+      setMathPicker("symbols");
+      return true;
+    }
+    if (id === "math.inline") return runAction("inlineMath");
+    if (id === "math.display") return runAction("displayMath");
+    if (id.startsWith("math.")) {
+      const cmd = mathCommand(id);
+      const custom = getKeyboardPreferences().preferences.customMath?.find(
+        (entry) => entry.id === id,
+      );
+      if (!cmd && !custom) return false;
+      const selected = binding.current?.snapshot().selectedText ?? "";
+      const edit = custom
+        ? customMathEdit(custom, selected, { from: 0, to: selected.length })
+        : commandEdit(cmd!, selected, { from: 0, to: selected.length });
+      return Boolean(
+        binding.current?.command({ kind: "insertMath", notation: edit.insert, display: false }),
+      );
+    }
+    return false;
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attach latex, math and reader shortcuts to the Visual workspace
+  useEffect(() => {
+    const workspace = workspaceRef.current;
+    if (!workspace || !eligible) return;
+    return attachShortcutHost(workspace, ["latex", "math", "pdf"], {
+      capture: true,
+      feedback: setShortcutHint,
+      accepts: (event, command) => {
+        if (binding.current?.state() === "composing") return false;
+        const target = event.target;
+        if (!(target instanceof Element)) return false;
+        if (command === "pdf.find") return true;
+        const inPaper = Boolean(paperHostRef.current?.contains(target));
+        if (inPaper) return true;
+        return !target.closest("input, textarea, select, math-field");
+      },
+      execute: (id) => shortcutAction(id),
+    });
+  }, [eligible, shortcutAction]);
+
   if (!eligible) return null;
-  return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        minHeight: 0,
-        height: "100%",
-        width: "100%",
-      }}
-    >
-      <button
-        type="button"
-        className="scient-latex-mode-button"
+
+  const mathActive = inkState.math;
+  const formattingAvailable = !readOnly && !inkState.listing && !inkState.table;
+  const headingNumbered = inkState.heading?.numbered ?? newHeadingNumbered;
+  const headingIcons = [Heading1, Heading2, Heading3, Heading4, Heading5, Heading6];
+  const headingIcon = (level: number) => {
+    const Icon =
+      headingIcons[headingStyles.findIndex((style) => style.level === level)] ?? Heading1;
+    return <Icon className="size-4" />;
+  };
+
+  const formatActions: readonly {
+    id: string;
+    label: string;
+    icon: ReactNode;
+    action: () => void;
+    active: boolean;
+    disabled: boolean;
+  }[] = (
+    [
+      ["latex.bold", "bold", "bold"],
+      ["latex.italic", "italic", "italic"],
+      ["latex.underline", "underline", "underline"],
+      ["latex.strike", "strikethrough", null],
+      ["latex.inlineCode", "inlineCode", "code"],
+    ] as const
+  ).map(([id, command, inkAction]) => ({
+    id,
+    label:
+      id === "latex.inlineCode" && mathActive
+        ? gt`Monospace`
+        : messages(WRITING_COMMAND_LABELS[command as WritingCommandId]),
+    icon: <WritingCommandIcon command={command as WritingCommandId} />,
+    action: () => {
+      if (inkAction) runAction(inkAction);
+    },
+    active: inkAction !== null && inkState.styles.includes(inkAction as InkStyle),
+    disabled: !formattingAvailable || inkAction === null || !hasAction(inkAction),
+  }));
+
+  const currentStyleValue = inkState.heading ? String(inkState.heading.level) : "paragraph";
+  const writingTextContents = {
+    paragraphStyle: (
+      <>
+        <MenuRadioGroup value={currentStyleValue}>
+          <DockCommandRadioItem
+            value="paragraph"
+            disabled={readOnly || (!inkState.paragraph && !hasAction("paragraph"))}
+            onClick={() => {
+              if (!inkState.paragraph) runAction("paragraph");
+            }}
+          >
+            <MenuRow
+              icon={<WritingCommandIcon command="text" />}
+              label={gt`Paragraph`}
+              shortcut={menuShortcut("latex.paragraph")}
+            />
+          </DockCommandRadioItem>
+        </MenuRadioGroup>
+        <MenuSeparator />
+        <MenuRadioGroup value={currentStyleValue}>
+          {headingStyles.map(({ level, label, command }) => {
+            const actionName = (
+              headingNumbered ? `heading${level}` : `heading${level}Unnumbered`
+            ) as InkAction;
+            const supported = level >= 1 && level <= 3 && hasAction(actionName);
+            return (
+              <DockCommandRadioItem
+                key={level}
+                value={String(level)}
+                disabled={readOnly || !supported}
+                onClick={() => {
+                  if (supported) runAction(actionName);
+                }}
+              >
+                <MenuRow
+                  icon={headingIcon(level)}
+                  label={messages(label)}
+                  shortcut={
+                    command === "section" || command === "subsection" || command === "subsubsection"
+                      ? menuShortcut(`latex.${command}`)
+                      : undefined
+                  }
+                />
+              </DockCommandRadioItem>
+            );
+          })}
+        </MenuRadioGroup>
+        <MenuCheckboxItem
+          variant="switch"
+          checked={headingNumbered}
+          disabled={readOnly || (Boolean(inkState.heading) && !hasAction("toggleHeadingNumbered"))}
+          closeOnClick={false}
+          onCheckedChange={(numbered) => {
+            if (readOnly) return;
+            setNewHeadingNumbered(numbered);
+            if (inkState.heading && inkState.heading.numbered !== numbered)
+              runAction("toggleHeadingNumbered");
+          }}
+        >
+          <T>Numbered headings</T>
+        </MenuCheckboxItem>
+        <MenuSeparator />
+        <MenuRadioGroup value={currentStyleValue}>
+          <DockCommandRadioItem value="quote" disabled onClick={() => {}}>
+            <MenuRow
+              icon={<WritingCommandIcon command="quote" />}
+              label={messages(WRITING_COMMAND_LABELS.quote)}
+            />
+          </DockCommandRadioItem>
+          <DockCommandRadioItem value="quotation" disabled onClick={() => {}}>
+            <MenuRow label={gt`Long quotation`} />
+          </DockCommandRadioItem>
+        </MenuRadioGroup>
+      </>
+    ),
+    formatting: (
+      <>
+        {formatActions.map((action) => (
+          <DockCommandCheckboxItem
+            key={action.id}
+            keepOpen={!mathActive}
+            checked={action.active}
+            disabled={action.disabled}
+            aria-keyshortcuts={commandShortcut(action.id)?.ariaKeyShortcuts}
+            data-shortcut-command={action.id}
+            onClick={action.action}
+          >
+            <MenuRow
+              icon={action.icon}
+              label={action.label}
+              shortcut={commandShortcut(action.id)}
+            />
+          </DockCommandCheckboxItem>
+        ))}
+        <MenuSeparator />
+        <DockCommandItem disabled>
+          <T>Copy bold and italic</T>
+        </DockCommandItem>
+        <DockCommandItem disabled>
+          <T>Apply copied formatting</T>
+        </DockCommandItem>
+        <MenuSeparator />
+        <DockCommandItem
+          keepOpen
+          disabled={readOnly || mathActive || !hasAction("clearFormatting")}
+          aria-keyshortcuts={commandShortcut("latex.clearFormatting")?.ariaKeyShortcuts}
+          data-shortcut-command="latex.clearFormatting"
+          onClick={() => runAction("clearFormatting")}
+        >
+          <MenuRow
+            icon={<WritingCommandIcon command="clearFormatting" />}
+            label={messages(WRITING_COMMAND_LABELS.clearFormatting)}
+            shortcut={commandShortcut("latex.clearFormatting")}
+          />
+        </DockCommandItem>
+      </>
+    ),
+    formattingScope: "latex" as const,
+    font: (
+      <FontControls
+        family={null}
+        size={null}
+        familyMixed={false}
+        sizeMixed={false}
+        disabled
+        isAvailable={(name) => latexFontAvailable(fontEngine, name)}
+        unavailableNote={gt`Needs XeLaTeX or LuaLaTeX`}
+        onFamily={() => {}}
+        onSize={() => {}}
+        onStep={() => {}}
+      />
+    ),
+    alignment: (
+      <MenuRadioGroup value="justified">
+        <DockCommandRadioItem value="flushleft" disabled onClick={() => {}}>
+          <MenuRow label={gt`Left-aligned text`} />
+        </DockCommandRadioItem>
+        <DockCommandRadioItem value="flushright" disabled onClick={() => {}}>
+          <MenuRow label={gt`Right-aligned text`} />
+        </DockCommandRadioItem>
+      </MenuRadioGroup>
+    ),
+    commandScope: "latex",
+  };
+  const writingTextTools = <TextMenu {...writingTextContents} disabled={readOnly} />;
+
+  const listValue =
+    inkState.list === "bullet"
+      ? "bulletList"
+      : inkState.list === "ordered"
+        ? "orderedList"
+        : "none";
+  const activeListLabel =
+    inkState.list === "ordered"
+      ? gt`List: Numbered`
+      : inkState.list === "bullet"
+        ? gt`List: Bullet`
+        : gt`List: None`;
+  const listMenu = (
+    <MenuRadioGroup value={listValue}>
+      {(
+        [
+          {
+            value: "bulletList" as const,
+            label: messages(WRITING_COMMAND_LABELS.bulletList),
+            icon: <WritingCommandIcon command="bulletList" />,
+            shortcut: menuShortcut("latex.bulletList"),
+          },
+          {
+            value: "orderedList" as const,
+            label: messages(WRITING_COMMAND_LABELS.numberedList),
+            icon: <WritingCommandIcon command="numberedList" />,
+            shortcut: menuShortcut("latex.orderedList"),
+          },
+        ] as const
+      ).map(({ value, label, icon, shortcut }) => (
+        <DockCommandRadioItem
+          key={value}
+          value={value}
+          disabled={readOnly || !hasAction(value)}
+          aria-keyshortcuts={shortcut?.ariaKeyShortcuts}
+          onClick={() => runAction(value)}
+        >
+          <MenuRow icon={icon} label={label} shortcut={shortcut} />
+        </DockCommandRadioItem>
+      ))}
+      <MenuSeparator />
+      <DockCommandRadioItem
+        value="none"
+        disabled={readOnly || (Boolean(inkState.list) && !hasAction("paragraph"))}
         onClick={() => {
-          if (binding.current?.state() === "clean") standard();
+          if (inkState.list) runAction("paragraph");
         }}
-      >{gt`Use standard Visual`}</button>
+      >
+        <MenuRow
+          icon={<WritingCommandIcon command="noList" />}
+          label={messages(WRITING_COMMAND_LABELS.noList)}
+        />
+      </DockCommandRadioItem>
+    </MenuRadioGroup>
+  );
+  const writingListTools = (
+    <>
+      <DockMenu
+        commandScope="latex"
+        label={activeListLabel}
+        icon={
+          <WritingCommandIcon
+            command={inkState.list === "ordered" ? "numberedList" : "bulletList"}
+          />
+        }
+        disabled={readOnly}
+        popupClassName="w-48"
+      >
+        {listMenu}
+      </DockMenu>
+      <DockDivider />
+    </>
+  );
+
+  const docInsertActions = documentInsertActions(insertActions);
+  const insertMenuProps = {
+    actions: docInsertActions,
+    disabled: readOnly,
+    unavailableReason: mathActive
+      ? gt`Finish editing math to insert a document element. Math tools remain in Math.`
+      : undefined,
+    onInsertTable: insertTable,
+    onReturnFocus: () => binding.current?.focus({ preventScroll: true }),
+  };
+  const writingInsertTools = (
+    <div ref={linkAnchor} className="scient-latex-toolbar-group">
+      <LatexInsertMenu {...insertMenuProps} />
+      <DockDivider />
+    </div>
+  );
+  const writingRowAnchors = (
+    <LatexInsertMenu
+      {...insertMenuProps}
+      anchorOnly
+      open={insertOpen && !readOnly}
+      onOpenChange={setInsertOpen}
+    />
+  );
+
+  const writingMathItems = (
+    <LatexMathMenuItems
+      placement={mathActive ? "inline-math" : ""}
+      disabled={readOnly}
+      displayAvailable={!mathActive && hasAction("displayMath")}
+      onPlacement={(display) => runAction(display ? "displayMath" : "inlineMath")}
+      onAligned={() => runAction("aligned")}
+      matrixEnvironment={matrixEnvironment}
+      onMatrixEnvironment={setMatrixEnvironment}
+      onCases={() => runAction("cases")}
+      onInsert={(choice) => {
+        const env = choice.environment;
+        if (env === "aligned") {
+          runAction("aligned");
+          return;
+        }
+        if (env === "cases") {
+          runAction("cases");
+          return;
+        }
+        const matrixEnv = env === "smallmatrix" ? "matrix" : env;
+        if (
+          !binding.current?.command({
+            kind: "insertMatrix",
+            environment: matrixEnv,
+            rows: choice.rows,
+            columns: choice.columns,
+            display: choice.display,
+          })
+        )
+          setNotice(gt`This change is unavailable here.`);
+      }}
+      onBrackets={(choice) => {
+        if (
+          !binding.current?.command({
+            kind: "insertBrackets",
+            left: choice.left,
+            right: choice.right,
+            size: choice.size,
+          })
+        )
+          setNotice(gt`This change is unavailable here.`);
+      }}
+      onSymbols={() => setMathPicker("symbols")}
+    />
+  );
+  const writingMathBar = (
+    <>
+      <DockMenu
+        commandScope="latex"
+        label={gt`Math`}
+        icon={
+          <span className="text-[13px]">
+            <T>Math</T>
+          </span>
+        }
+        disabled={readOnly}
+        popupClassName="w-max [&_[role=menuitem]]:whitespace-nowrap [&_[role=menuitemradio]]:whitespace-nowrap"
+      >
+        {writingMathItems}
+      </DockMenu>
+      <DockDivider />
+    </>
+  );
+
+  const documentItems = (
+    <>
+      <MenuSub>
+        <MenuSubTrigger disabled>
+          <T>Title &amp; authors</T>
+        </MenuSubTrigger>
+        <MenuSubPopup className="w-max min-w-0" data-dock-command-scope="latex">
+          <DockCommandItem disabled>
+            <T>Edit title</T>
+          </DockCommandItem>
+        </MenuSubPopup>
+      </MenuSub>
+      <MenuSeparator />
+      <MenuSub>
+        <MenuSubTrigger disabled>
+          <T>Document settings</T>
+        </MenuSubTrigger>
+        <MenuSubPopup
+          className="w-96 max-w-[calc(100vw-2rem)]"
+          aria-label={gt`Document settings`}
+          data-dock-command-scope="latex"
+        />
+      </MenuSub>
+      <MenuSeparator />
+      <DockCommandItem disabled>
+        <T>References</T>
+      </DockCommandItem>
+      {readOnly ? null : (
+        <DockCommandItem
+          aria-keyshortcuts={menuShortcut("pdf.find")?.ariaKeyShortcuts}
+          onClick={showFind}
+        >
+          <span>
+            <T>Find & Replace</T>
+          </span>
+          <MenuShortcut aria-hidden="true" dir="ltr">
+            {menuShortcut("pdf.find")?.display}
+          </MenuShortcut>
+        </DockCommandItem>
+      )}
+      {readerHost?.documentActions}
+      <MenuSeparator />
+      <DockCommandItem onClick={() => setShortcutsOpen(true)}>
+        <T>Keyboard shortcuts</T>
+      </DockCommandItem>
+    </>
+  );
+
+  const historyBar = (
+    <>
+      <DockButton
+        label={messages(WRITING_COMMAND_LABELS.undo)}
+        shortcut={scientMarkdownShortcut("undo")}
+        icon={<WritingCommandIcon command="undo" />}
+        disabled={readOnly || !inkState.canUndo}
+        onClick={undo}
+      />
+      <DockButton
+        label={messages(WRITING_COMMAND_LABELS.redo)}
+        shortcut={scientMarkdownShortcut("redo")}
+        icon={<WritingCommandIcon command="redo" />}
+        disabled={readOnly || !inkState.canRedo}
+        onClick={redo}
+      />
+      <DockDivider />
+    </>
+  );
+  const historyOverflow = (
+    <>
+      <DockCommandItem disabled={readOnly || !inkState.canUndo} onClick={undo}>
+        <WritingCommandIcon command="undo" /> {messages(WRITING_COMMAND_LABELS.undo)}
+      </DockCommandItem>
+      <DockCommandItem disabled={readOnly || !inkState.canRedo} onClick={redo}>
+        <WritingCommandIcon command="redo" /> {messages(WRITING_COMMAND_LABELS.redo)}
+      </DockCommandItem>
+    </>
+  );
+
+  // Table context tools inside Visual's footer context inspector
+  const tableContextToolbar = inkState.table ? (
+    <div
+      className="scient-latex-context-toolbar scient-latex-table-context"
+      data-context-presentation="inline"
+      role="toolbar"
+      aria-label={gt`Table tools`}
+      data-context-name={gt({ context: "LaTeX object" })`Table`}
+      data-context-position={gt`Table · row ${{ row: inkState.table.row + 1 }}, column ${{ column: inkState.table.column + 1 }}`}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <DockMenu
+        label={gt`Rows & columns`}
+        icon={gt`Rows & columns`}
+        commandScope="latex"
+        side="top"
+      >
+        <LatexFooterSubmenu label={<T>Rows</T>}>
+          <DockCommandItem
+            disabled={readOnly || !hasAction("insertRowAbove")}
+            onClick={() => runAction("insertRowAbove")}
+          >
+            {gt`Insert above`}
+          </DockCommandItem>
+          <DockCommandItem
+            disabled={readOnly || !hasAction("addRow")}
+            onClick={() => runAction("addRow")}
+          >
+            {gt`Insert below`}
+          </DockCommandItem>
+          <MenuSeparator />
+          <DockCommandItem
+            disabled={readOnly || !hasAction("deleteRow")}
+            variant="destructive"
+            onClick={() => runAction("deleteRow")}
+          >
+            {gt`Delete row`}
+          </DockCommandItem>
+        </LatexFooterSubmenu>
+        <LatexFooterSubmenu label={<T>Columns</T>}>
+          <DockCommandItem
+            disabled={readOnly || !hasAction("insertColumnLeft")}
+            onClick={() => runAction("insertColumnLeft")}
+          >
+            {gt`Insert left`}
+          </DockCommandItem>
+          <DockCommandItem
+            disabled={readOnly || !hasAction("addColumn")}
+            onClick={() => runAction("addColumn")}
+          >
+            {gt`Insert right`}
+          </DockCommandItem>
+          <MenuSeparator />
+          <DockCommandItem
+            disabled={readOnly || !hasAction("deleteColumn")}
+            variant="destructive"
+            onClick={() => runAction("deleteColumn")}
+          >
+            {gt`Delete column`}
+          </DockCommandItem>
+        </LatexFooterSubmenu>
+        <MenuSeparator />
+        <DockCommandItem
+          disabled={readOnly || !hasAction("deleteTable")}
+          variant="destructive"
+          onClick={() => runAction("deleteTable")}
+        >
+          {gt`Delete table`}
+        </DockCommandItem>
+      </DockMenu>
+      <DockMenu
+        label={gt({ context: "table cells menu" })`Cells`}
+        icon={gt({ context: "table cells menu" })`Cells`}
+        commandScope="latex"
+        side="top"
+      >
+        <DockCommandItem
+          disabled={readOnly || !hasAction("mergeRight")}
+          onClick={() => runAction("mergeRight")}
+        >
+          {gt`Merge cells`}
+        </DockCommandItem>
+        <DockCommandItem
+          disabled={readOnly || !hasAction("unmerge")}
+          onClick={() => runAction("unmerge")}
+        >
+          {gt`Split cell`}
+        </DockCommandItem>
+      </DockMenu>
+      <DockMenu label={gt`Appearance`} icon={gt`Appearance`} commandScope="latex" side="top">
+        <MenuRadioGroup value={inkState.table.alignment}>
+          <DockCommandRadioItem
+            value="left"
+            disabled={readOnly || !hasAction("alignLeft")}
+            onClick={() => runAction("alignLeft")}
+          >
+            {gt`Align left`}
+          </DockCommandRadioItem>
+          <DockCommandRadioItem
+            value="center"
+            disabled={readOnly || !hasAction("alignCenter")}
+            onClick={() => runAction("alignCenter")}
+          >
+            {gt`Center column`}
+          </DockCommandRadioItem>
+          <DockCommandRadioItem
+            value="right"
+            disabled={readOnly || !hasAction("alignRight")}
+            onClick={() => runAction("alignRight")}
+          >
+            {gt`Align right`}
+          </DockCommandRadioItem>
+        </MenuRadioGroup>
+      </DockMenu>
+    </div>
+  ) : null;
+
+  const contextTools = (
+    <LatexContextTools onPositionChange={setActiveObjectPosition} disabled={readOnly}>
+      {tableContextToolbar}
+    </LatexContextTools>
+  );
+
+  const footerPosition = (() => {
+    if (activeObjectPosition)
+      return activeObjectPosition.slice(0, 1).toUpperCase() + activeObjectPosition.slice(1);
+    if (inkState.table)
+      return gt`Table · row ${{ row: inkState.table.row + 1 }}, column ${{ column: inkState.table.column + 1 }}`;
+    if (inkState.math) return gt({ context: "where the caret is in the document" })`Equation`;
+    if (inkState.heading) {
+      const style = headingStyles.find((candidate) => candidate.level === inkState.heading!.level);
+      return style
+        ? messages(style.label)
+        : gt({ context: "where the caret is in the document" })`Heading`;
+    }
+    if (inkState.list === "bullet") return messages(WRITING_COMMAND_LABELS.bulletList);
+    if (inkState.list === "ordered") return messages(WRITING_COMMAND_LABELS.numberedList);
+    if (inkState.statement) {
+      const name = inkState.statement.environment ?? inkState.statement.label;
+      return name.slice(0, 1).toUpperCase() + name.slice(1);
+    }
+    if (inkState.listing) return gt`Code`;
+    if (inkState.figure) return gt`Figure`;
+    if (inkState.title) return gt`Title`;
+    return messages(WRITING_COMMAND_LABELS.text);
+  })();
+
+  const footerWords = {
+    total: Math.max(inkState.totalWords, inkState.selectedWords ?? 0),
+    selected: inkState.selectedWords,
+  };
+
+  const searchBar = findOpen ? (
+    <ScientFindBar controller={findController} snapshot={findSnapshot} />
+  ) : null;
+
+  const visualNotice =
+    (settings.sourceError ?? notice) !== null ? (
+      <InkVisualNotice message={settings.sourceError ?? notice}>
+        <Button size="xs" variant="ghost" onClick={settings.onOpenSource}>
+          <T>Open Source</T>
+        </Button>
+        {!settings.sourceError && (
+          <Button size="icon-xs" variant="ghost" onClick={() => setNotice(null)}>
+            <XIcon aria-hidden />
+            <span className="sr-only">
+              <T>Dismiss</T>
+            </span>
+          </Button>
+        )}
+      </InkVisualNotice>
+    ) : documentLanguage.issues.length > 0 ? (
+      <InkVisualNotice
+        message={gt`${{
+          issues: documentLanguage.issues.map((issue) => messages(issue)).join(" "),
+        }} Compare with PDF for the resolved language and direction.`}
+      >
+        <Button size="xs" variant="ghost" onClick={settings.onOpenSource}>
+          <T>Open Source</T>
+        </Button>
+      </InkVisualNotice>
+    ) : null;
+
+  const goToPage = (requested: number) => {
+    const clamped = clampPdfPage(requested, pageCount);
+    binding.current?.goToPage(clamped);
+  };
+
+  const authoringContext = {
+    get source() {
+      return session.current().setupSource;
+    },
+    preamble: session.current().setupSource,
+    prepare: () => binding.current?.state() === "clean",
+    reportError: setNotice,
+    renameLabel: () => false,
+  };
+
+  const readerControls = (
+    <>
+      {mathPicker === "symbols" && !readOnly && (
+        <SymbolPicker
+          picker
+          sourceOpen={false}
+          onOpen={() => {}}
+          onDismiss={() => setMathPicker(null)}
+          onReturnToMath={() => {
+            setMathPicker(null);
+            binding.current?.focus({ preventScroll: true });
+          }}
+          onInsert={(symbol) => {
+            setMathPicker(null);
+            if (
+              !binding.current?.command({
+                kind: "insertMath",
+                notation: symbol.latex,
+                display: false,
+              })
+            )
+              setNotice(gt`This symbol is not yet supported in this engine.`);
+            binding.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
+      <InkDraftIndicator drafts={drafts} />
+      <InkReaderControls
+        {...(readerHost ? {} : { contextControls: contextTools })}
+        label={gt`Document`}
+        ready
+        position={livePage}
+        pageCount={pageCount}
+        pages={pageCount > 0}
+        sidebarContents="outline"
+        scale={zoom}
+        sidebarOpen={navigationOpen}
+        sidebarPane={workspaceRef}
+        searchOpen={findOpen}
+        onPage={goToPage}
+        focusDocument={() => visualScroll.current?.focus({ preventScroll: true })}
+        onZoom={changeZoom}
+        onActualSize={() => changeZoom(1)}
+        onFitWidth={fitWidth}
+        onToggleSidebar={() => setNavigationOpen(!navigationOpen)}
+        onToggleSearch={() => (findOpen ? closeFind() : showFind())}
+        onShowSearch={() => setSearchFocus((request) => request + 1)}
+        search={headerSearch}
+        shortcutLabel={shortcutLabel}
+      />
+    </>
+  );
+
+  return (
+    <LatexDocumentAuthoring value={authoringContext}>
       {Array.from(targets, ([index, target]) => {
         const image = session.figure(index);
         return image
           ? createPortal(renderFigure(image, session.graphicsPaths), target, String(index))
           : null;
       })}
-      <div ref={host} style={{ minHeight: 0, flex: 1 }} />
-    </div>
+      <VisualWorkspace
+        service={{
+          surfaces: {
+            document: connectPaper,
+            tools: surfaces.bind.tools,
+            references: surfaces.bind.references,
+            status: surfaces.bind.status,
+          },
+          stable: !!settings.stableOpening,
+          covered: false,
+          loading: false,
+          onOpen: settings.onOpenSource,
+          retry: () => binding.current?.syncLayout(),
+          workspace: workspaceRef,
+          ownerId,
+          reveal: () => {},
+          closeSearch: findOpen ? closeFind : undefined,
+          editing,
+          outline: navigationOpen
+            ? {
+                file: settings.relativePath?.split(/[\\/]/u).at(-1),
+                items: inkState.outline.map((entry, id) => ({
+                  id,
+                  level: entry.level,
+                  label: entry.label || gt`Untitled heading`,
+                })),
+                navigate: (id) => {
+                  const target = inkState.outline[id];
+                  if (target) binding.current?.goToBlock(target.block);
+                },
+              }
+            : null,
+          paper: {
+            visualNotice: !!visualNotice,
+            visualScroll,
+            zoomFrame,
+            paperStage,
+            zoom,
+            fit: zoomMode === "fit",
+            inset: PDF_FIT_WIDTH_PADDING / 2,
+            shownWidth,
+            paperStyle,
+            direction: documentLanguage.directionKnown ? documentLanguage.direction : "auto",
+            language: !documentLanguage.resolved
+              ? undefined
+              : documentLanguage.main === "hebrew"
+                ? "he"
+                : documentLanguage.main === "english"
+                  ? "en"
+                  : undefined,
+            indentAfterHeading: layout.indentAfterHeading,
+            documentClass: layout.documentClass,
+            titlePage: false,
+            onDrop: () => {},
+          },
+          references: false,
+          dock: dockRef,
+          dockVisible: false,
+          colors: paperColors as CSSProperties,
+        }}
+      />
+      <SessionSurfaces
+        connections={surfaces}
+        content={{
+          document: null,
+          tools: (
+            <>
+              {shortcutsOpen !== null && (
+                <WritingShortcutsDialog
+                  open={shortcutsOpen}
+                  onOpenChange={setShortcutsOpen}
+                  onLeave={returnToEditor}
+                  environmentId={settings.environmentId}
+                />
+              )}
+              <div
+                ref={writingToolbar}
+                className="scient-latex-writing-toolbar"
+                onMouseDown={(event) => {
+                  if (event.target instanceof Element && event.target.closest("button"))
+                    event.preventDefault();
+                }}
+              >
+                <DockOverflowRow
+                  label={gt`Writing tools`}
+                  fixed
+                  compactLabels
+                  commandScope="latex"
+                  expanded={writingRowVisible}
+                  onExpandedChange={setWritingRowVisible}
+                  anchors={writingRowAnchors}
+                  groups={[
+                    {
+                      id: "history",
+                      priority: 30,
+                      estimatedWidth: 70,
+                      bar: historyBar,
+                      overflowLabel: gt({ context: "toolbar group" })`History`,
+                      overflow: historyOverflow,
+                    },
+                    {
+                      id: "text",
+                      priority: 100,
+                      estimatedWidth: 62,
+                      bar: writingTextTools,
+                      overflowLabel: gt({ context: "toolbar group" })`Text`,
+                      overflow: <TextMenuItems {...writingTextContents} />,
+                    },
+                    {
+                      id: "insert",
+                      priority: 20,
+                      estimatedWidth: 48,
+                      bar: writingInsertTools,
+                      overflowLabel: gt({ context: "toolbar group" })`Insert`,
+                      overflow: (
+                        <LatexInsertMenuContent
+                          actions={docInsertActions}
+                          onInsertTable={insertTable}
+                          unavailableReason={
+                            readOnly
+                              ? gt`This document is read-only.`
+                              : mathActive
+                                ? gt`Finish editing math to insert a document element.`
+                                : undefined
+                          }
+                        />
+                      ),
+                    },
+                    {
+                      id: "math",
+                      priority: 90,
+                      estimatedWidth: 96,
+                      bar: writingMathBar,
+                      overflowLabel: gt({ context: "toolbar group" })`Math`,
+                      overflow: writingMathItems,
+                    },
+                    {
+                      id: "lists",
+                      priority: 40,
+                      estimatedWidth: 48,
+                      bar: writingListTools,
+                      overflowLabel: gt({ context: "toolbar group" })`Lists`,
+                      overflow: listMenu,
+                    },
+                    {
+                      id: "document",
+                      priority: 10,
+                      estimatedWidth: 44,
+                      bar: (
+                        <span className="inline-flex">
+                          <DockMenu
+                            commandScope="latex"
+                            label={gt`Document`}
+                            icon={<FileText className="size-4" />}
+                          >
+                            {documentItems}
+                          </DockMenu>
+                        </span>
+                      ),
+                      overflowLabel: gt({ context: "toolbar group" })`Document`,
+                      overflow: documentItems,
+                    },
+                  ]}
+                />
+              </div>
+              {readerHost ? searchBar : null}
+              <LatexMatrixDialog
+                display={!mathActive}
+                open={mathPicker === "matrix"}
+                environment={matrixEnvironment}
+                onEnvironmentChange={setMatrixEnvironment}
+                onOpenChange={(open, outside) => {
+                  if (open) return;
+                  setMathPicker(null);
+                  returnToEditor(outside);
+                }}
+                onInsert={(choice) => {
+                  setMathPicker(null);
+                  const env = choice.environment;
+                  if (env === "aligned") {
+                    runAction("aligned");
+                  } else if (env === "cases") {
+                    runAction("cases");
+                  } else {
+                    const matrixEnv = env === "smallmatrix" ? "matrix" : env;
+                    if (
+                      !binding.current?.command({
+                        kind: "insertMatrix",
+                        environment: matrixEnv,
+                        rows: choice.rows,
+                        columns: choice.columns,
+                        display: choice.display,
+                      })
+                    )
+                      setNotice(gt`This change is unavailable here.`);
+                  }
+                  binding.current?.focus({ preventScroll: true });
+                }}
+              />
+            </>
+          ),
+          references: null,
+          status: (
+            <>
+              {visualNotice}
+              {readerHost ? null : searchBar}
+              {readerHost ? (
+                <DocumentFooter
+                  label={gt`Document status`}
+                  className="scient-latex-reader-footer"
+                  position={footerPosition}
+                  words={footerWords}
+                  leading={readerControls}
+                >
+                  {contextTools}
+                </DocumentFooter>
+              ) : (
+                <footer className="scient-latex-reader-footer">{readerControls}</footer>
+              )}
+              <InkEditingStatus
+                drafts={drafts}
+                label={readOnly ? gt`Read-only` : footerPosition}
+                hint={shortcutHint}
+              />
+            </>
+          ),
+        }}
+      />
+    </LatexDocumentAuthoring>
   );
 }

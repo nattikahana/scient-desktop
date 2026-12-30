@@ -1,6 +1,74 @@
 import { closestStop, createLayout, drawParagraph, type Paragraph, type Stop } from "./ink/layout";
 import { nativeHit, nativeLayout, semanticRow } from "./ink/semantic";
-import type { InkAction, InkDocument, InkPoint } from "@scientfactory/scientex/display";
+import type {
+  InkAction,
+  InkCommand,
+  InkDocument,
+  InkPoint,
+  InkStyle,
+} from "@scientfactory/scientex/display";
+
+export interface InkPageMetrics {
+  readonly paperWidth: number;
+  readonly paperHeight: number;
+  readonly marginTop: number;
+  readonly marginBottom: number;
+  readonly marginLeft: number;
+  readonly marginRight: number;
+  readonly gap: number;
+  readonly fontSize: number;
+}
+
+export interface InkOutlineEntry {
+  readonly block: number;
+  readonly level: number;
+  readonly number: string;
+  readonly label: string;
+}
+
+export interface InkSearchState {
+  readonly query: string;
+  readonly caseSensitive: boolean;
+  readonly wholeWord: boolean;
+  readonly activeIndex: number;
+  readonly total: number;
+}
+
+export interface InkViewState {
+  readonly active: InkPoint | null;
+  readonly selectionStart: number;
+  readonly selectionEnd: number;
+  readonly multiBlock: boolean;
+  readonly selectedText: string;
+  readonly selectedWords: number | null;
+  readonly totalWords: number;
+  readonly math: boolean;
+  readonly paragraph: boolean;
+  readonly listing: boolean;
+  readonly figure: boolean;
+  readonly title: boolean;
+  readonly heading: {
+    readonly level: number;
+    readonly number: string;
+    readonly numbered: boolean;
+  } | null;
+  readonly list: "ordered" | "bullet" | null;
+  readonly statement: { readonly label: string; readonly environment?: string } | null;
+  readonly table: {
+    readonly row: number;
+    readonly column: number;
+    readonly rowCount: number;
+    readonly columnCount: number;
+    readonly alignment: "left" | "center" | "right";
+  } | null;
+  readonly styles: readonly InkStyle[];
+  readonly actions: readonly InkAction[];
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  readonly pageCount: number;
+  readonly outline: readonly InkOutlineEntry[];
+  readonly state: "clean" | "composing" | "unconverted";
+}
 
 export interface InkControls {
   readonly figures?: (targets: Map<number, HTMLElement>) => void;
@@ -8,6 +76,14 @@ export interface InkControls {
     Partial<Record<InkAction | "commands", string>> &
       Record<"failed" | "numerator" | "denominator" | "row" | "column", string>
   >;
+  /** Render Ink's standalone button strip when true (default when labels and transform are present). */
+  readonly toolbar?: boolean;
+  /** External scroll host when embedded inside VisualPaper. */
+  readonly scrollContainer?: HTMLElement | null;
+  /** Page geometry matching the host paper presentation. */
+  readonly pageMetrics?: InkPageMetrics;
+  readonly onPageChange?: (page: number, pageCount: number) => void;
+  readonly onLayoutChange?: () => void;
   readonly writing: string;
   readonly formula: string;
   readonly protectedContent: string;
@@ -17,15 +93,47 @@ export interface InkControls {
   readonly editing: (active: boolean) => void;
 }
 
+function countWords(text: string): number {
+  const matches = text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu);
+  return matches ? matches.length : 0;
+}
+
+function blockWordCount(paper: InkDocument, i: number): number {
+  const b = paper.block(i);
+  let total = 0;
+  for (const f of b.fields) total += countWords(f.text);
+  if (b.title) for (const line of b.title) total += countWords(line);
+  return total;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
 // One native input owns composition, clipboard and selection. Its position
 // follows a display stop, independent of the lifetime of the painted sheet.
 export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkControls) {
-  const scroll = document.createElement("div");
+  const embedded = Boolean(controls.scrollContainer);
+  const showToolbar =
+    controls.toolbar !== undefined ? controls.toolbar : Boolean(controls.labels && paper.transform);
+
+  const scroll = controls.scrollContainer ?? document.createElement("div");
   scroll.dataset.scientInk = "true";
-  scroll.style.cssText =
-    "height:100%;width:100%;overflow:auto;position:relative;overflow-anchor:none;background:#d9dee5;color:#142233";
+  if (!embedded) {
+    scroll.style.cssText =
+      "height:100%;width:100%;overflow:auto;position:relative;overflow-anchor:none;background:#d9dee5;color:#142233";
+  } else {
+    host.dataset.paged = "";
+  }
+
   const layer = document.createElement("div");
-  layer.style.cssText = "position:relative;margin:auto;background:white";
+  layer.style.cssText = embedded
+    ? "position:relative;width:100%;background:transparent"
+    : "position:relative;margin:auto;background:white";
+
+  const sheets = document.createElement("div");
+  if (embedded) sheets.className = "scient-latex-page-sheets";
+
   const input = document.createElement("textarea");
   const notice = document.createElement("div");
   notice.setAttribute("role", "alert");
@@ -42,11 +150,19 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     "position:absolute;opacity:0;width:2px;resize:none;padding:0;border:0;z-index:1;overflow:hidden";
   input.style.cssText = caretStyle;
   input.dir = "auto";
-  if (controls.labels && paper.transform) input.setAttribute("aria-keyshortcuts", "Alt+F10");
+  if (showToolbar && controls.labels && paper.transform)
+    input.setAttribute("aria-keyshortcuts", "Alt+F10");
   const marks = document.createElement("div");
   marks.style.cssText = "pointer-events:none;position:absolute;inset:0;z-index:1";
-  layer.append(input, marks);
-  scroll.append(notice, layer);
+  const searchMarks = document.createElement("div");
+  searchMarks.style.cssText = "pointer-events:none;position:absolute;inset:0;z-index:1";
+  layer.append(sheets, searchMarks, input, marks);
+  if (embedded) {
+    layer.prepend(notice);
+    host.append(layer);
+  } else {
+    scroll.append(notice, layer);
+  }
 
   const toolbar = document.createElement("div");
   toolbar.style.cssText =
@@ -55,20 +171,70 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
   if (controls.labels?.commands) toolbar.setAttribute("aria-label", controls.labels.commands);
   const status = document.createElement("span");
   status.setAttribute("role", "status");
-  if (controls.labels && paper.transform) {
-    scroll.style.height = "calc(100% - 38px)";
+  if (showToolbar) {
+    if (!embedded) scroll.style.height = "calc(100% - 38px)";
     host.append(toolbar);
   }
-  host.append(scroll);
+  if (!embedded) host.append(scroll);
+
+  let metrics = controls.pageMetrics;
+  let marginLeft = metrics?.marginLeft ?? 48;
+  let marginRight = metrics?.marginRight ?? 48;
+  let marginTop = metrics?.marginTop ?? 48;
+  let marginBottom = metrics?.marginBottom ?? 48;
+  let pageGap = metrics?.gap ?? 24;
+  let pageHeight = metrics
+    ? Math.max(100, metrics.paperHeight - metrics.marginTop - metrics.marginBottom)
+    : (paper.page?.height ?? 960);
+  let size = metrics?.fontSize ?? paper.page?.size ?? 21;
+
+  function measureWidth() {
+    if (metrics) return Math.max(160, Math.round(metrics.paperWidth - marginLeft - marginRight));
+    return Math.min(paper.page?.width ?? 644, Math.max(160, scroll.clientWidth - 2 * marginLeft));
+  }
+  let width = measureWidth();
+  if (!embedded) layer.style.width = width + marginLeft + marginRight + "px";
+
+  function currentScale() {
+    if (!embedded) return 1;
+    const rect = layer.getBoundingClientRect();
+    const w = layer.offsetWidth;
+    return rect.width > 0 && w > 0 ? rect.width / w : 1;
+  }
+
   let shown = "";
-  function apply(action: InkAction) {
-    if (!active || detached || refused || composing) return;
+  const listeners = new Set<() => void>();
+  let stateCache: InkViewState | null = null;
+  function emitState() {
+    stateCache = null;
+    for (const listener of listeners) listener();
+  }
+
+  function apply(action: InkAction): boolean {
+    if (!active || detached || refused || composing) return false;
     const point = { ...active, caret: input.selectionStart };
     input.focus({ preventScroll: true });
-    if (!paper.transform?.(version, point, input.selectionEnd, action))
-      status.textContent = controls.labels?.failed ?? "";
+    const ok = Boolean(paper.transform?.(version, point, input.selectionEnd, action));
+    if (!ok) status.textContent = controls.labels?.failed ?? "";
+    emitState();
+    return ok;
   }
+
+  function runCommand(cmd: InkCommand): boolean {
+    if (detached || refused || composing) return false;
+    if (!active) move(1);
+    if (!active) return false;
+    const point = { ...active, caret: input.selectionStart };
+    input.focus({ preventScroll: true });
+    const ok = Boolean(paper.command?.(version, point, input.selectionEnd, cmd));
+    if (!ok) status.textContent = controls.labels?.failed ?? "";
+    emitState();
+    return ok;
+  }
+
   function tools() {
+    emitState();
+    if (!showToolbar) return;
     const labels = controls.labels;
     if (!labels || !active || !paper.actions) return;
     const list =
@@ -99,14 +265,8 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       input.focus({ preventScroll: true });
     }
   };
+
   const layout = createLayout(document.createElement("canvas").getContext("2d")!);
-  const inset = 48;
-  const measureWidth = () =>
-    Math.min(paper.page?.width ?? 644, Math.max(160, scroll.clientWidth - 2 * inset));
-  let width = measureWidth();
-  layer.style.width = width + 2 * inset + "px";
-  const pageHeight = paper.page?.height ?? 960;
-  const size = paper.page?.size ?? 21;
   // Interleave neither DOM reads nor canvas metrics with live row insertion.
   // Limit temporary nodes even on manuscripts consisting entirely of native rows.
   function measureRows(start: number, count: number) {
@@ -138,27 +298,72 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     flush();
     return result;
   }
+
   let heights = measureRows(0, paper.length);
   const tops: number[] = [];
   const pages: number[] = [];
+  let pageStarts: number[] = [0];
+  let pageHeights: number[] = [];
+  let totalPages = 1;
+  let visiblePage = 1;
+
+  // Incremental word count and outline cache.
+  const blockWords: number[] = new Array<number>(paper.length);
+  let totalWords = 0;
+  let outlineCache: InkOutlineEntry[] = [];
+  function rebuildCaches() {
+    totalWords = 0;
+    outlineCache = [];
+    blockWords.length = paper.length;
+    for (let i = 0; i < paper.length; i++) {
+      const words = blockWordCount(paper, i);
+      blockWords[i] = words;
+      totalWords += words;
+      const b = paper.block(i);
+      if (b.heading) {
+        const text = b.fields
+          .map((f) => f.text)
+          .join("")
+          .trim();
+        outlineCache.push({
+          block: i,
+          level: b.heading.level,
+          number: b.heading.number,
+          label: [b.heading.number, text].filter(Boolean).join(" ") || text,
+        });
+      }
+    }
+  }
+  rebuildCaches();
+
   const gaps = document.createElement("div");
-  layer.prepend(gaps);
+  if (!embedded) layer.prepend(gaps);
+
   function paginate() {
-    let top = inset,
+    let top = marginTop,
       page = 1,
       used = 0,
       breakBefore = false;
-    const separators = document.createDocumentFragment();
+    pageStarts = [0];
+    pageHeights = [];
+    const separators = embedded ? null : document.createDocumentFragment();
     for (let i = 0; i < paper.length; i++) {
       const h = heights[i]!;
       if (h && used && (breakBefore || used + h > pageHeight)) {
-        top += Math.max(used, pageHeight) + 2 * inset + 24;
-        const gap = document.createElement("div");
-        gap.style.cssText =
-          "position:absolute;left:0;right:0;background:#d9dee5;height:24px;top:" +
-          (top - inset - 24) +
-          "px";
-        separators.append(gap);
+        const sheetOuterHeight = Math.max(used, pageHeight) + marginTop + marginBottom;
+        pageHeights.push(sheetOuterHeight);
+        top += sheetOuterHeight + pageGap;
+        pageStarts.push(top - marginTop);
+        if (separators) {
+          const gap = document.createElement("div");
+          gap.style.cssText =
+            "position:absolute;left:0;right:0;background:#d9dee5;height:" +
+            pageGap +
+            "px;top:" +
+            (top - marginTop - pageGap) +
+            "px";
+          separators.append(gap);
+        }
         page++;
         used = 0;
         breakBefore = false;
@@ -168,11 +373,22 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       if (!h) breakBefore = true;
       used += h;
     }
-    gaps.replaceChildren(separators);
-    layer.style.height = top + Math.max(used, pageHeight) + inset + "px";
+    const lastOuterHeight = Math.max(used, pageHeight) + marginTop + marginBottom;
+    pageHeights.push(lastOuterHeight);
+    totalPages = page;
+    if (separators) gaps.replaceChildren(separators);
+    const totalHeight = top + Math.max(used, pageHeight) + marginBottom;
+    layer.style.height = totalHeight + "px";
+    if (embedded) {
+      host.style.setProperty("--scient-paged-height", totalHeight + "px");
+      controls.onLayoutChange?.();
+    }
+    controls.onPageChange?.(Math.min(visiblePage, totalPages), totalPages);
   }
   paginate();
+
   const painted = new Map<number, { element: HTMLElement; plan: Paragraph | null }>();
+  const paintedSheets = new Map<number, HTMLDivElement>();
   // Keep a small cache for reversing scroll direction. No hidden controls
   // stay mounted. Never reuse a bitmap containing the caret or a selection.
   const recent = new Map<number, { element: HTMLCanvasElement; plan: Paragraph }>();
@@ -180,6 +396,25 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
   let active: InkPoint | undefined;
   let selection: { from: InkPoint; to: InkPoint; anchor: InkPoint; head: InkPoint } | undefined;
   let drag: InkPoint | undefined;
+
+  // Search state
+  let searchQuery = "";
+  let searchCaseSensitive = false;
+  let searchWholeWord = false;
+  let searchMatches: { block: number; field: number; from: number; to: number }[] = [];
+  let searchActiveIndex = 0;
+
+  function matchesInBlock(i: number) {
+    if (!searchMatches.length) return [];
+    const found: { field: number; from: number; to: number; active: boolean }[] = [];
+    for (let idx = 0; idx < searchMatches.length; idx++) {
+      const m = searchMatches[idx]!;
+      if (m.block === i)
+        found.push({ field: m.field, from: m.from, to: m.to, active: idx === searchActiveIndex });
+    }
+    return found;
+  }
+
   function bounds(i: number) {
     if (!selection || i < selection.from.block || i > selection.to.block) return null;
     const from = i === selection.from.block ? selection.from.caret : 0;
@@ -217,6 +452,20 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     const ctx = canvas.getContext("2d")!;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, plan.width, plan.height);
+    const hits = matchesInBlock(i);
+    if (hits.length) {
+      const fields = paper.block(i).fields;
+      for (const hit of hits) {
+        const f = fields[hit.field];
+        if (!f) continue;
+        const a = f.from + hit.from,
+          b = f.from + hit.to;
+        ctx.fillStyle = hit.active ? "#f59e0b88" : "#fde04788";
+        for (const g of plan.glyphs)
+          if (g.offset >= a && g.offset < b)
+            ctx.fillRect(g.x, g.y - size * 0.82, g.width, size * 1.15);
+      }
+    }
     const range = bounds(i);
     if (active && (range || active.block === i) && document.activeElement === input) {
       const field = paper.block(i).fields[range ? 0 : active.field]!;
@@ -225,7 +474,8 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       ctx.fillStyle = "#bfdcff";
       if (a !== b) {
         for (const g of plan.glyphs)
-          if (g.offset >= a && g.offset < b) ctx.fillRect(g.x, g.y - 17, g.width, 22);
+          if (g.offset >= a && g.offset < b)
+            ctx.fillRect(g.x, g.y - size * 0.82, g.width, size * 1.15);
       } else {
         const stop = plan.stops.find((s) => s.offset === a);
         ctx.fillStyle = "#185fb0";
@@ -234,10 +484,43 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     }
     drawParagraph(ctx, plan);
   }
+  function highlightSearchNative() {
+    searchMarks.replaceChildren();
+    if (!searchMatches.length) return;
+    const base = layer.getBoundingClientRect();
+    const scale = currentScale();
+    for (const [i, row] of painted) {
+      if (row.plan) continue;
+      const hits = matchesInBlock(i);
+      if (!hits.length) continue;
+      for (const hit of hits) {
+        const text = row.element.querySelector('[data-ink-field="' + hit.field + '"]')?.firstChild;
+        if (!text) continue;
+        const range = document.createRange();
+        const len = text.textContent?.length ?? 0;
+        range.setStart(text, Math.min(hit.from, len));
+        range.setEnd(text, Math.min(hit.to, len));
+        for (const rect of range.getClientRects()) {
+          const mark = document.createElement("div");
+          mark.dataset.scientMarkdownSearchMatch = hit.active ? "active" : "match";
+          Object.assign(mark.style, {
+            position: "absolute",
+            left: (rect.left - base.left) / scale + "px",
+            top: (rect.top - base.top) / scale + "px",
+            width: rect.width / scale + "px",
+            height: rect.height / scale + "px",
+            background: hit.active ? "#f59e0b88" : "#fde04788",
+          });
+          searchMarks.append(mark);
+        }
+      }
+    }
+  }
   function highlightNativeRange() {
     marks.replaceChildren();
     if (!selection || document.activeElement !== input) return;
     const base = layer.getBoundingClientRect();
+    const scale = currentScale();
     for (const [i, row] of painted) {
       if (row.plan) continue;
       const part = bounds(i);
@@ -251,10 +534,10 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
         mark.dataset.inkSelection = "";
         Object.assign(mark.style, {
           position: "absolute",
-          left: rect.left - base.left + "px",
-          top: rect.top - base.top + "px",
-          width: rect.width + "px",
-          height: rect.height + "px",
+          left: (rect.left - base.left) / scale + "px",
+          top: (rect.top - base.top) / scale + "px",
+          width: rect.width / scale + "px",
+          height: rect.height / scale + "px",
           background: "#2878ee44",
         });
         marks.append(mark);
@@ -264,6 +547,16 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
   function repaint(i: number) {
     const row = painted.get(i);
     if (row?.plan) paint(i, row.plan, row.element as HTMLCanvasElement);
+  }
+  function scrollToLayerY(yInLayer: number) {
+    if (embedded) {
+      const scale = currentScale();
+      const sRect = scroll.getBoundingClientRect();
+      const lRect = layer.getBoundingClientRect();
+      scroll.scrollTop += lRect.top - sRect.top + yInLayer * scale;
+    } else {
+      scroll.scrollTop = yInLayer;
+    }
   }
   let lastStart = -1,
     lastEnd = -1,
@@ -282,21 +575,23 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       const text = row?.element.querySelector('[data-ink-field="' + k + '"]')?.firstChild;
       if (!text) return;
       const range = document.createRange();
-      range.setStart(text, input.selectionStart);
-      range.setEnd(text, input.selectionEnd);
+      const len = text.textContent?.length ?? 0;
+      range.setStart(text, Math.min(input.selectionStart, len));
+      range.setEnd(text, Math.min(input.selectionEnd, len));
       const base = layer.getBoundingClientRect();
+      const scale = currentScale();
       if (document.activeElement === input) {
         for (const rect of range.getClientRects()) {
           const mark = document.createElement("div");
           mark.style.cssText =
             "position:absolute;left:" +
-            (rect.left - base.left) +
+            (rect.left - base.left) / scale +
             "px;top:" +
-            (rect.top - base.top) +
+            (rect.top - base.top) / scale +
             "px;width:" +
-            (range.collapsed ? 1.5 : rect.width) +
+            (range.collapsed ? 1.5 : rect.width / scale) +
             "px;height:" +
-            rect.height +
+            rect.height / scale +
             "px;background:" +
             (range.collapsed ? "#185fb0" : "#2878ee44");
           marks.append(mark);
@@ -304,9 +599,9 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       }
       range.collapse(input.selectionDirection === "backward");
       const edge = range.getBoundingClientRect();
-      input.style.left = edge.left - base.left + "px";
-      input.style.top = edge.top - base.top + "px";
-      input.style.height = edge.height + "px";
+      input.style.left = (edge.left - base.left) / scale + "px";
+      input.style.top = (edge.top - base.top) / scale + "px";
+      input.style.height = edge.height / scale + "px";
       if (reveal) input.scrollIntoView({ block: "nearest", inline: "nearest" });
       return;
     }
@@ -316,14 +611,14 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     const s = plan?.stops.find((stop) => stop.offset === at);
     if (!s) return;
     input.style.top = tops[i]! + s.y - s.size * 0.8 + "px";
-    input.style.left = inset + s.x + "px";
+    input.style.left = marginLeft + s.x + "px";
     input.style.height = s.size + "px";
     if (
       reveal &&
       (tops[i]! + s.y - s.size < viewport.top ||
         tops[i]! + s.y + s.size * 0.25 > viewport.bottom ||
-        s.x + inset < viewport.left ||
-        s.x + inset > viewport.right)
+        s.x + marginLeft < viewport.left ||
+        s.x + marginLeft > viewport.right)
     )
       input.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
@@ -338,7 +633,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     version = paper.revision;
     if (input.value !== field.text) input.value = field.text;
     if (reveal && !painted.has(p.block)) {
-      scroll.scrollTop = tops[p.block]! - inset;
+      scrollToLayerY(tops[p.block]! - marginTop);
       render();
     }
     const labels = controls.labels;
@@ -385,16 +680,75 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     choose(point);
   }
   let figures = new Map<number, HTMLElement>();
+  function updateVisiblePage() {
+    const probe = viewport.top + 24;
+    let lo = 0,
+      hi = pageStarts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1;
+      if (pageStarts[mid]! <= probe) lo = mid;
+      else hi = mid - 1;
+    }
+    const next = Math.max(1, Math.min(totalPages, lo + 1));
+    if (next !== visiblePage) {
+      visiblePage = next;
+      controls.onPageChange?.(visiblePage, totalPages);
+    }
+  }
+  function renderSheets(low: number, high: number) {
+    if (!embedded) return;
+    let first = 0,
+      last = pageStarts.length - 1;
+    while (first < last) {
+      const mid = (first + last) >>> 1;
+      if (pageStarts[mid]! + (pageHeights[mid] ?? 0) < low) first = mid + 1;
+      else last = mid;
+    }
+    const keep = new Set<number>();
+    for (let p = first; p < pageStarts.length && pageStarts[p]! <= high; p++) {
+      keep.add(p);
+      let el = paintedSheets.get(p);
+      if (!el) {
+        el = document.createElement("div");
+        el.className = "scient-latex-page-sheet";
+        el.dataset.orientation = "portrait";
+        el.dataset.page = String(p + 1);
+        sheets.append(el);
+        paintedSheets.set(p, el);
+      }
+      el.style.top = pageStarts[p] + "px";
+      el.style.height = pageHeights[p] + "px";
+    }
+    for (const [p, el] of paintedSheets) {
+      if (!keep.has(p)) {
+        el.remove();
+        paintedSheets.delete(p);
+      }
+    }
+  }
   function render() {
-    const { scrollTop, scrollLeft, clientWidth, clientHeight } = scroll;
-    viewport = {
-      top: scrollTop,
-      left: scrollLeft,
-      right: scrollLeft + clientWidth,
-      bottom: scrollTop + clientHeight,
-    };
-    const low = scrollTop - 160,
+    if (embedded) {
+      const scale = currentScale();
+      const sRect = scroll.getBoundingClientRect();
+      const lRect = layer.getBoundingClientRect();
+      viewport = {
+        top: (sRect.top - lRect.top) / scale,
+        left: (sRect.left - lRect.left) / scale,
+        right: (sRect.right - lRect.left) / scale,
+        bottom: (sRect.bottom - lRect.top) / scale,
+      };
+    } else {
+      const { scrollTop, scrollLeft, clientWidth, clientHeight } = scroll;
+      viewport = {
+        top: scrollTop,
+        left: scrollLeft,
+        right: scrollLeft + clientWidth,
+        bottom: scrollTop + clientHeight,
+      };
+    }
+    const low = viewport.top - 160,
       high = viewport.bottom + 160;
+    renderSheets(low, high);
     let left = 0,
       right = paper.length;
     while (left < right) {
@@ -412,6 +766,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
           element instanceof HTMLCanvasElement &&
           element.width * element.height <= 160000 &&
           !bounds(i) &&
+          !matchesInBlock(i).length &&
           (active?.block !== i || document.activeElement !== input)
         ) {
           if (recent.size === 8) recent.delete(recent.keys().next().value!);
@@ -427,7 +782,11 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
         recent.delete(i);
         layer.append(row.element);
         painted.set(i, row);
-        if ((bounds(i) || active?.block === i) && document.activeElement === input) repaint(i);
+        if (
+          ((bounds(i) || active?.block === i) && document.activeElement === input) ||
+          matchesInBlock(i).length
+        )
+          repaint(i);
       }
       if (!row) {
         const plan = planFor(i);
@@ -455,7 +814,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
         }
         element.dataset.block = String(i);
         element.style.position = "absolute";
-        element.style.left = inset + "px";
+        element.style.left = marginLeft + "px";
         layer.append(element);
         row = { plan, element };
         painted.set(i, row);
@@ -464,6 +823,8 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       row.element.style.top = tops[i] + "px";
     }
     if (selection) highlightNativeRange();
+    if (searchMatches.length) highlightSearchNative();
+    else if (searchMarks.firstChild) searchMarks.replaceChildren();
     if (controls.figures) {
       const next = new Map<number, HTMLElement>();
       for (const [i, row] of painted) {
@@ -476,6 +837,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
         controls.figures(next);
       }
     }
+    updateVisiblePage();
   }
   // Resolve the pointer against the current scroll position even when the
   // browser has yet to deliver its coalesced scroll event.
@@ -484,7 +846,9 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     if (e.type === "pointerdown") drag = undefined;
     render();
     const rect = layer.getBoundingClientRect();
-    const y = e.clientY - rect.top;
+    const scale = currentScale();
+    const y = (e.clientY - rect.top) / scale;
+    const x = (e.clientX - rect.left) / scale;
     for (const [i, row] of painted) {
       const dy = y - tops[i]!;
       if (dy < 0 || dy >= heights[i]!) continue;
@@ -505,7 +869,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
         return;
       }
       e.preventDefault();
-      hit(i, closestStop(row.plan, e.clientX - rect.left - inset, dy), e.shiftKey);
+      hit(i, closestStop(row.plan, x - marginLeft, dy), e.shiftKey);
       if (active?.block === i) {
         drag = anchor();
         if (e.isTrusted && e.buttons) layer.setPointerCapture(e.pointerId);
@@ -532,6 +896,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       );
       position(false);
       repaint(start.block);
+      emitState();
       return true;
     }
     const backward = start.block > end.block;
@@ -546,7 +911,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     input.setSelectionRange(0, text.length, backward ? "backward" : "forward");
     tools();
     if (!painted.has(end.block)) {
-      scroll.scrollTop = tops[end.block]! - inset;
+      scrollToLayerY(tops[end.block]! - marginTop);
       render();
     }
     painted.forEach((_, i) => repaint(i));
@@ -556,8 +921,11 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
   layer.onpointermove = (e) => {
     if (!drag || !(e.buttons & 1) || composing || refused) return;
     const rect = layer.getBoundingClientRect();
+    const scale = currentScale();
+    const x = (e.clientX - rect.left) / scale;
+    const y = (e.clientY - rect.top) / scale;
     for (const [i, row] of painted) {
-      const dy = e.clientY - rect.top - tops[i]!;
+      const dy = y - tops[i]!;
       if (dy < 0 || dy >= heights[i]!) continue;
       if (!row.plan) {
         const target = nativeHit(row.element, e.clientX, e.clientY);
@@ -569,7 +937,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
           });
         return;
       }
-      const stop = closestStop(row.plan, e.clientX - rect.left - inset, dy);
+      const stop = closestStop(row.plan, x - marginLeft, dy);
       if (!stop) return;
       const k = paper
         .block(i)
@@ -606,6 +974,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       position(false);
       repaint(active.block);
     }
+    emitState();
   };
   input.onblur = () => {
     controls.editing(false);
@@ -697,7 +1066,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       }
       return;
     }
-    if (e.altKey && key === "f10" && toolbar.querySelector("button")) {
+    if (showToolbar && e.altKey && key === "f10" && toolbar.querySelector("button")) {
       e.preventDefault();
       toolbar.querySelector("button")!.focus();
       return;
@@ -824,13 +1193,99 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     commit();
     tools();
   });
+
+  function recomputeSearch(preserveActive = false): InkSearchState {
+    const prev = preserveActive ? searchMatches[searchActiveIndex] : undefined;
+    searchMatches = [];
+    if (searchQuery) {
+      const regex = new RegExp(escapeRegExp(searchQuery), searchCaseSensitive ? "gu" : "giu");
+      const wordChar = /[\p{L}\p{N}_]/u;
+      for (let i = 0; i < paper.length; i++) {
+        const b = paper.block(i);
+        for (let k = 0; k < b.fields.length; k++) {
+          const text = b.fields[k]!.text;
+          if (!text) continue;
+          regex.lastIndex = 0;
+          let m: RegExpExecArray | null;
+          while ((m = regex.exec(text)) !== null) {
+            if (!m[0].length) {
+              regex.lastIndex++;
+              continue;
+            }
+            const start = m.index;
+            const end = start + m[0].length;
+            if (
+              searchWholeWord &&
+              ((start > 0 && wordChar.test(text[start - 1]!)) ||
+                (end < text.length && wordChar.test(text[end]!)))
+            )
+              continue;
+            searchMatches.push({
+              block: i,
+              field: k,
+              from: start,
+              to: end,
+            });
+          }
+        }
+      }
+    }
+    if (!searchMatches.length) {
+      searchActiveIndex = 0;
+    } else if (prev) {
+      const idx = searchMatches.findIndex(
+        (m) => m.block === prev.block && m.field === prev.field && m.from >= prev.from,
+      );
+      searchActiveIndex = idx >= 0 ? idx : Math.min(searchActiveIndex, searchMatches.length - 1);
+    } else {
+      searchActiveIndex = 0;
+    }
+    painted.forEach((_, i) => repaint(i));
+    highlightSearchNative();
+    return currentSearchState();
+  }
+
+  function currentSearchState(): InkSearchState {
+    return {
+      query: searchQuery,
+      caseSensitive: searchCaseSensitive,
+      wholeWord: searchWholeWord,
+      activeIndex: searchMatches.length ? searchActiveIndex : 0,
+      total: searchMatches.length,
+    };
+  }
+
+  function revealActiveMatch(focusMatch = false) {
+    const match = searchMatches[searchActiveIndex];
+    if (!match) return;
+    if (!painted.has(match.block)) {
+      scrollToLayerY(Math.max(0, tops[match.block]! - marginTop));
+      render();
+    } else {
+      const blockTop = tops[match.block]!;
+      if (blockTop < viewport.top + 16 || blockTop + heights[match.block]! > viewport.bottom - 16) {
+        scrollToLayerY(Math.max(0, blockTop - marginTop));
+        render();
+      }
+    }
+    painted.forEach((_, i) => repaint(i));
+    highlightSearchNative();
+    if (focusMatch) {
+      choose({ block: match.block, field: match.field, caret: match.from }, false);
+      input.setSelectionRange(match.from, match.to);
+      position(false);
+      repaint(match.block);
+    }
+  }
+
   const unsubscribe = paper.subscribe((point, changedAt, changedCount) => {
     selection = undefined;
     drag = undefined;
     const i = point.block;
     active = point;
     recent.delete(i);
-    if (heights.length !== paper.length || (changedCount ?? 1) > 1) {
+    const structureChanged = heights.length !== paper.length || (changedCount ?? 1) > 1;
+    if (structureChanged) {
       for (const row of painted.values()) row.element.remove();
       painted.clear();
       recent.clear();
@@ -840,9 +1295,16 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       } else {
         heights = measureRows(0, paper.length);
       }
+      rebuildCaches();
       paginate();
       render();
     } else {
+      const oldWords = blockWords[i] ?? 0;
+      const nextWords = blockWordCount(paper, i);
+      blockWords[i] = nextWords;
+      totalWords += nextWords - oldWords;
+      const b = paper.block(i);
+      if (b.heading || outlineCache.some((entry) => entry.block === i)) rebuildCaches();
       const row = painted.get(i);
       const plan = row?.plan ? planFor(i) : null;
       const height = plan?.height ?? measureRows(i, 1)[0]!;
@@ -860,23 +1322,38 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       }
       if (resized || !plan) render();
     }
+    if (searchQuery) recomputeSearch(true);
     if (document.activeElement === input) choose(point);
     else {
       active = point;
       version = paper.revision;
-      input.value = paper.block(point.block).fields[point.field]!.text;
-      input.setSelectionRange(point.caret, point.caret);
+      const field = paper.block(point.block).fields[point.field];
+      if (field) {
+        input.value = field.text;
+        input.setSelectionRange(point.caret, point.caret);
+      }
       position(false);
       repaint(i);
       tools();
     }
   });
-  const resize = new ResizeObserver(() => {
+
+  function relayout(nextMetrics?: InkPageMetrics) {
     if (detached) return;
+    if (nextMetrics) {
+      metrics = nextMetrics;
+      marginLeft = metrics.marginLeft;
+      marginRight = metrics.marginRight;
+      marginTop = metrics.marginTop;
+      marginBottom = metrics.marginBottom;
+      pageGap = metrics.gap;
+      pageHeight = Math.max(100, metrics.paperHeight - metrics.marginTop - metrics.marginBottom);
+      size = metrics.fontSize;
+    }
     const next = measureWidth();
-    if (next !== width) {
+    if (next !== width || nextMetrics) {
       width = next;
-      layer.style.width = width + 2 * inset + "px";
+      if (!embedded) layer.style.width = width + marginLeft + marginRight + "px";
       for (const { element } of painted.values()) element.remove();
       painted.clear();
       recent.clear();
@@ -884,17 +1361,194 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       paginate();
       render();
       position(document.activeElement === input);
+      emitState();
       return;
     }
     painted.forEach((_, i) => repaint(i));
     render();
-  });
+  }
+
+  const resize = new ResizeObserver(() => relayout());
   resize.observe(scroll);
-  scroll.onscroll = render;
+  const onScroll = () => render();
+  scroll.addEventListener("scroll", onScroll, { passive: true });
   render();
+
+  function snapshot(): InkViewState {
+    if (stateCache) return stateCache;
+    const block = active ? paper.block(active.block) : null;
+    const field = active && block ? block.fields[active.field] : null;
+    const selStart = active ? input.selectionStart : 0;
+    const selEnd = active ? input.selectionEnd : 0;
+    const selText = selection
+      ? input.value
+      : field && selStart !== selEnd
+        ? field.text.slice(selStart, selEnd)
+        : "";
+    const cell = field?.cell;
+    let tableInfo: InkViewState["table"] = null;
+    if (block?.table && cell) {
+      const cellInfo = block.table.cells[cell.row]?.find((c) => c.column === cell.column);
+      const colCount = block.table.cells.reduce(
+        (max, row) =>
+          Math.max(
+            max,
+            row.reduce((sum, c) => sum + c.colSpan, 0),
+          ),
+        0,
+      );
+      tableInfo = {
+        row: cell.row,
+        column: cell.column,
+        rowCount: block.table.cells.length,
+        columnCount: colCount,
+        alignment: cellInfo?.alignment ?? "left",
+      };
+    }
+    const actList =
+      active && !refused && !composing && !selection && paper.actions
+        ? paper.actions({ ...active, caret: selStart })
+        : [];
+    stateCache = {
+      active: active ? { ...active, caret: selStart } : null,
+      selectionStart: selStart,
+      selectionEnd: selEnd,
+      multiBlock: Boolean(selection),
+      selectedText: selText,
+      selectedWords: selText ? countWords(selText) : null,
+      totalWords,
+      math: Boolean(field?.math),
+      paragraph: Boolean(
+        block?.paragraph ||
+        (block &&
+          !block.heading &&
+          !block.list &&
+          !block.table &&
+          !block.figure &&
+          !block.listing &&
+          !block.statement &&
+          !block.title &&
+          !block.display),
+      ),
+      listing: Boolean(block?.listing),
+      figure: Boolean(block?.figure),
+      title: Boolean(block?.title),
+      heading: block?.heading
+        ? {
+            level: block.heading.level,
+            number: block.heading.number,
+            numbered: block.heading.numbered ?? true,
+          }
+        : null,
+      list: block?.list ?? null,
+      statement: block?.statement
+        ? {
+            label: block.statement.label,
+            ...(block.statement.environment ? { environment: block.statement.environment } : {}),
+          }
+        : null,
+      table: tableInfo,
+      styles: field?.styles ?? [],
+      actions: actList,
+      canUndo: Boolean(paper.canUndo),
+      canRedo: Boolean(paper.canRedo),
+      pageCount: totalPages,
+      outline: outlineCache,
+      state: composing ? "composing" : refused ? "unconverted" : "clean",
+    };
+    return stateCache!;
+  }
+
   return {
     state: () =>
       composing ? ("composing" as const) : refused ? ("unconverted" as const) : ("clean" as const),
+    snapshot,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    focus(options?: { preventScroll?: boolean }) {
+      if (detached) return;
+      if (!active) move(1);
+      input.focus(options);
+    },
+    apply,
+    command: runCommand,
+    history(redo: boolean) {
+      if (detached || composing || refused) return false;
+      const ok = paper.history(redo);
+      emitState();
+      return ok;
+    },
+    goToPage(requested: number) {
+      if (detached || !pageStarts.length) return;
+      const target = Math.max(1, Math.min(totalPages, Math.floor(requested)));
+      scrollToLayerY(Math.max(0, pageStarts[target - 1]! - 12));
+      visiblePage = target;
+      render();
+      controls.onPageChange?.(visiblePage, totalPages);
+    },
+    goToBlock(blockIndex: number) {
+      if (detached || blockIndex < 0 || blockIndex >= paper.length) return;
+      const fields = paper.block(blockIndex).fields;
+      scrollToLayerY(Math.max(0, tops[blockIndex]! - marginTop));
+      render();
+      if (fields.length) choose({ block: blockIndex, field: 0, caret: 0 }, false);
+    },
+    page: () => visiblePage,
+    pageCount: () => totalPages,
+    find(query: string, options?: { caseSensitive?: boolean; wholeWord?: boolean }) {
+      searchQuery = query;
+      searchCaseSensitive = Boolean(options?.caseSensitive);
+      searchWholeWord = Boolean(options?.wholeWord);
+      const result = recomputeSearch(false);
+      if (result.total > 0) revealActiveMatch(false);
+      return result;
+    },
+    navigateFind(direction: 1 | -1) {
+      if (!searchMatches.length) return currentSearchState();
+      searchActiveIndex =
+        (searchActiveIndex + direction + searchMatches.length) % searchMatches.length;
+      revealActiveMatch(false);
+      return currentSearchState();
+    },
+    replaceFind(replacement: string, all = false) {
+      if (detached || composing || refused || !searchMatches.length) return false;
+      const targets = all ? searchMatches.slice().reverse() : [searchMatches[searchActiveIndex]!];
+      let replaced = false;
+      for (const target of targets) {
+        const b = paper.block(target.block);
+        const f = b.fields[target.field];
+        if (!f) break;
+        const nextText = f.text.slice(0, target.from) + replacement + f.text.slice(target.to);
+        const ok = paper.replace(
+          paper.revision,
+          { block: target.block, field: target.field, caret: target.from + replacement.length },
+          nextText,
+        );
+        if (!ok) break;
+        replaced = true;
+      }
+      if (replaced && searchQuery) {
+        recomputeSearch(true);
+        if (searchMatches.length) revealActiveMatch(false);
+      }
+      emitState();
+      return replaced;
+    },
+    clearFind() {
+      if (!searchQuery && !searchMatches.length) return;
+      searchQuery = "";
+      searchMatches = [];
+      searchActiveIndex = 0;
+      searchMarks.replaceChildren();
+      painted.forEach((_, i) => repaint(i));
+    },
+    syncLayout(nextMetrics?: InkPageMetrics) {
+      relayout(nextMetrics);
+    },
     unmount() {
       if (detached) return;
       detached = true;
@@ -911,9 +1565,18 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       resize.disconnect();
       recent.clear();
       painted.clear();
-      scroll.onscroll = null;
-      toolbar.remove();
-      scroll.remove();
+      paintedSheets.clear();
+      listeners.clear();
+      scroll.removeEventListener("scroll", onScroll);
+      delete scroll.dataset.scientInk;
+      if (embedded) {
+        delete host.dataset.paged;
+        host.style.removeProperty("--scient-paged-height");
+        layer.remove();
+      } else {
+        toolbar.remove();
+        scroll.remove();
+      }
     },
   };
 }

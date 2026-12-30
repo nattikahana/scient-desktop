@@ -56,7 +56,8 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
   if (b.heading) {
     el.setAttribute("role", "heading");
     el.setAttribute("aria-level", String(b.heading.level));
-    el.style.fontSize = Math.max(22, 33 - b.heading.level * 3) + "px";
+    el.style.fontSize =
+      Math.round(size * (b.heading.level === 1 ? 1.44 : b.heading.level === 2 ? 1.2 : 1.05)) + "px";
     el.style.fontWeight = "bold";
     if (b.heading.number) el.append(b.heading.number + "  ");
   } else if (b.display && !b.list && !b.statement) el.style.textAlign = "center";
@@ -163,12 +164,20 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
         group.append(brace, grid);
         return group;
       }
-      if (n.env !== "square" && n.env !== "round") return grid;
+      const fences: Readonly<Record<string, [string, string]>> = {
+        round: ["(", ")"],
+        square: ["[", "]"],
+        brace: ["{", "}"],
+        bar: ["|", "|"],
+        doubleBar: ["\u2016", "\u2016"],
+      };
+      const pair = fences[n.env];
+      if (!pair) return grid;
       const row = math("mrow"),
         left = math("mo"),
         right = math("mo");
-      left.textContent = n.env === "square" ? "[" : "(";
-      right.textContent = n.env === "square" ? "]" : ")";
+      left.textContent = pair[0];
+      right.textContent = pair[1];
       row.append(left, grid, right);
       return row;
     }

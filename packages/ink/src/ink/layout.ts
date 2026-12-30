@@ -157,12 +157,13 @@ export function createLayout(ctx: CanvasRenderingContext2D) {
               });
               return { up, down };
             });
-          const left =
-            node.env === "table"
-              ? em * 0.41
-              : node.env === "round" || node.env === "square"
-                ? em * 0.52
-                : gap;
+          const fenced =
+            node.env === "round" ||
+            node.env === "square" ||
+            node.env === "brace" ||
+            node.env === "bar" ||
+            node.env === "doubleBar";
+          const left = node.env === "table" ? em * 0.41 : fenced ? em * 0.52 : gap;
           const aligned = node.env.startsWith("align");
           const spacing = (j: number) => (aligned && j % 2 === 0 ? gap : em * 0.82);
           const width = 2 * left + widths.reduce((w, v, j) => w + v + (j ? spacing(j - 1) : 0), 0);
@@ -174,13 +175,38 @@ export function createLayout(ctx: CanvasRenderingContext2D) {
             down: total - up,
             draw(x, y) {
               let top = y - up;
-              if (node.env === "round" || node.env === "square") {
+              if (fenced) {
                 for (const side of [1, -1]) {
                   const edge = side === 1 ? x + 1 : x + width - 1,
                     inner = edge + side * left * 0.64;
                   if (node.env === "square")
                     line(1.4, inner, top, edge, top, edge, top + total, inner, top + total);
-                  else {
+                  else if (node.env === "bar") line(1.4, edge, top, edge, top + total);
+                  else if (node.env === "doubleBar") {
+                    line(1.2, edge, top, edge, top + total);
+                    const shift = edge + side * 3;
+                    line(1.2, shift, top, shift, top + total);
+                  } else if (node.env === "brace") {
+                    const mid = top + total / 2;
+                    const midX = (edge + inner) / 2;
+                    line(
+                      1.4,
+                      inner,
+                      top,
+                      midX,
+                      top + 4,
+                      midX,
+                      mid - 4,
+                      edge,
+                      mid,
+                      midX,
+                      mid + 4,
+                      midX,
+                      top + total - 4,
+                      inner,
+                      top + total,
+                    );
+                  } else {
                     const points: number[] = [];
                     for (let i = 0; i <= 20; i++) {
                       const angle = (i * Math.PI) / 20;

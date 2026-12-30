@@ -25,13 +25,24 @@ export type InkNode =
     }
   | {
       kind: "grid";
-      env: "round" | "square" | "aligned" | "plain" | "table" | "cases";
+      env:
+        | "round"
+        | "square"
+        | "brace"
+        | "bar"
+        | "doubleBar"
+        | "aligned"
+        | "plain"
+        | "table"
+        | "cases";
       gaps?: number[];
       rows: InkNode[][];
     }
   | { kind: "frac"; top: InkNode; bottom: InkNode }
   | { kind: "root"; body: InkNode }
   | { kind: "script"; base: InkNode; sup?: InkNode; sub?: InkNode };
+
+export type InkStyle = "bold" | "italic" | "underline" | "code";
 
 export type InkAction =
   | "split"
@@ -40,12 +51,32 @@ export type InkAction =
   | "fraction"
   | "root"
   | "addRow"
+  | "insertRowAbove"
   | "addColumn"
+  | "insertColumnLeft"
   | "deleteRow"
   | "deleteColumn"
+  | "deleteTable"
   | "bold"
   | "italic"
   | "underline"
+  | "code"
+  | "clearFormatting"
+  | "paragraph"
+  | "heading1"
+  | "heading2"
+  | "heading3"
+  | "heading1Unnumbered"
+  | "heading2Unnumbered"
+  | "heading3Unnumbered"
+  | "toggleHeadingNumbered"
+  | "bulletList"
+  | "orderedList"
+  | "inlineMath"
+  | "displayMath"
+  | "aligned"
+  | "cases"
+  | "pageBreak"
   | "alignLeft"
   | "alignCenter"
   | "alignRight"
@@ -53,6 +84,41 @@ export type InkAction =
   | "subscript"
   | "mergeRight"
   | "unmerge";
+
+export type InkCommand =
+  | { readonly kind: "insertTable"; readonly rows: number; readonly columns: number }
+  | {
+      readonly kind: "insertMatrix";
+      readonly environment: "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix" | "matrix";
+      readonly rows: number;
+      readonly columns: number;
+      readonly display: boolean;
+    }
+  | {
+      readonly kind: "insertBrackets";
+      readonly left: string;
+      readonly right: string;
+      readonly size: string;
+    }
+  | {
+      readonly kind: "insertBlock";
+      readonly block:
+        | "code"
+        | "verbatim"
+        | "abstract"
+        | "theorem"
+        | "lemma"
+        | "proposition"
+        | "corollary"
+        | "claim"
+        | "definition"
+        | "example"
+        | "remark"
+        | "proof"
+        | "pageBreak";
+    }
+  | { readonly kind: "insertMath"; readonly notation: string; readonly display: boolean };
+
 export interface InkCell {
   readonly column: number;
   readonly colSpan: number;
@@ -63,9 +129,9 @@ export interface InkCell {
 export interface InkBlock {
   readonly listing?: { first?: number; step: number; tabSize: number; framed: boolean };
   readonly spacing?: number;
-  readonly statement?: { label: string; italic: boolean; end: boolean };
+  readonly statement?: { label: string; italic: boolean; end: boolean; environment?: string };
   readonly title?: readonly string[];
-  readonly heading?: { level: number; number: string };
+  readonly heading?: { level: number; number: string; numbered?: boolean };
   readonly list?: "ordered" | "bullet";
   readonly rich?: boolean;
   readonly figure?: boolean;
@@ -85,6 +151,7 @@ export interface InkBlock {
     math: boolean;
     part?: "numerator" | "denominator";
     cell?: { row: number; column: number };
+    styles?: readonly InkStyle[];
   }[];
 }
 export interface InkPoint {
@@ -96,12 +163,15 @@ export interface InkDocument {
   readonly page?: { width: number; height: number; size: number };
   readonly length: number;
   readonly revision: number;
+  readonly canUndo?: boolean;
+  readonly canRedo?: boolean;
   block(index: number): InkBlock;
   replace(revision: number, point: InkPoint, text: string): boolean;
   selection?(version: number, from: InkPoint, to: InkPoint): string | null;
   replaceSelection?(version: number, from: InkPoint, to: InkPoint, value: string): boolean;
   actions?(point: InkPoint): readonly InkAction[];
   transform?(revision: number, point: InkPoint, end: number, action: InkAction): boolean;
+  command?(revision: number, point: InkPoint, end: number, command: InkCommand): boolean;
   history(redo: boolean): boolean;
   subscribe(
     listener: (point: InkPoint, changedAt?: number, changedCount?: number) => void,

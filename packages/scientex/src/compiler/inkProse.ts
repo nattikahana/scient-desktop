@@ -84,12 +84,14 @@ export function inkContext(
           label: declaration.title + (number ? " " + number : ""),
           italic: declaration.style === "plain",
           end: false,
+          environment: env,
         });
       } else if (!declaration && (env === "abstract" || env === "proof")) {
         statements.set(b.id, {
           label: env === "abstract" ? "Abstract" : "Proof",
           italic: false,
           end: env === "proof" && !!setup?.declarations.defaultProofEnd,
+          environment: env,
         });
       }
     }
@@ -189,7 +191,7 @@ export function inkProse(
         const qed = /\\qedhere\s*$/u.exec(text.slice(from, last));
         if (qed) to = from + qed.index;
       }
-      const math = parseMath(text, from, to, context.setup?.math.macros);
+      const math = parseMath(text, from, to, context.setup?.math.macros ?? {});
       if (!math) return null;
       items.push({ kind: "row", presentation: display ? "display" : "math", items: [math] });
       if (to !== last) fixed("\u25a1", last + close.length);

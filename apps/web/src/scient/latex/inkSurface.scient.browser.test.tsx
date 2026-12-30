@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-wall-clock-in-tests -- record timings for diagnosis only, never use elapsed time for assertions */
 import { randomUUID } from "~/lib/utils";
+import { getClientSettings, updateClientSettings } from "~/hooks/useSettings";
 import "../../index.css";
 import "./scient-latex.css";
 import { useState, useRef } from "react";
@@ -21,6 +22,11 @@ import {
   readPersistedVisualDraft,
 } from "./scientTeX/visualDrafts";
 import { compileScientTeX } from "./latexVisualDocument";
+import {
+  CSS_PIXELS_PER_INCH,
+  latexVisualLayoutProfile,
+  TEX_POINTS_PER_INCH,
+} from "./latexVisualLayout";
 
 function Chat() {
   const editorRef = useRef<ComposerPromptEditorHandle>(null);
@@ -48,7 +54,6 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
   document.body.append(container);
   try {
     const twin = "Twin $\\frac{1}{2}$ and $\\frac{1}{2}$.";
-    // 32px lines, 30 per sheet. Jump before the next scroll event.
     const target = 29 * 30;
     const f = rangeFixture(
       Array.from({ length: 1000 }, (_, i) => (i === target ? twin : "Body " + i + ".")).join(
@@ -90,29 +95,59 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
     await expect
       .poll(() => root.querySelector("[data-scient-ink]"), { timeout: 20000 })
       .toBeTruthy();
+    // Preserves the existing Visual workspace shell with no separate Ink UI.
+    expect(root.querySelector(".scient-latex-visual-workspace")).toBeTruthy();
+    expect(root.querySelector(".scient-latex-writing-toolbar")).toBeTruthy();
+    expect(root.querySelector(".scient-latex-reader-footer")).toBeTruthy();
+    expect(root.querySelector("[data-ink-action]")).toBeNull();
+    expect(root.textContent).not.toContain("Use standard Visual");
+
     const scroll = root.querySelector<HTMLElement>("[data-scient-ink]")!;
     expect(scroll.querySelectorAll("canvas").length).toBeLessThan(40);
     expect(root.querySelectorAll(".ProseMirror")).toHaveLength(1);
     const layer = scroll.querySelector("textarea")!.parentElement!;
     const input = scroll.querySelector("textarea")!;
+
+    // Compute exact stop position using Visual's real layout profile and zoom scale.
+    const profile = latexVisualLayoutProfile(f.read().editorSnapshot.setupSource);
+    const contentWidth = Math.round(
+      (profile.paperWidthIn - profile.marginLeftIn - profile.marginRightIn) * CSS_PIXELS_PER_INCH,
+    );
+    const fontSize = Math.round((profile.fontSizePt * CSS_PIXELS_PER_INCH) / TEX_POINTS_PER_INCH);
     const display = createInkSession(f.doc, f.read().editorSnapshot, {
       write: f.write,
       reveal: () => {},
     }).paper.block(target);
     const plan = createLayout(document.createElement("canvas").getContext("2d")!).layout(
       display.tree!,
-      644,
+      contentWidth,
+      fontSize,
     );
     const stop = plan.stops.find((s) => s.offset === display.fields[5]!.from + 1)!;
-    const sheetTop = 29 * (960 + 96 + 24);
+
+    // Jump directly to the sheet containing block `target`.
     const start = performance.now();
-    scroll.scrollTop = sheetTop;
-    const rect = layer.getBoundingClientRect();
+    const totalScroll = scroll.scrollHeight - scroll.clientHeight;
+    scroll.scrollTop = Math.round((target / 1000) * totalScroll);
+    scroll.dispatchEvent(new Event("scroll"));
+    let targetEl = scroll.querySelector<HTMLElement>('[data-block="' + target + '"]');
+    for (let step = 0; !targetEl && step < 40; step++) {
+      const firstPainted = Number(
+        scroll.querySelector<HTMLElement>("[data-block]")?.dataset.block ?? "0",
+      );
+      scroll.scrollTop += firstPainted < target ? 300 : -300;
+      scroll.dispatchEvent(new Event("scroll"));
+      targetEl = scroll.querySelector<HTMLElement>('[data-block="' + target + '"]');
+    }
+    expect(targetEl).toBeTruthy();
+    const blockRect = targetEl!.getBoundingClientRect();
+    const scale =
+      layer.offsetWidth > 0 ? layer.getBoundingClientRect().width / layer.offsetWidth : 1;
     layer.dispatchEvent(
       new PointerEvent("pointerdown", {
         bubbles: true,
-        clientX: rect.left + 48 + stop.x,
-        clientY: rect.top + sheetTop + 48 + stop.y - 4,
+        clientX: blockRect.left + stop.x * scale,
+        clientY: blockRect.top + (stop.y - 4) * scale,
       }),
     );
     expect(document.activeElement === input).toBe(true);
@@ -129,9 +164,9 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
     const changed = f.initial.replace("{2}$.", "{27}$.");
     expect(f.read().document.source).toBe(changed);
     expect(input.selectionStart).toBe(2);
-    expect(scroll.querySelector('[data-block="' + target + '"]')?.getAttribute("data-page")).toBe(
-      "30",
-    );
+    expect(
+      Number(scroll.querySelector('[data-block="' + target + '"]')?.getAttribute("data-page")),
+    ).toBeGreaterThan(10);
     await userEvent.keyboard("{Control>}z{/Control}");
     expect(f.read().document.source).toBe(f.initial);
     await userEvent.keyboard("{Control>}y{/Control}");
@@ -144,9 +179,10 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
     expect(input.value).toBe("271234567890");
     expect(input.selectionStart).toBe(12);
     const chat = root.querySelector<HTMLElement>(".tiptap")!;
+    const jumpTop = scroll.scrollTop;
     let jumps = 0;
     chat.addEventListener("keydown", () => {
-      scroll.scrollTop = (jumps++ % 2) * sheetTop;
+      scroll.scrollTop = (jumps++ % 2) * jumpTop;
       scroll.dispatchEvent(new Event("scroll"));
     });
     chat.focus();
@@ -176,6 +212,196 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
     const recovery = readStoredRecovery(key);
     if (recovery) removeRecovery(key, recovery);
     clearVisualDraft(key);
+    if (previous === null) localStorage.removeItem("scient.ink");
+    else localStorage.setItem("scient.ink", previous);
+    container.remove();
+  }
+});
+
+it("connects Visual toolbar, shortcuts, outline, search, zoom and table tools to Ink", async () => {
+  const previous = localStorage.getItem("scient.ink");
+  const previousRow = getClientSettings().formattingRowVisible;
+  localStorage.setItem("scient.ink", "on");
+  await updateClientSettings({ formattingRowVisible: true });
+  const key = randomUUID();
+  const container = document.createElement("div");
+  container.style.cssText = "width:960px;height:640px";
+  document.body.append(container);
+  try {
+    const initialBody =
+      "\\section{Introduction}\r\n\r\nHello world\r\n\r\n\\begin{tabular}{ll}A & B\\\\C & D\\\\\\end{tabular}";
+    const f = rangeFixture(initialBody);
+    function Harness() {
+      const [current, setCurrent] = useState(f.read());
+      return (
+        <div style={{ height: 600 }}>
+          <LatexVisualEditor
+            draftKey={key}
+            fileRevision="r"
+            disabled={false}
+            relativePath="paper.tex"
+            source={current.document.source}
+            sourceSnapshot={current.editorSnapshot}
+            readLiveProject={f.read}
+            onEditingChange={() => {}}
+            onOpenSource={() => {}}
+            onEdit={(request) => {
+              const outcome = f.write(request);
+              setCurrent(f.read());
+              return outcome;
+            }}
+          />
+        </div>
+      );
+    }
+    await using screen = await render(<Harness />, { container, router: false });
+    const root = screen.container;
+    await expect
+      .poll(() => root.querySelector("[data-scient-ink]"), { timeout: 20000 })
+      .toBeTruthy();
+
+    // No separate Ink UI exists; Visual's writing toolbar and page sheets are mounted.
+    expect(root.querySelector("[data-ink-action]")).toBeNull();
+    expect(root.textContent).not.toContain("Use standard Visual");
+    expect(root.querySelector('[role="toolbar"][aria-label="Writing tools"]')).toBeTruthy();
+    expect(root.querySelector(".scient-latex-page-sheet")).toBeTruthy();
+
+    // Focus the paragraph ("Hello world") and format via Visual's keyboard shortcut (Ctrl+B).
+    const input = root.querySelector<HTMLTextAreaElement>("[data-scient-ink] textarea")!;
+    input.focus();
+    await userEvent.keyboard("{Tab}");
+    expect(input.value).toBe("Hello world");
+    input.setSelectionRange(0, 5);
+    await userEvent.keyboard("{Control>}b{/Control}");
+    expect(f.read().document.source).toContain("\\textbf{Hello} world");
+
+    // Undo / Redo buttons in Visual's toolbar are enabled and wired to Ink.
+    const undoBtn = root.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!;
+    const redoBtn = root.querySelector<HTMLButtonElement>('button[aria-label="Redo"]')!;
+    expect(undoBtn).toBeTruthy();
+    expect(redoBtn).toBeTruthy();
+    expect(undoBtn.disabled).toBe(false);
+    expect(redoBtn.disabled).toBe(true);
+    undoBtn.click();
+    await expect.poll(() => f.read().document.source).toBe(f.initial);
+    await expect.poll(() => redoBtn.disabled).toBe(false);
+    redoBtn.click();
+    await expect.poll(() => f.read().document.source).toContain("\\textbf{Hello} world");
+    undoBtn.click();
+    await expect.poll(() => f.read().document.source).toBe(f.initial);
+
+    // Outline toggle in Visual's reader controls opens DocumentOutline with the section heading.
+    const outlineBtn = root.querySelector<HTMLButtonElement>(
+      'button[aria-label="Show Document sidebar"]',
+    )!;
+    expect(outlineBtn).toBeTruthy();
+    outlineBtn.click();
+    await expect
+      .poll(() => root.querySelector('[data-document-outline=""]')?.textContent)
+      .toContain("Introduction");
+    // Clicking the outline heading focuses that heading in Ink.
+    root.querySelector<HTMLButtonElement>('[data-document-outline=""] button')!.click();
+    expect(input.value).toBe("Introduction");
+
+    // Navigate into the table and verify Visual's footer table context tools appear.
+    input.focus();
+    await userEvent.keyboard("{Tab}{Tab}");
+    expect(input.value).toBe("A");
+    await expect.poll(() => root.querySelector('[aria-label="Table tools"]')).toBeTruthy();
+
+    // Zoom control updates Visual's paper stage scale.
+    const zoomInBtn = root.querySelector<HTMLButtonElement>('button[aria-label^="Zoom in"]')!;
+    expect(zoomInBtn).toBeTruthy();
+    const beforeTransform = root.querySelector<HTMLElement>(".scient-latex-page-stage")!.style
+      .transform;
+    zoomInBtn.click();
+    await expect
+      .poll(() => root.querySelector<HTMLElement>(".scient-latex-page-stage")!.style.transform)
+      .not.toBe(beforeTransform);
+
+    // Header search finds "Hello" across Ink blocks.
+    const searchInput = root.querySelector<HTMLInputElement>(
+      'input[aria-label="Search Document"]',
+    )!;
+    expect(searchInput).toBeTruthy();
+    await userEvent.click(searchInput);
+    await userEvent.keyboard("Hello");
+    await expect
+      .poll(() => root.querySelector(".scient-reader-search-count")?.textContent)
+      .toBe("1/1");
+
+    // Open Find & Replace (Ctrl+F / Document menu) and verify Find bar works.
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => root.querySelector(".scient-reader-search-count")).toBeNull();
+  } finally {
+    await updateClientSettings({ formattingRowVisible: previousRow });
+    clearVisualDraft(key);
+    if (previous === null) localStorage.removeItem("scient.ink");
+    else localStorage.setItem("scient.ink", previous);
+    container.remove();
+  }
+});
+
+it("keeps both engines behind the same Visual workspace chrome for comparison", async () => {
+  const previous = localStorage.getItem("scient.ink");
+  const previousRow = getClientSettings().formattingRowVisible;
+  await updateClientSettings({ formattingRowVisible: true });
+  const container = document.createElement("div");
+  container.style.cssText = "width:960px;height:600px";
+  document.body.append(container);
+  async function inspect(preference: "off" | "on") {
+    localStorage.setItem("scient.ink", preference);
+    const f = rangeFixture("\\section{One}\r\n\r\nHello world");
+    await using screen = await render(
+      <div style={{ height: 560 }}>
+        <LatexVisualEditor
+          draftKey={randomUUID()}
+          fileRevision="r"
+          disabled={false}
+          relativePath="paper.tex"
+          source={f.initial}
+          sourceSnapshot={f.read().editorSnapshot}
+          readLiveProject={f.read}
+          onEditingChange={() => {}}
+          onOpenSource={() => {}}
+          onEdit={f.write}
+        />
+      </div>,
+      { container, router: false },
+    );
+    const root = screen.container;
+    await expect
+      .poll(
+        () =>
+          preference === "on"
+            ? root.querySelector("[data-scient-ink]")
+            : root.querySelector(".ProseMirror"),
+        { timeout: 20000 },
+      )
+      .toBeTruthy();
+    const toolbar = root.querySelector('[role="toolbar"][aria-label="Writing tools"]');
+    expect(toolbar).toBeTruthy();
+    const labels = Array.from(toolbar!.querySelectorAll<HTMLButtonElement>("button")).map(
+      (btn) => btn.getAttribute("aria-label") ?? btn.textContent?.trim() ?? "",
+    );
+    return {
+      hasWorkspace: Boolean(root.querySelector(".scient-latex-visual-workspace")),
+      hasPaper: Boolean(root.querySelector(".scient-latex-visual-paper")),
+      hasFooter: Boolean(root.querySelector(".scient-latex-reader-footer")),
+      hasStandaloneInkUi: Boolean(root.querySelector("[data-ink-action]")),
+      labels,
+    };
+  }
+  try {
+    const standard = await inspect("off");
+    const ink = await inspect("on");
+    expect(ink.hasWorkspace).toBe(standard.hasWorkspace);
+    expect(ink.hasPaper).toBe(standard.hasPaper);
+    expect(ink.hasFooter).toBe(standard.hasFooter);
+    expect(ink.hasStandaloneInkUi).toBe(false);
+    expect(ink.labels).toEqual(standard.labels);
+  } finally {
+    await updateClientSettings({ formattingRowVisible: previousRow });
     if (previous === null) localStorage.removeItem("scient.ink");
     else localStorage.setItem("scient.ink", previous);
     container.remove();

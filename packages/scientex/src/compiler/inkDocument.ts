@@ -4,7 +4,7 @@ import { latexVisualLayoutProfile } from "../latexVisualLayout";
 import { latexHeadingSource } from "../latexHeadingSource";
 import { inkContext, inkProse, statementBody, type InkContext } from "./inkProse";
 import { editLatexTable, latexTableStructureEditable } from "../latexTableAuthoring";
-import type { InkAction, InkCell } from "../display";
+import type { InkAction, InkCell, InkCommand, InkStyle } from "../display";
 import type { LatexTableCellLayout } from "./tables";
 import {
   latexOwnedSourcePatch,
@@ -54,7 +54,11 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
       }
       rich = true;
     }
-    function visit(n: InkNode, part?: "numerator" | "denominator"): void {
+    function visit(
+      n: InkNode,
+      part?: "numerator" | "denominator",
+      styles: readonly InkStyle[] = [],
+    ): void {
       switch (n.kind) {
         case "symbol":
         case "run": {
@@ -65,30 +69,45 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
           if (n.kind === "run") {
             if (unsafe.test(n.text) || value.slice(from, from + n.text.length) !== n.text)
               invalid = true;
-            fields.push({ from: n.from, text: n.text, math: n.math, ...(part ? { part } : {}) });
+            const activeStyles =
+              n.style && !styles.includes(n.style) ? [...styles, n.style] : styles;
+            fields.push({
+              from: n.from,
+              text: n.text,
+              math: n.math,
+              ...(part ? { part } : {}),
+              ...(activeStyles.length ? { styles: Object.freeze(activeStyles.slice()) } : {}),
+            });
             ranges.push(base + from);
           }
           break;
         }
-        case "row":
-          for (const child of n.items) visit(child, part);
+        case "row": {
+          const p = n.presentation;
+          const nextStyles =
+            (p === "bold" || p === "italic" || p === "underline" || p === "code") &&
+            !styles.includes(p)
+              ? [...styles, p]
+              : styles;
+          for (const child of n.items) visit(child, part, nextStyles);
           break;
+        }
         case "grid":
-          for (const row of n.rows) for (const item of row) visit(item, part);
+          for (const row of n.rows) for (const item of row) visit(item, part, styles);
           break;
         case "frac":
-          visit(n.top, "numerator");
-          visit(n.bottom, "denominator");
+          visit(n.top, "numerator", styles);
+          visit(n.bottom, "denominator", styles);
           break;
         case "root":
-          visit(n.body, part);
+          visit(n.body, part, styles);
           break;
         case "script":
           if (n.base.kind === "run" && /[_^]/u.test(value[n.base.to] ?? ""))
             (scriptBases ??= new Set<number>()).add(base + n.base.from);
-          visit(n.base, part);
-          if (n.sub) visit(n.sub, part);
-          if (n.sup) visit(n.sup, part);
+          visit(n.base, part, styles);
+          if (n.sub) visit(n.sub, part, styles);
+          if (n.sup) visit(n.sup, part, styles);
           break;
       }
     }
@@ -202,7 +221,11 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
         !["section", "subsection", "subsubsection"].includes(h.command)
       )
         return null;
-      heading = { level: Number(attrs?.level ?? 1), number: context.headings.get(block.id) ?? "" };
+      heading = {
+        level: Number(attrs?.level ?? 1),
+        number: context.headings.get(block.id) ?? "",
+        numbered: !h.starred,
+      };
       return cell(source.slice(h.title.from, h.title.to), h.title.from);
     }
     if (node.type === "bulletList" || node.type === "orderedList") {
@@ -419,7 +442,7 @@ export function createInkSession(
   owner: Owner,
 ) {
   const preamble = initial.setupSource.slice(0, latexPreambleEnd(initial.setupSource));
-  const context = inkContext(doc.blocks, preamble, doc.setup);
+  let context = inkContext(doc.blocks, preamble, doc.setup);
   const profile = latexVisualLayoutProfile(initial.setupSource);
   const custom =
     /\\geometry\b|\bgeometry\b|(?:a[345]|letter|legal|executive)paper|landscape|1[12]pt/u.test(
@@ -557,14 +580,49 @@ export function createInkSession(
     for (const notify of observers) notify({ ...point }, changedAt, changedCount);
     return true;
   }
+  function refreshContextIfStructural(before: readonly Entry[], after: readonly Entry[]) {
+    const structural = (items: readonly Entry[]) =>
+      items.some((item) => item.view.heading || item.view.statement);
+    if (!structural(before) && !structural(after)) return false;
+    context = inkContext(
+      blocks.map((b) => b.block),
+      preamble,
+      doc.setup,
+    );
+    let changed = false;
+    for (let j = 0; j < blocks.length; j++) {
+      const entry = blocks[j]!;
+      if (!entry.view.heading && !entry.view.statement) continue;
+      const next = describe(entry.block, entry.gap, context);
+      if (
+        next.view.heading?.number !== entry.view.heading?.number ||
+        next.view.statement?.label !== entry.view.statement?.label
+      ) {
+        entry.view = next.view;
+        changed = true;
+      }
+    }
+    return changed;
+  }
   function commit(step: Step, range?: { from: number; to: number; text: string }) {
     if (!write(step.at, step.before, step.after, range)) return false;
     if (undo.length >= 500) undo.shift();
     undo.push(step);
     redo.length = 0;
-    return publish(step.after.point, step.at, step.after.items.length);
+    const structural = refreshContextIfStructural(step.before.items, step.after.items);
+    return publish(
+      step.after.point,
+      structural ? 0 : step.at,
+      structural ? blocks.length : step.after.items.length,
+    );
   }
-  function compile(current: Entry, value: string, literal = false, gap = current.gap) {
+  function compile(
+    current: Entry,
+    value: string,
+    literal = false,
+    gap = current.gap,
+    allowTypeChange = false,
+  ) {
     if (value.length > 16000) return null;
     if (literal) return describe({ ...current.block, source: value }, gap, context);
     const fragment = compileScientex(value, 0, doc.setup ?? value);
@@ -572,13 +630,89 @@ export function createInkSession(
     if (
       !block ||
       extra ||
-      block.node.type !== current.block.node.type ||
+      (!allowTypeChange && block.node.type !== current.block.node.type) ||
       (block.source !== value &&
         (block.node.type !== "paragraph" || block.source.trim() !== value.trim()))
     )
       return null;
     const next = describe({ ...block, id: current.block.id, source: value }, gap, context);
-    return next.view.tree ? next : null;
+    return next.view.tree || next.view.pageBreak ? next : null;
+  }
+  function compileFresh(value: string, gap: string, idSuffix: string) {
+    if (value.length > 16000) return null;
+    const fragment = compileScientex(value, 0, doc.setup ?? value);
+    const [block, extra] = fragment.blocks;
+    if (!block || extra) return null;
+    const next = describe(
+      { ...block, id: block.id + "-" + revision + "-" + idSuffix, source: value },
+      gap,
+      context,
+    );
+    return next.view.tree || next.view.pageBreak ? next : null;
+  }
+  const styleCommandMap: Readonly<Record<InkStyle, string>> = {
+    bold: "textbf",
+    italic: "textit",
+    underline: "underline",
+    code: "texttt",
+  };
+  function unwrapStyleAt(
+    source: string,
+    fieldFrom: number,
+    fieldLen: number,
+    only?: InkStyle,
+  ): { value: string; focus: number } | null {
+    const names = only
+      ? only === "italic"
+        ? ["textit", "emph"]
+        : [styleCommandMap[only]]
+      : ["textbf", "textit", "emph", "underline", "texttt"];
+    for (const cmd of names) {
+      const prefix = "\\" + cmd + "{";
+      const open = fieldFrom - prefix.length;
+      const close = fieldFrom + fieldLen;
+      if (open >= 0 && source.slice(open, fieldFrom) === prefix && source[close] === "}") {
+        const inner = source.slice(fieldFrom, close);
+        return {
+          value: source.slice(0, open) + inner + source.slice(close + 1),
+          focus: open,
+        };
+      }
+    }
+    return null;
+  }
+  function insertBlocksAt(
+    i: number,
+    p: InkPoint,
+    inserted: Entry[],
+    focusBlockOffset: number,
+    focusField = 0,
+  ) {
+    const current = blocks[i]!;
+    const replaceEmpty = plain(current) && !current.source.trim();
+    if (replaceEmpty) {
+      const last = inserted.at(-1)!;
+      if (last.gap !== current.gap) inserted[inserted.length - 1] = { ...last, gap: current.gap };
+      return commit({
+        at: i,
+        before: { point: { ...p }, items: [current] },
+        after: {
+          items: inserted,
+          point: { block: i + focusBlockOffset, field: focusField, caret: 0 },
+        },
+      });
+    }
+    const kept: Entry = { ...current, gap: eol + eol };
+    const last = inserted.at(-1)!;
+    if (last.gap !== current.gap) inserted[inserted.length - 1] = { ...last, gap: current.gap };
+    return commit({
+      at: i,
+      before: { point: { ...p }, items: [current] },
+      after: {
+        items: [kept, ...inserted],
+        point: { block: i + 1 + focusBlockOffset, field: focusField, caret: 0 },
+      },
+    });
   }
   function actions(p: InkPoint): InkAction[] {
     const item = blocks[p.block];
@@ -587,7 +721,45 @@ export function createInkSession(
       return [];
     if (item.view.listing) return [];
     const a: InkAction[] = ["fraction", "root", "power", "subscript"];
-    if (!f.math && !item.view.rich) a.push("bold", "italic", "underline");
+    if (!f.math && !item.view.table) {
+      a.push("bold", "italic", "underline", "code");
+      if (f.styles?.length || unwrapStyleAt(item.source, item.ranges[p.field]!, f.text.length))
+        a.push("clearFormatting");
+    }
+    const isPara = item.block.node.type === "paragraph";
+    if (isPara && !f.math) {
+      a.push("inlineMath", "displayMath", "aligned", "cases", "pageBreak");
+    } else if (f.math && !item.view.table) {
+      a.push("aligned", "cases");
+    }
+    if (isPara && !item.source.includes("\n")) {
+      a.push(
+        "heading1",
+        "heading2",
+        "heading3",
+        "heading1Unnumbered",
+        "heading2Unnumbered",
+        "heading3Unnumbered",
+        "bulletList",
+        "orderedList",
+      );
+    }
+    if (item.view.heading) {
+      const h = latexHeadingSource(item.source);
+      if (h && !h.label) a.push("paragraph");
+      a.push(
+        "heading1",
+        "heading2",
+        "heading3",
+        "heading1Unnumbered",
+        "heading2Unnumbered",
+        "heading3Unnumbered",
+        "toggleHeadingNumbered",
+      );
+    }
+    if (item.view.list && item.block.node.type !== "latexRichPreview") {
+      a.push("paragraph", "bulletList", "orderedList");
+    }
     if (item.view.paragraph && !f.math) {
       a.push("split");
       const joinable = (j: number) =>
@@ -607,8 +779,17 @@ export function createInkSession(
     if (cell && item.view.table) {
       const { row, column } = cell;
       const rows = item.view.table.cells;
+      a.push("deleteTable");
       if (latexTableStructureEditable(item.source, doc.setup?.tableColumnTypes)) {
-        a.push("addRow", "addColumn", "alignLeft", "alignCenter", "alignRight");
+        a.push(
+          "addRow",
+          "insertRowAbove",
+          "addColumn",
+          "insertColumnLeft",
+          "alignLeft",
+          "alignCenter",
+          "alignRight",
+        );
         if (rows.length > 1 && !rows[row]!.some((c) => c.locked)) a.push("deleteRow");
         if (
           rows[row]!.length > 1 &&
@@ -677,12 +858,224 @@ export function createInkSession(
         })
       );
     }
+    if (action === "deleteTable") {
+      if (blocks.length === 1) {
+        const empty = compileFresh("", current.gap, "para");
+        return (
+          !!empty &&
+          commit({
+            at: i,
+            before,
+            after: { items: [empty], point: { block: 0, field: 0, caret: 0 } },
+          })
+        );
+      }
+      if (i > 0) {
+        const prev = blocks[i - 1]!;
+        const kept: Entry = { ...prev, gap: current.gap };
+        const targetField = Math.max(0, kept.view.fields.length - 1);
+        return commit({
+          at: i - 1,
+          before: { point: { ...p }, items: [prev, current] },
+          after: {
+            items: [kept],
+            point: {
+              block: i - 1,
+              field: kept.view.fields.length ? targetField : 0,
+              caret: 0,
+            },
+          },
+        });
+      }
+      return commit({
+        at: 0,
+        before,
+        after: {
+          items: [],
+          point: { block: 0, field: 0, caret: 0 },
+        },
+      });
+    }
+    if (action === "displayMath" || action === "aligned" || action === "cases") {
+      const selected = text.slice(p.caret, end);
+      const source =
+        action === "displayMath"
+          ? `\\[${eol}${selected || "{}"}${eol}\\]`
+          : action === "aligned"
+            ? `\\begin{align*}${eol}${selected || "{}"} &= {} \\\\${eol}{} &= {}${eol}\\end{align*}`
+            : `\\[${eol}\\begin{cases}${selected || "{}"} & {} \\\\${eol}{} & {}\\end{cases}${eol}\\]`;
+      const block = compileFresh(source, current.gap, action);
+      if (!block || !block.view.fields.length) return false;
+      return insertBlocksAt(i, p, [block], 0, 0);
+    }
+    if (action === "pageBreak") {
+      const brk = compileFresh("\\newpage", eol + eol, "pagebreak");
+      if (!brk) return false;
+      const tail = compileFresh("", current.gap, "afterbreak");
+      const items = tail && i === blocks.length - 1 ? [brk, tail] : [brk];
+      const nextIndex = items.length > 1 ? 1 : 0;
+      const existingNext = blocks[i + 1];
+      if (items.length === 1 && existingNext?.view.fields.length) {
+        const replaceEmpty = plain(current) && !current.source.trim();
+        const focusBlock = replaceEmpty ? i + 1 : i + 2;
+        const kept: Entry = { ...current, gap: eol + eol };
+        return commit({
+          at: i,
+          before,
+          after: {
+            items: replaceEmpty
+              ? [{ ...brk, gap: current.gap }]
+              : [kept, { ...brk, gap: current.gap }],
+            point: { block: Math.min(focusBlock, blocks.length), field: 0, caret: 0 },
+          },
+        });
+      }
+      return insertBlocksAt(i, p, items, nextIndex, 0);
+    }
+    if (action === "paragraph") {
+      if (current.view.heading) {
+        const h = latexHeadingSource(current.source);
+        if (!h || h.label) return false;
+        const value = current.source.slice(h.title.from, h.title.to);
+        const next = compile(current, value, false, current.gap, true);
+        if (!next?.view.fields.length) return false;
+        return commit({
+          at: i,
+          before,
+          after: { items: [next], point: { block: i, field: 0, caret: 0 } },
+        });
+      }
+      if (current.view.list) {
+        const meta = current.block.node.attrs?.sourceMeta;
+        if (!Array.isArray(meta?.items) || !meta.items.length) return false;
+        const paras: Entry[] = [];
+        for (const [idx, entry] of meta.items.entries()) {
+          const body = current.source.slice(entry.bodyFrom, entry.bodyTo);
+          const item = compileFresh(
+            body,
+            idx === meta.items.length - 1 ? current.gap : eol + eol,
+            "p" + idx,
+          );
+          if (!item?.view.fields.length) return false;
+          paras.push(item);
+        }
+        return commit({
+          at: i,
+          before,
+          after: { items: paras, point: { block: i, field: 0, caret: 0 } },
+        });
+      }
+      return false;
+    }
+    if (
+      action === "heading1" ||
+      action === "heading2" ||
+      action === "heading3" ||
+      action === "heading1Unnumbered" ||
+      action === "heading2Unnumbered" ||
+      action === "heading3Unnumbered" ||
+      action === "toggleHeadingNumbered"
+    ) {
+      const cmdNames = ["section", "subsection", "subsubsection"] as const;
+      let value: string;
+      let titleOffset = 0;
+      if (current.view.heading) {
+        const h = latexHeadingSource(current.source);
+        if (!h) return false;
+        const cmd =
+          action === "toggleHeadingNumbered"
+            ? h.command
+            : cmdNames[Number(action.slice(7, 8)) - 1]!;
+        const star =
+          action === "toggleHeadingNumbered" ? !h.starred : action.endsWith("Unnumbered");
+        const prefix = "\\" + cmd + (star ? "*" : "") + "{";
+        const rest = current.source.slice(h.title.from);
+        value = prefix + rest;
+        titleOffset = prefix.length;
+      } else {
+        if (action === "toggleHeadingNumbered") return false;
+        const cmd = cmdNames[Number(action.slice(7, 8)) - 1]!;
+        const star = action.endsWith("Unnumbered");
+        const prefix = "\\" + cmd + (star ? "*" : "") + "{";
+        value = prefix + current.source + "}";
+        titleOffset = prefix.length;
+      }
+      const next = compile(current, value, false, current.gap, true);
+      if (!next?.view.fields.length) return false;
+      const target = Math.max(0, next.ranges.indexOf(titleOffset));
+      return commit({
+        at: i,
+        before,
+        after: {
+          items: [next],
+          point: {
+            block: i,
+            field: target,
+            caret: Math.min(p.caret, next.view.fields[target]!.text.length),
+          },
+        },
+      });
+    }
+    if (action === "bulletList" || action === "orderedList") {
+      const env = action === "orderedList" ? "enumerate" : "itemize";
+      let value: string;
+      if (current.view.list) {
+        const currentEnv = current.view.list === "ordered" ? "enumerate" : "itemize";
+        if (currentEnv === env) return true;
+        value = current.source
+          .replace("\\begin{" + currentEnv + "}", "\\begin{" + env + "}")
+          .replace("\\end{" + currentEnv + "}", "\\end{" + env + "}");
+      } else {
+        value = `\\begin{${env}}${eol}\\item ${current.source}${eol}\\end{${env}}`;
+      }
+      const next = compile(current, value, false, current.gap, true);
+      if (!next?.view.fields.length) return false;
+      return commit({
+        at: i,
+        before,
+        after: {
+          items: [next],
+          point: {
+            block: i,
+            field: Math.min(k, next.view.fields.length - 1),
+            caret: Math.min(
+              p.caret,
+              next.view.fields[Math.min(k, next.view.fields.length - 1)]!.text.length,
+            ),
+          },
+        },
+      });
+    }
     let next: Entry | null;
     let target = 0;
-    if (
+    let targetCaret = 0;
+    if (action === "clearFormatting") {
+      const unwrapped = unwrapStyleAt(current.source, current.ranges[k]!, field.text.length);
+      if (!unwrapped) return false;
+      next = compile(current, unwrapped.value);
+      if (!next) return false;
+      target = next.ranges.findIndex(
+        (offset, j) =>
+          offset <= unwrapped.focus &&
+          unwrapped.focus <= offset + next!.view.fields[j]!.text.length,
+      );
+      if (target >= 0) targetCaret = unwrapped.focus - next.ranges[target]!;
+    } else if (action === "inlineMath") {
+      const from = current.ranges[k]! + p.caret;
+      const selected = text.slice(p.caret, end);
+      const insert = selected ? "$" + selected + "$" : "${}$";
+      const value =
+        current.source.slice(0, from) + insert + current.source.slice(current.ranges[k]! + end);
+      next = compile(current, value);
+      if (!next) return false;
+      const focus = from + (selected ? 1 : 2);
+      target = next.ranges.indexOf(focus);
+      targetCaret = selected.length;
+    } else if (
       action === "bold" ||
       action === "italic" ||
       action === "underline" ||
+      action === "code" ||
       action === "power" ||
       action === "subscript"
     ) {
@@ -690,13 +1083,44 @@ export function createInkSession(
       const selected = text.slice(p.caret, end);
       const script = action === "power" || action === "subscript";
       if (script && !selected) return false;
+      if (
+        !script &&
+        field.styles?.includes(action) &&
+        (p.caret === end || (p.caret === 0 && end === text.length))
+      ) {
+        const unwrapped = unwrapStyleAt(
+          current.source,
+          current.ranges[k]!,
+          field.text.length,
+          action,
+        );
+        if (unwrapped) {
+          next = compile(current, unwrapped.value);
+          if (next) {
+            target = next.ranges.findIndex(
+              (offset, j) =>
+                offset <= unwrapped.focus &&
+                unwrapped.focus <= offset + next!.view.fields[j]!.text.length,
+            );
+            if (target >= 0) {
+              targetCaret = Math.min(
+                next.view.fields[target]!.text.length,
+                unwrapped.focus - next.ranges[target]! + p.caret,
+              );
+              return commit({
+                at: i,
+                before,
+                after: { items: [next], point: { block: i, field: target, caret: targetCaret } },
+              });
+            }
+          }
+        }
+      }
       const start = script
         ? field.math
           ? "{"
           : "${"
-        : "\\" +
-          (action === "bold" ? "textbf" : action === "italic" ? "textit" : "underline") +
-          "{";
+        : "\\" + styleCommandMap[action as InkStyle] + "{";
       const body =
         start +
         selected +
@@ -708,6 +1132,7 @@ export function createInkSession(
       );
       if (!next) return false;
       target = next.ranges.indexOf(from + start.length + (script ? selected.length + 3 : 0));
+      targetCaret = script ? 0 : selected.length;
     } else if (action === "fraction" || action === "root") {
       const from = current.ranges[k]! + p.caret;
       const selected = text.slice(p.caret, end);
@@ -748,8 +1173,16 @@ export function createInkSession(
             : action === "mergeRight"
               ? { kind: "merge" }
               : {
-                  kind: action.endsWith("Row") ? "row" : "column-structure",
-                  operation: action.startsWith("add") ? "insert-after" : "delete",
+                  kind:
+                    action === "addRow" || action === "insertRowAbove" || action === "deleteRow"
+                      ? "row"
+                      : "column-structure",
+                  operation:
+                    action === "insertRowAbove" || action === "insertColumnLeft"
+                      ? "insert-before"
+                      : action.startsWith("add")
+                        ? "insert-after"
+                        : "delete",
                 },
         {
           ...(doc.setup?.tableColumnTypes ? { types: doc.setup.tableColumnTypes } : {}),
@@ -771,9 +1204,147 @@ export function createInkSession(
       commit({
         at: i,
         before,
-        after: { items: [next], point: { block: i, field: target, caret: 0 } },
+        after: { items: [next], point: { block: i, field: target, caret: targetCaret } },
       })
     );
+  }
+  function command(version: number, p: InkPoint, end: number, cmd: InkCommand) {
+    if (version !== revision) return false;
+    const i = p.block,
+      k = p.field,
+      current = blocks[i],
+      field = current?.view.fields[k];
+    if (
+      !current ||
+      !field ||
+      !Number.isInteger(p.caret) ||
+      p.caret < 0 ||
+      p.caret > field.text.length ||
+      !Number.isInteger(end) ||
+      end < p.caret ||
+      end > field.text.length
+    )
+      return false;
+    const before = { point: { ...p }, items: [current] };
+    if (cmd.kind === "insertTable") {
+      const rows = Math.max(1, Math.min(20, Math.floor(cmd.rows)));
+      const cols = Math.max(1, Math.min(10, Math.floor(cmd.columns)));
+      const spec = "l".repeat(cols);
+      const line = Array.from({ length: cols }, () => "").join(" & ") + " \\\\";
+      const body = Array.from({ length: rows }, () => line).join(eol);
+      const source = `\\begin{tabular}{${spec}}${eol}${body}${eol}\\end{tabular}`;
+      const block = compileFresh(source, current.gap, "table");
+      if (!block || !block.view.fields.length) return false;
+      return insertBlocksAt(i, p, [block], 0, 0);
+    }
+    if (cmd.kind === "insertBlock") {
+      if (cmd.block === "pageBreak") return transform(version, p, end, "pageBreak");
+      const env =
+        cmd.block === "code" ? "lstlisting" : cmd.block === "verbatim" ? "verbatim" : cmd.block;
+      const source = `\\begin{${env}}${eol} ${eol}\\end{${env}}`;
+      const block = compileFresh(source, current.gap, env);
+      if (!block || !block.view.fields.length) return false;
+      return insertBlocksAt(i, p, [block], 0, 0);
+    }
+    if (cmd.kind === "insertMatrix") {
+      const rows = Math.max(1, Math.min(10, Math.floor(cmd.rows)));
+      const cols = Math.max(1, Math.min(10, Math.floor(cmd.columns)));
+      const rowText = Array.from({ length: cols }, () => "{}").join(" & ");
+      const matrix = `\\begin{${cmd.environment}}${Array.from({ length: rows }, () => rowText).join(" \\\\ ")}\\end{${cmd.environment}}`;
+      if (cmd.display && !field.math) {
+        const block = compileFresh(`\\[${eol}${matrix}${eol}\\]`, current.gap, "matrix");
+        if (!block || !block.view.fields.length) return false;
+        return insertBlocksAt(i, p, [block], 0, 0);
+      }
+      const from = current.ranges[k]! + p.caret;
+      const insert = field.math ? matrix : "$" + matrix + "$";
+      const value =
+        current.source.slice(0, from) + insert + current.source.slice(current.ranges[k]! + end);
+      const next = compile(current, value);
+      if (!next) return false;
+      const focus = from + (field.math ? 0 : 1) + `\\begin{${cmd.environment}}{`.length;
+      const target = Math.max(0, next.ranges.indexOf(focus));
+      return commit({
+        at: i,
+        before,
+        after: { items: [next], point: { block: i, field: target, caret: 0 } },
+      });
+    }
+    if (cmd.kind === "insertBrackets") {
+      const delimiters: Readonly<Record<string, [string, string]>> = {
+        round: ["(", ")"],
+        square: ["[", "]"],
+        brace: ["\\{", "\\}"],
+        bar: ["|", "|"],
+        "double-bar": ["\\|", "\\|"],
+        floor: ["\\lfloor ", "\\rfloor "],
+        ceiling: ["\\lceil ", "\\rceil "],
+        angle: ["\\langle ", "\\rangle "],
+        none: [".", "."],
+      };
+      const left = delimiters[cmd.left]?.[0] ?? "(";
+      const right = delimiters[cmd.right]?.[1] ?? ")";
+      const prefix = cmd.size === "auto" ? "\\left" : "";
+      const suffix = cmd.size === "auto" ? "\\right" : "";
+      const selected = field.text.slice(p.caret, end);
+      const body = `${prefix}${left}{${selected}}${suffix}${right}`;
+      const from = current.ranges[k]! + p.caret;
+      const insert = field.math ? body : "$" + body + "$";
+      const value =
+        current.source.slice(0, from) + insert + current.source.slice(current.ranges[k]! + end);
+      const next = compile(current, value);
+      if (!next) return false;
+      const focus = from + (field.math ? 0 : 1) + `${prefix}${left}{`.length;
+      const target = next.ranges.indexOf(focus);
+      return (
+        target >= 0 &&
+        commit({
+          at: i,
+          before,
+          after: { items: [next], point: { block: i, field: target, caret: selected.length } },
+        })
+      );
+    }
+    if (cmd.kind === "insertMath") {
+      const selected = field.text.slice(p.caret, end);
+      const notation = cmd.notation.trim();
+      if (!notation || notation.length > 2000) return false;
+      const hasSlot = notation.includes("#0");
+      const expanded = hasSlot ? notation.replace("#0", selected) : notation;
+      if (cmd.display && !field.math) {
+        const block = compileFresh(`\\[${eol}${expanded}${eol}\\]`, current.gap, "math");
+        if (!block || !block.view.fields.length) return false;
+        return insertBlocksAt(i, p, [block], 0, 0);
+      }
+      const from = current.ranges[k]! + p.caret;
+      const insert = field.math ? expanded : "$" + expanded + "$";
+      const value =
+        current.source.slice(0, from) + insert + current.source.slice(current.ranges[k]! + end);
+      const next = compile(current, value);
+      if (!next) return false;
+      const slotOffset = hasSlot ? notation.indexOf("#0") : expanded.length;
+      const expected = from + (field.math ? 0 : 1) + slotOffset;
+      let target = next.ranges.indexOf(expected);
+      let caret = hasSlot ? selected.length : 0;
+      if (target < 0) {
+        target = next.ranges.findIndex(
+          (offset, j) =>
+            offset >= from && offset <= from + insert.length && next.view.fields[j]!.math,
+        );
+        if (target < 0) target = next.ranges.findIndex((offset) => offset >= from + insert.length);
+        caret = target >= 0 ? next.view.fields[target]!.text.length : 0;
+      }
+      if (target < 0) target = Math.min(k, next.view.fields.length - 1);
+      return (
+        target >= 0 &&
+        commit({
+          at: i,
+          before,
+          after: { items: [next], point: { block: i, field: target, caret } },
+        })
+      );
+    }
+    return false;
   }
 
   // Only contiguous literal paragraphs have a lossless plain-text selection.
@@ -894,11 +1465,18 @@ export function createInkSession(
     get revision() {
       return revision;
     },
+    get canUndo() {
+      return undo.length > 0;
+    },
+    get canRedo() {
+      return redo.length > 0;
+    },
     block(i) {
       return blocks[i]!.view;
     },
     actions,
     transform,
+    command,
     replace(version, point, text) {
       const { block: i, field: k, caret } = point;
       const current = blocks[i],
@@ -940,7 +1518,12 @@ export function createInkSession(
       if (!write(step.at, from, to)) return false;
       stack.pop();
       (forward ? undo : redo).push(step);
-      return publish(to.point, step.at, to.items.length);
+      const structural = refreshContextIfStructural(from.items, to.items);
+      return publish(
+        to.point,
+        structural ? 0 : step.at,
+        structural ? blocks.length : to.items.length,
+      );
     },
     subscribe(listener) {
       observers.add(listener);

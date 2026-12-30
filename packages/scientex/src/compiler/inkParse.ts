@@ -7,7 +7,17 @@ function run(source: string, from: number, to: number, math: boolean): InkNode {
 
 const maxDepth = 32;
 const special = /[\\{}^_$%&#~\r\n]/u;
-const environments = ["matrix", "pmatrix", "bmatrix", "aligned", "align", "align*"];
+const environments = [
+  "matrix",
+  "pmatrix",
+  "bmatrix",
+  "Bmatrix",
+  "vmatrix",
+  "Vmatrix",
+  "aligned",
+  "align",
+  "align*",
+];
 
 // Only control words with a single glyph. Keep aliases separate in the source.
 const symbols: Readonly<Record<string, string>> = {
@@ -196,9 +206,15 @@ export function parseMath(
               ? "round"
               : env === "bmatrix"
                 ? "square"
-                : env.startsWith("align")
-                  ? "aligned"
-                  : "plain",
+                : env === "Bmatrix"
+                  ? "brace"
+                  : env === "vmatrix"
+                    ? "bar"
+                    : env === "Vmatrix"
+                      ? "doubleBar"
+                      : env.startsWith("align")
+                        ? "aligned"
+                        : "plain",
         rows,
         ...(gaps.length ? { gaps } : {}),
       };

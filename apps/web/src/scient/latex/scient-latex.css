@@ -150,6 +150,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
+  height: 100%;
   min-width: 0;
   min-height: 0;
   background: color-mix(in srgb, var(--muted) 52%, var(--background));

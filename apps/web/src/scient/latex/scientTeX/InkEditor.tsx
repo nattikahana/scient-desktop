@@ -101,7 +101,11 @@ import {
 } from "../LatexInsertMenu";
 import { LatexMathMenuItems } from "../LatexMathMenuItems";
 import { LatexMatrixDialog } from "../LatexMatrixDialog";
+import { LatexLinkDialog } from "../LatexLinkDialog";
+import { LatexFigureInsertDialog } from "../LatexFigureInsertDialog";
 import { LatexDocumentAuthoring } from "../latexObjectAuthoring";
+import { LatexTikzArtwork } from "./Artwork";
+import { DocumentReferenceDialog } from "./documentTools";
 import { observeLatexWidth } from "../observeLatexWidth";
 import { useLatexPinchZoom } from "../useLatexPinchZoom";
 import {
@@ -146,6 +150,8 @@ const EMPTY_INK_STATE: InkViewState = {
   heading: null,
   list: null,
   statement: null,
+  alignment: null,
+  callout: null,
   table: null,
   styles: [],
   actions: [],
@@ -285,6 +291,7 @@ export function InkEditor({
   const dockRef = useRef<HTMLDivElement | null>(null);
 
   const [targets, setTargets] = useState(new Map<number, HTMLElement>());
+  const [artworkTargets, setArtworkTargets] = useState(new Map<string, HTMLElement>());
   const [writingRowVisible, setWritingRowVisible] = useFormattingRowVisible();
   const [navigationOpen, setNavigationOpen] = useState(false);
   const [zoomMode, setZoomMode] = useState<"fit" | number>("fit");
@@ -297,6 +304,11 @@ export function InkEditor({
   const [matrixEnvironment, setMatrixEnvironment] = useState<MatrixEnvironment>("bmatrix");
   const [newHeadingNumbered, setNewHeadingNumbered] = useState(true);
   const [activeObjectPosition, setActiveObjectPosition] = useState<string | null>(null);
+  const [paint, setPaint] = useState<readonly ("bold" | "italic")[] | null>(null);
+  const [linkDialog, setLinkDialog] = useState<{ open: boolean; text: string } | null>(null);
+  const [referenceOpen, setReferenceOpen] = useState(false);
+  const [referenceMode, setReferenceMode] = useState<"reference" | "citation">("reference");
+  const [figureOpen, setFigureOpen] = useState(false);
 
   // Search state
   const [findOpen, setFindOpen] = useState(false);
@@ -587,6 +599,7 @@ export function InkEditor({
       onLayoutChange: handleLayoutChange,
       labels,
       figures: setTargets,
+      artworks: setArtworkTargets,
       writing,
       formula,
       protectedContent,
@@ -819,6 +832,7 @@ export function InkEditor({
     if (!ok) setNotice(gt`This change is unavailable here.`);
   });
 
+  const mathActive = inkState.math;
   const insertActions: LatexInsertAction[] = [
     ...headingStyles.slice(0, 3).map(({ level, label }) => ({
       id: `heading-${level}`,
@@ -890,9 +904,12 @@ export function InkEditor({
       label: gt`Figure`,
       description: gt`Choose an image from your project`,
       group: "Objects",
-      disabled: true,
-      disabledReason: gt`Inserting a new figure is not yet supported in this engine.`,
-      run: () => {},
+      disabled: !(settings.environmentId && settings.cwd && settings.rootRelativePath),
+      disabledReason:
+        settings.environmentId && settings.cwd && settings.rootRelativePath
+          ? undefined
+          : gt`Choose a root document before inserting a figure.`,
+      run: () => setFigureOpen(true),
     },
     ...(
       [
@@ -920,39 +937,45 @@ export function InkEditor({
     })),
     {
       id: "reference",
-      disabled: true,
-      disabledReason: gt`Inserting cross-references is not yet supported in this engine.`,
+      disabled: mathActive,
       label: gt`Cross-reference`,
       description: gt`Refer to a labelled heading, equation, figure, table, or theorem`,
       group: "References",
-      run: () => {},
+      run: () => {
+        setReferenceMode("reference");
+        setReferenceOpen(true);
+      },
     },
     {
       id: "citation",
-      disabled: true,
-      disabledReason: gt`Inserting citations is not yet supported in this engine.`,
+      disabled: mathActive,
       label: gt`Citation`,
       description: gt`Cite one or more bibliography sources`,
       group: "References",
-      run: () => {},
+      run: () => {
+        setReferenceMode("citation");
+        setReferenceOpen(true);
+      },
     },
     {
       id: "link",
-      disabled: true,
-      disabledReason: gt`Inserting links is not yet supported in this engine.`,
+      disabled: mathActive,
       label: messages(WRITING_COMMAND_LABELS.link),
       description: gt`Link text to a web or email address`,
       group: "References",
-      run: () => {},
+      run: () => {
+        setLinkDialog({ open: true, text: inkState.selectedText });
+      },
     },
     {
       id: "footnote",
-      disabled: true,
-      disabledReason: gt`Inserting footnotes is not yet supported in this engine.`,
+      disabled: mathActive,
       label: gt`Footnote`,
       description: gt`Add a note to this text`,
       group: "References",
-      run: () => {},
+      run: () => {
+        runInkCommand({ kind: "insertFootnote", text: inkState.selectedText });
+      },
     },
     {
       id: "code",
@@ -1001,12 +1024,21 @@ export function InkEditor({
     },
     {
       id: "verse",
-      disabled: true,
-      disabledReason: gt`Inserting verse blocks is not yet supported in this engine.`,
       label: gt({ context: "A LaTeX block for poetry" })`Verse`,
       description: gt`Insert a text block`,
       group: "Text blocks",
-      run: () => {},
+      run: () => {
+        runInkCommand({ kind: "insertBlock", block: "verse" });
+      },
+    },
+    {
+      id: "part",
+      label: gt`Part`,
+      description: gt`Insert a document part`,
+      group: "Document",
+      run: () => {
+        runInkCommand({ kind: "insertBlock", block: "part" });
+      },
     },
     {
       id: "pagebreak",
@@ -1033,8 +1065,14 @@ export function InkEditor({
     if (id === "latex.bold") return runAction("bold");
     if (id === "latex.italic") return runAction("italic");
     if (id === "latex.underline") return runAction("underline");
+    if (id === "latex.strike") return runAction("strike");
     if (id === "latex.inlineCode") return runAction("code");
     if (id === "latex.clearFormatting") return runAction("clearFormatting");
+    if (id === "latex.link") {
+      if (mathActive) return false;
+      setLinkDialog({ open: true, text: inkState.selectedText });
+      return true;
+    }
     if (id === "latex.paragraph") return runAction("paragraph");
     if (id === "latex.section")
       return runAction(newHeadingNumbered ? "heading1" : "heading1Unnumbered");
@@ -1093,7 +1131,6 @@ export function InkEditor({
 
   if (!eligible) return null;
 
-  const mathActive = inkState.math;
   const formattingAvailable = !readOnly && !inkState.listing && !inkState.table;
   const headingNumbered = inkState.heading?.numbered ?? newHeadingNumbered;
   const headingIcons = [Heading1, Heading2, Heading3, Heading4, Heading5, Heading6];
@@ -1115,7 +1152,7 @@ export function InkEditor({
       ["latex.bold", "bold", "bold"],
       ["latex.italic", "italic", "italic"],
       ["latex.underline", "underline", "underline"],
-      ["latex.strike", "strikethrough", null],
+      ["latex.strike", "strikethrough", "strike"],
       ["latex.inlineCode", "inlineCode", "code"],
     ] as const
   ).map(([id, command, inkAction]) => ({
@@ -1132,7 +1169,14 @@ export function InkEditor({
     disabled: !formattingAvailable || inkAction === null || !hasAction(inkAction),
   }));
 
-  const currentStyleValue = inkState.heading ? String(inkState.heading.level) : "paragraph";
+  const currentStyleValue =
+    inkState.callout === "quotation"
+      ? "quotation"
+      : inkState.callout === "quote"
+        ? "quote"
+        : inkState.heading
+          ? String(inkState.heading.level)
+          : "paragraph";
   const writingTextContents = {
     paragraphStyle: (
       <>
@@ -1196,13 +1240,21 @@ export function InkEditor({
         </MenuCheckboxItem>
         <MenuSeparator />
         <MenuRadioGroup value={currentStyleValue}>
-          <DockCommandRadioItem value="quote" disabled onClick={() => {}}>
+          <DockCommandRadioItem
+            value="quote"
+            disabled={readOnly || !hasAction("quote")}
+            onClick={() => runAction(inkState.callout === "quote" ? "paragraph" : "quote")}
+          >
             <MenuRow
               icon={<WritingCommandIcon command="quote" />}
               label={messages(WRITING_COMMAND_LABELS.quote)}
             />
           </DockCommandRadioItem>
-          <DockCommandRadioItem value="quotation" disabled onClick={() => {}}>
+          <DockCommandRadioItem
+            value="quotation"
+            disabled={readOnly || !hasAction("quotation")}
+            onClick={() => runAction(inkState.callout === "quotation" ? "paragraph" : "quotation")}
+          >
             <MenuRow label={gt`Long quotation`} />
           </DockCommandRadioItem>
         </MenuRadioGroup>
@@ -1228,10 +1280,26 @@ export function InkEditor({
           </DockCommandCheckboxItem>
         ))}
         <MenuSeparator />
-        <DockCommandItem disabled>
+        <DockCommandItem
+          disabled={readOnly || mathActive || !formattingAvailable}
+          onClick={() =>
+            setPaint(
+              inkState.styles.filter((s): s is "bold" | "italic" => s === "bold" || s === "italic"),
+            )
+          }
+        >
           <T>Copy bold and italic</T>
         </DockCommandItem>
-        <DockCommandItem disabled>
+        <DockCommandItem
+          disabled={readOnly || mathActive || !formattingAvailable || !paint}
+          onClick={() => {
+            if (!paint) return;
+            for (const style of ["bold", "italic"] as const) {
+              const has = inkState.styles.includes(style);
+              if (paint.includes(style) !== has) runAction(style);
+            }
+          }}
+        >
           <T>Apply copied formatting</T>
         </DockCommandItem>
         <MenuSeparator />
@@ -1257,20 +1325,66 @@ export function InkEditor({
         size={null}
         familyMixed={false}
         sizeMixed={false}
-        disabled
+        disabled={readOnly || mathActive || !formattingAvailable}
         isAvailable={(name) => latexFontAvailable(fontEngine, name)}
         unavailableNote={gt`Needs XeLaTeX or LuaLaTeX`}
-        onFamily={() => {}}
-        onSize={() => {}}
-        onStep={() => {}}
+        onFamily={(family) => {
+          const kind =
+            family && /sans|helvetica|arial|inter/iu.test(family)
+              ? "sans"
+              : family && /mono|courier|code/iu.test(family)
+                ? "mono"
+                : "serif";
+          runInkCommand({ kind: "setFontFamily", family: kind });
+        }}
+        onSize={(sizePt) => {
+          const scale =
+            sizePt === null
+              ? "normalsize"
+              : sizePt <= 7
+                ? "tiny"
+                : sizePt <= 8
+                  ? "footnotesize"
+                  : sizePt <= 9
+                    ? "small"
+                    : sizePt <= 11
+                      ? "normalsize"
+                      : sizePt <= 13
+                        ? "large"
+                        : sizePt <= 15
+                          ? "Large"
+                          : sizePt <= 18
+                            ? "LARGE"
+                            : "huge";
+          runInkCommand({ kind: "setFontSize", scale });
+        }}
+        onStep={(steps) => {
+          runInkCommand({ kind: "setFontSize", scale: steps > 0 ? "large" : "small" });
+        }}
       />
     ),
     alignment: (
-      <MenuRadioGroup value="justified">
-        <DockCommandRadioItem value="flushleft" disabled onClick={() => {}}>
+      <MenuRadioGroup
+        value={
+          inkState.alignment === "left"
+            ? "flushleft"
+            : inkState.alignment === "right"
+              ? "flushright"
+              : "justified"
+        }
+      >
+        <DockCommandRadioItem
+          value="flushleft"
+          disabled={readOnly || !hasAction("flushleft")}
+          onClick={() => runAction(inkState.alignment === "left" ? "paragraph" : "flushleft")}
+        >
           <MenuRow label={gt`Left-aligned text`} />
         </DockCommandRadioItem>
-        <DockCommandRadioItem value="flushright" disabled onClick={() => {}}>
+        <DockCommandRadioItem
+          value="flushright"
+          disabled={readOnly || !hasAction("flushright")}
+          onClick={() => runAction(inkState.alignment === "right" ? "paragraph" : "flushright")}
+        >
           <MenuRow label={gt`Right-aligned text`} />
         </DockCommandRadioItem>
       </MenuRadioGroup>
@@ -1780,6 +1894,24 @@ export function InkEditor({
           ? createPortal(renderFigure(image, session.graphicsPaths), target, String(index))
           : null;
       })}
+      {Array.from(artworkTargets, ([key, target]) => {
+        const [idxStr, panelId] = key.split(":");
+        const art = idxStr && panelId ? session.artwork(Number(idxStr), panelId) : null;
+        if (!art) return null;
+        if (art.kind === "image")
+          return createPortal(renderFigure(art, session.graphicsPaths), target, key);
+        return createPortal(
+          <LatexTikzArtwork
+            source={art.code}
+            preamble={setupSource}
+            environmentId={settings.environmentId ?? null}
+            cwd={settings.cwd ?? null}
+            relativePath={settings.rootRelativePath ?? settings.relativePath ?? null}
+          />,
+          target,
+          key,
+        );
+      })}
       <VisualWorkspace
         service={{
           surfaces: {
@@ -1946,6 +2078,73 @@ export function InkEditor({
                 />
               </div>
               {readerHost ? searchBar : null}
+              {linkDialog && (
+                <LatexLinkDialog
+                  anchor={linkAnchor}
+                  fallbackAnchor={writingToolbar}
+                  open={linkDialog.open}
+                  text={linkDialog.text}
+                  onClose={(restoreFocus) => {
+                    if (restoreFocus) binding.current?.focus({ preventScroll: true });
+                    setLinkDialog((current) => current && { ...current, open: false });
+                  }}
+                  onInsert={(text, url) => {
+                    runInkCommand({ kind: "insertLink", url, label: text });
+                    setLinkDialog((current) => current && { ...current, open: false });
+                  }}
+                  onClosed={() => setLinkDialog(null)}
+                />
+              )}
+              <DocumentReferenceDialog
+                owner={{
+                  ...settings,
+                  initialProjection: projection,
+                  journalOffer: undefined,
+                  onJournalResolved: () => {},
+                }}
+                open={referenceOpen && !readOnly}
+                onOpenChange={setReferenceOpen}
+                mode={referenceMode}
+                onCancel={returnToEditor}
+                environmentId={settings.environmentId}
+                cwd={settings.cwd}
+                relativePath={settings.rootRelativePath ?? settings.relativePath}
+                targets={session.labels().map((entry) => ({
+                  key: entry.key,
+                  title: [entry.kind[0]!.toUpperCase() + entry.kind.slice(1), entry.number]
+                    .filter(Boolean)
+                    .join(" "),
+                  detail: entry.key,
+                  command: entry.kind === "equation" ? ("eqref" as const) : ("ref" as const),
+                }))}
+                onInsert={(cmd, key) => {
+                  if (cmd === "cite") runInkCommand({ kind: "insertCitation", key });
+                  else
+                    runInkCommand({
+                      kind: "insertReference",
+                      command: cmd === "eqref" ? "eqref" : cmd === "pageref" ? "pageref" : "ref",
+                      key,
+                    });
+                }}
+              />
+              {settings.environmentId && settings.cwd ? (
+                <LatexFigureInsertDialog
+                  open={figureOpen && !readOnly}
+                  onOpenChange={setFigureOpen}
+                  environmentId={settings.environmentId}
+                  cwd={settings.cwd}
+                  relativePath={settings.rootRelativePath ?? ""}
+                  onCancel={returnToEditor}
+                  onInsert={(choice) => {
+                    runInkCommand({
+                      kind: "insertFigure",
+                      path: choice.assetPath,
+                      caption: choice.caption,
+                      ...(choice.width ? { width: `${choice.width}\\linewidth` } : {}),
+                    });
+                  }}
+                />
+              ) : null}
               <LatexMatrixDialog
                 display={!mathActive}
                 open={mathPicker === "matrix"}

@@ -408,6 +408,104 @@ it("keeps both engines behind the same Visual workspace chrome for comparison", 
   }
 });
 
+it("renders and edits complex manuscripts (equations, multicols, nested lists, composite figures, callouts) inside Visual with Ink", async () => {
+  const previous = localStorage.getItem("scient.ink");
+  localStorage.setItem("scient.ink", "on");
+  const key = randomUUID();
+  const container = document.createElement("div");
+  container.style.cssText = "width:960px;height:680px";
+  document.body.append(container);
+  try {
+    const body = [
+      "\\begin{equation}\\label{eq:one}",
+      "\\underbrace{x_1}_{\\text{first}} = \\frac12.",
+      "\\end{equation}",
+      "",
+      "\\begin{figure}[htbp]",
+      "\\begin{subfigure}[b]{.48\\linewidth}",
+      "\\begin{tikzpicture}\\draw (0,0)--(1,0);\\end{tikzpicture}",
+      "\\caption{Panel A.}\\label{fig:a}",
+      "\\end{subfigure}",
+      "\\caption{Combined figure \\subref{fig:a}.}\\label{fig:all}",
+      "\\end{figure}",
+      "",
+      "\\begin{quote}",
+      "See \\eqref{eq:one} and Figure~\\ref{fig:all}\\subref{fig:a}.",
+      "\\end{quote}",
+      "",
+      "\\begin{multicols}{2}",
+      "\\subsection*{Col 1}",
+      "Left text.",
+      "\\columnbreak",
+      "\\subsection*{Col 2}",
+      "Right text.",
+      "\\end{multicols}",
+      "",
+      "\\begin{enumerate}",
+      "\\item First item.",
+      "\\begin{itemize}",
+      "\\item Nested bullet.",
+      "\\end{itemize}",
+      "\\end{enumerate}",
+    ].join("\r\n");
+    const f = rangeFixture(body);
+    function Harness() {
+      const [current, setCurrent] = useState(f.read());
+      return (
+        <div style={{ height: 640 }}>
+          <LatexVisualEditor
+            draftKey={key}
+            fileRevision="r"
+            disabled={false}
+            relativePath="complex.tex"
+            source={current.document.source}
+            sourceSnapshot={current.editorSnapshot}
+            readLiveProject={f.read}
+            onEditingChange={() => {}}
+            onOpenSource={() => {}}
+            onEdit={(request) => {
+              const outcome = f.write(request);
+              setCurrent(f.read());
+              return outcome;
+            }}
+          />
+        </div>
+      );
+    }
+    await using screen = await render(<Harness />, { container, router: false });
+    const root = screen.container;
+    await expect
+      .poll(() => root.querySelector("[data-scient-ink]"), { timeout: 20000 })
+      .toBeTruthy();
+
+    // Complex constructs render inside Ink (no ProseMirror fallback).
+    expect(root.querySelector(".ProseMirror")).toBeNull();
+    expect(root.querySelector("[data-ink-artwork]")).toBeTruthy();
+    expect(root.textContent).toContain("(1)");
+    expect(root.textContent).toContain("Panel A.");
+    expect(root.textContent).toContain("Left text.");
+    expect(root.textContent).toContain("Nested bullet.");
+
+    // Edit text inside the subfigure caption via keyboard and undo cleanly.
+    const input = root.querySelector<HTMLTextAreaElement>("[data-scient-ink] textarea")!;
+    input.focus();
+    // Tab until we reach "Panel A."
+    for (let step = 0; step < 12 && input.value !== "Panel A."; step++) {
+      await userEvent.keyboard("{Tab}");
+    }
+    expect(input.value).toBe("Panel A.");
+    await userEvent.keyboard("{End}!");
+    expect(f.read().document.source).toContain("\\caption{Panel A.!}");
+    await userEvent.keyboard("{Control>}z{/Control}");
+    expect(f.read().document.source).toBe(f.initial);
+  } finally {
+    clearVisualDraft(key);
+    if (previous === null) localStorage.removeItem("scient.ink");
+    else localStorage.setItem("scient.ink", previous);
+    container.remove();
+  }
+});
+
 it.each([
   [null, "Plain"],
   ["off", "Plain"],

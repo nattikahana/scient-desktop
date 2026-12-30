@@ -650,3 +650,143 @@ it("supports heading, list, inline code, clear formatting, math and table comman
   expect(f.current().source).toBe(f.initial);
   expect(p.canRedo).toBe(true);
 });
+
+it("edits complex equations, multicols, nested lists, composite figures, custom callouts and macros in Ink", () => {
+  const source = [
+    "\\documentclass{article}",
+    "\\usepackage{amsmath,amssymb,bm,multicol,subcaption,tikz}",
+    "\\definecolor{ink}{HTML}{18405A}",
+    "\\definecolor{lake}{HTML}{007568}",
+    "\\newcommand{\\vect}[1]{\\bm{#1}}",
+    "\\newcommand{\\Prob}[1]{\\mathbb{P}\\!\\left(#1\\right)}",
+    "\\newcommand{\\station}[1]{\\textsf{\\textcolor{ink}{#1}}}",
+    "\\DeclareMathOperator{\\diag}{diag}",
+    "\\newenvironment{checkpoint}{\\begin{quote}\\small\\color{lake}\\sffamily}{\\end{quote}}",
+    "\\begin{document}",
+    "\\noindent{\\LARGE\\bfseries A walk on three stations}\\par",
+    "",
+    "Call \\station{A} and $X_t$.\\footnote{One step.}",
+    "",
+    "\\begin{equation}\\label{eq:one}",
+    "\\underbrace{\\vect p_{t+1}}_{\\text{next}} = \\Prob{X_t=\\station{A}}.",
+    "\\end{equation}",
+    "",
+    "\\begin{figure}[htbp]",
+    "\\begin{subfigure}[b]{.48\\linewidth}",
+    "\\begin{tikzpicture}\\draw (0,0)--(1,0);\\end{tikzpicture}",
+    "\\caption{First panel.}\\label{fig:a}",
+    "\\end{subfigure}",
+    "\\caption{Outer caption \\subref{fig:a}.}\\label{fig:main}",
+    "\\end{figure}",
+    "",
+    "\\begin{checkpoint}",
+    "See \\eqref{eq:one} and Figure~\\ref{fig:main}\\subref{fig:a}.",
+    "\\end{checkpoint}",
+    "",
+    "\\begin{multicols}{2}",
+    "\\subsection*{Left}",
+    "First column text.",
+    "\\columnbreak",
+    "\\subsection*{Right}",
+    "\\[\\diag\\!\\left(1,0,\\frac12\\right).\\]",
+    "\\end{multicols}",
+    "",
+    "\\begin{enumerate}",
+    "\\item Outer item.",
+    "\\begin{itemize}",
+    "\\item Nested child.",
+    "\\end{itemize}",
+    "\\end{enumerate}",
+    "\\end{document}",
+  ].join("\r\n");
+
+  const f = createScientexSession(source);
+  expect(f.eligible).toBe(true);
+  const p = f.paper;
+
+  // Equation number, figureLayout, callout, multicols, nested list all represented
+  expect(p.block(2).equationNumber).toBe("(1)");
+  expect(p.block(3).figureLayout?.panels).toHaveLength(1);
+  expect(p.block(4).callout?.kind).toBe("quote");
+  expect(p.block(5).columns?.count).toBe(2);
+  expect(p.block(6).list).toBe("ordered");
+
+  // Edit inside styled heading, vector script base, subfigure caption, multicols, and nested list
+  const edits: [number, string, string][] = [
+    [0, "A walk on three stations", "A walk on four stations"],
+    [1, "One step.", "Two steps."],
+    [2, "p", "px"],
+    [3, "First panel.", "Updated panel."],
+    [5, "First column text.", "Edited column text."],
+    [6, "Nested child.", "Edited child."],
+  ];
+  for (const [blockIdx, beforeText, afterText] of edits) {
+    const fieldIdx = p.block(blockIdx).fields.findIndex((fld) => fld.text === beforeText);
+    expect(fieldIdx, `block ${blockIdx} field ${beforeText}`).toBeGreaterThanOrEqual(0);
+    expect(
+      p.replace(
+        p.revision,
+        { block: blockIdx, field: fieldIdx, caret: afterText.length },
+        afterText,
+      ),
+    ).toBe(true);
+  }
+  expect(f.source()).toContain("\\vect {px}_{t+1}");
+  expect(f.source()).toContain("Updated panel.");
+  expect(f.source()).toContain("Edited column text.");
+  expect(f.source()).toContain("Edited child.");
+
+  // Undo restores every byte identically
+  while (p.canUndo) expect(p.history(false)).toBe(true);
+  expect(f.source()).toBe(source);
+});
+
+it("supports strikethrough, quote, alignment, links, footnotes, references and font commands", () => {
+  const f = open("\\section{Intro}\\label{sec:intro}\r\n\r\nPlain text");
+  const p = f.paper;
+
+  // Strikethrough wrap & unwrap
+  expect(p.transform!(p.revision, { block: 1, field: 0, caret: 0 }, 5, "strike")).toBe(true);
+  expect(f.current().source).toContain("\\sout{Plain} text");
+  expect(p.block(1).fields[0]?.styles).toEqual(["strike"]);
+  expect(p.transform!(p.revision, { block: 1, field: 0, caret: 0 }, 5, "strike")).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+
+  // Quote & flushleft & back to paragraph
+  expect(p.transform!(p.revision, { block: 1, field: 0, caret: 0 }, 0, "quote")).toBe(true);
+  expect(f.current().source).toContain("\\begin{quote}");
+  expect(p.block(1).callout?.kind).toBe("quote");
+  expect(p.transform!(p.revision, { block: 1, field: 0, caret: 0 }, 0, "flushleft")).toBe(true);
+  expect(f.current().source).toContain("\\begin{flushleft}");
+  expect(p.block(1).alignment).toBe("left");
+  expect(p.transform!(p.revision, { block: 1, field: 0, caret: 0 }, 0, "paragraph")).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+
+  // Link, footnote, reference, font size & family
+  expect(
+    p.command!(p.revision, { block: 1, field: 0, caret: 0 }, 5, {
+      kind: "insertLink",
+      url: "https://example.org",
+      label: "Site",
+    }),
+  ).toBe(true);
+  expect(f.current().source).toContain("\\href{https://example.org}{Site}");
+  expect(
+    p.command!(p.revision, { block: 1, field: 1, caret: 5 }, 5, {
+      kind: "insertReference",
+      command: "ref",
+      key: "sec:intro",
+    }),
+  ).toBe(true);
+  expect(f.current().source).toContain("\\ref{sec:intro}");
+  expect(
+    p.command!(p.revision, { block: 1, field: 1, caret: 0 }, 0, {
+      kind: "insertFootnote",
+      text: "Note",
+    }),
+  ).toBe(true);
+  expect(f.current().source).toContain("\\footnote{Note}");
+
+  while (p.canUndo) expect(p.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+});

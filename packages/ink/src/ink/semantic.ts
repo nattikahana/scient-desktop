@@ -12,6 +12,12 @@ export function nativeLayout(b: InkBlock) {
     !!b.heading ||
     !!b.rich ||
     !!b.figure ||
+    !!b.figureLayout ||
+    !!b.equationNumber ||
+    !!b.alignment ||
+    !!b.callout ||
+    !!b.columns ||
+    !!b.protectedBlock ||
     b.fields.some((f) => /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u.test(f.text))
   );
 }
@@ -28,6 +34,44 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     el.style.padding = "0";
     el.setAttribute("aria-hidden", "true");
     return el;
+  }
+  if (b.protectedBlock) {
+    el.style.cursor = "default";
+    el.style.border = "1px dashed #cbd5e1";
+    el.style.borderRadius = "6px";
+    el.style.padding = "8px 12px";
+    el.style.display = "flex";
+    el.style.alignItems = "center";
+    el.style.justifyContent = "space-between";
+    el.style.gap = "8px";
+    const label = document.createElement("span");
+    label.style.cssText =
+      "font-family:system-ui,-apple-system,sans-serif;font-size:12px;color:#475569";
+    label.textContent = b.protectedBlock.label;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = protectedContent;
+    button.style.cssText =
+      "font-family:system-ui,-apple-system,sans-serif;font-size:12px;padding:3px 8px;border:1px solid #cbd5e1;border-radius:4px;background:#f8fafc;color:#1e293b;cursor:pointer";
+    el.append(label, button);
+    return el;
+  }
+  if (b.alignment) {
+    el.style.textAlign = b.alignment;
+  }
+  if (b.callout) {
+    if (
+      b.callout.kind === "quote" ||
+      b.callout.kind === "quotation" ||
+      b.callout.kind === "verse"
+    ) {
+      el.style.borderInlineStart = "3px solid #cbd5e1";
+      el.style.paddingInlineStart = "1.1em";
+      el.style.marginBlock = "4px";
+    }
+    if (b.callout.color) el.style.color = b.callout.color;
+    if (b.callout.sans) el.style.fontFamily = "system-ui,-apple-system,sans-serif";
+    if (b.callout.scale) el.style.fontSize = Math.round(size * b.callout.scale) + "px";
   }
   if (b.statement) {
     if (b.statement.italic) el.style.fontStyle = "italic";
@@ -60,7 +104,17 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
       Math.round(size * (b.heading.level === 1 ? 1.44 : b.heading.level === 2 ? 1.2 : 1.05)) + "px";
     el.style.fontWeight = "bold";
     if (b.heading.number) el.append(b.heading.number + "  ");
-  } else if (b.display && !b.list && !b.statement) el.style.textAlign = "center";
+  } else if (
+    b.display &&
+    !b.list &&
+    !b.statement &&
+    !b.callout &&
+    !b.alignment &&
+    !b.columns &&
+    !b.figureLayout
+  ) {
+    el.style.textAlign = "center";
+  }
   if (b.figure) {
     const frame = document.createElement("div");
     frame.dataset.inkFigure = "";
@@ -71,18 +125,59 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
   const indices = new Map(b.fields.map((f, i) => [f.from, i]));
   const math = (tag: string) => document.createElementNS("http://www.w3.org/1998/Math/MathML", tag);
   function draw(n: InkNode, inMath = false): Element {
+    if (n.kind === "symbol" && n.chip) {
+      const chip = document.createElement("span");
+      chip.style.cssText =
+        "display:inline-block;padding:0 4px;margin:0 2px;border:1px solid #cbd5e1;border-radius:3px;font-size:0.8em;background:#f8fafc;color:#475569;vertical-align:baseline";
+      chip.textContent = n.text;
+      return chip;
+    }
     if (n.kind === "symbol" && n.prose && !n.reference) {
       const part = document.createElement("span");
       part.textContent = n.text;
       return part;
     }
-    if (n.kind === "row" && n.presentation) {
+    if (n.kind === "row" && (n.presentation || n.color || n.scale !== undefined)) {
       const style = n.presentation;
       if (style === "vector") {
         const group = math("mrow");
         group.setAttribute("style", "font-weight:bold");
         for (const item of n.items) group.append(draw(item, true));
         return group;
+      }
+      if (style === "blackboard" || style === "calligraphic") {
+        const group = math("mrow");
+        group.setAttribute("mathvariant", style === "blackboard" ? "double-struck" : "script");
+        group.setAttribute(
+          "style",
+          style === "blackboard" ? "font-weight:bold" : "font-style:italic",
+        );
+        for (const item of n.items) group.append(draw(item, true));
+        return group;
+      }
+      if (style === "overline") {
+        const over = math("mover");
+        const body = math("mrow");
+        for (const item of n.items) body.append(draw(item, true));
+        const bar = math("mo");
+        bar.textContent = "\u00af";
+        over.append(body, bar);
+        return over;
+      }
+      if (style === "underbrace" || style === "overbrace") {
+        const tag = style === "underbrace" ? "munder" : "mover";
+        const body = math("mrow");
+        for (const item of n.items) body.append(draw(item, true));
+        const brace = math("mo");
+        brace.textContent = style === "underbrace" ? "\u23df" : "\u23de";
+        const braced = math(tag);
+        braced.append(body, brace);
+        if (n.annotation) {
+          const outer = math(tag);
+          outer.append(braced, draw(n.annotation, true));
+          return outer;
+        }
+        return braced;
       }
       if (style === "math" || style === "display") {
         const m = math("math");
@@ -91,11 +186,66 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
         for (const item of n.items) m.append(draw(item, true));
         return m;
       }
+      if (style === "heading") {
+        const h = document.createElement("div");
+        const lvl = n.level ?? 2;
+        h.setAttribute("role", "heading");
+        h.setAttribute("aria-level", String(lvl));
+        h.style.fontWeight = "bold";
+        h.style.fontSize = (lvl === 1 ? 1.35 : lvl === 2 ? 1.15 : 1.05) + "em";
+        h.style.marginBlock = "0.4em 0.2em";
+        for (const item of n.items) h.append(draw(item));
+        return h;
+      }
+      if (style === "paragraph") {
+        const p = document.createElement("div");
+        p.style.marginBlock = "0.25em";
+        for (const item of n.items) p.append(draw(item));
+        return p;
+      }
+      if (style === "list" || style === "orderedList") {
+        const listEl = document.createElement(style === "orderedList" ? "ol" : "ul");
+        listEl.style.cssText =
+          "margin:4px 0;padding-inline-start:1.8em;list-style-type:" +
+          (style === "orderedList" ? "decimal" : "disc");
+        for (const item of n.items) {
+          const li = document.createElement("li");
+          li.append(draw(item));
+          listEl.append(li);
+        }
+        return listEl;
+      }
+      if (style === "footnote") {
+        const wrap = document.createElement("span");
+        wrap.style.cssText =
+          "display:inline;font-size:0.82em;color:#475569;background:#f1f5f9;border-radius:3px;padding:0 4px;margin:0 2px";
+        const marker = document.createElement("sup");
+        marker.textContent = "† ";
+        wrap.append(marker);
+        for (const item of n.items) wrap.append(draw(item));
+        return wrap;
+      }
+      const tagMap = {
+        bold: "strong",
+        italic: "em",
+        underline: "u",
+        code: "code",
+        strike: "s",
+        note: "strong",
+        sans: "span",
+        serif: "span",
+        link: "span",
+      } as const;
       const part = document.createElement(
-        ({ bold: "strong", italic: "em", underline: "u", code: "code", note: "strong" } as const)[
-          style
-        ],
+        style && style in tagMap ? tagMap[style as keyof typeof tagMap] : "span",
       );
+      if (style === "sans") part.style.fontFamily = "system-ui,-apple-system,sans-serif";
+      if (style === "link") {
+        part.style.color = "#185fb0";
+        part.style.textDecoration = "underline";
+      }
+      if (n.color) part.style.color = n.color;
+      if (n.scale !== undefined) part.style.fontSize = n.scale + "em";
       for (const item of n.items) part.append(draw(item));
       if (style === "note") part.append(" ");
       return part;
@@ -125,7 +275,15 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
           )
         : document.createElement(
             n.kind === "run" && n.style
-              ? ({ bold: "strong", italic: "em", underline: "u", code: "code" } as const)[n.style]
+              ? (
+                  {
+                    bold: "strong",
+                    italic: "em",
+                    underline: "u",
+                    code: "code",
+                    strike: "s",
+                  } as const
+                )[n.style]
               : "span",
           );
       const index = indices.get(n.from);
@@ -146,7 +304,7 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
         const tr = math("mtr");
         for (const cell of row) {
           const td = math("mtd");
-          if (n.env === "cases") td.setAttribute("style", "text-align:left");
+          if (n.env === "cases" || n.env === "array") td.setAttribute("style", "text-align:left");
           if (n.gaps?.[index])
             td.setAttribute(
               "style",
@@ -197,7 +355,66 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     if (n.sup) r.append(draw(n.sup, true));
     return r;
   }
-  if (b.listing && b.tree?.kind === "row") {
+  if (b.columns) {
+    el.style.display = "grid";
+    el.style.gridTemplateColumns = `repeat(${b.columns.count}, minmax(0, 1fr))`;
+    el.style.gap = "24px";
+    el.style.textAlign = "left";
+    for (const part of b.columns.parts) {
+      const col = document.createElement("div");
+      col.style.minWidth = "0";
+      col.append(draw(part));
+      el.append(col);
+    }
+  } else if (b.figureLayout) {
+    const fig = document.createElement("figure");
+    fig.style.cssText =
+      "margin:8px 0;display:flex;flex-direction:column;gap:8px;align-items:center";
+    const row = document.createElement("div");
+    row.style.cssText =
+      "display:flex;flex-wrap:wrap;gap:12px;width:100%;justify-content:center;align-items:flex-end";
+    for (const panel of b.figureLayout.panels) {
+      const item = document.createElement("div");
+      item.style.cssText =
+        "display:flex;flex-direction:column;align-items:center;gap:4px;min-width:120px;flex:1 1 0";
+      if (panel.width) item.style.flexBasis = panel.width;
+      const slot = document.createElement("div");
+      slot.dataset.inkArtwork = panel.id;
+      slot.style.cssText =
+        "width:100%;min-height:110px;display:flex;align-items:center;justify-content:center;overflow:hidden;border:1px solid #e2e8f0;border-radius:4px;background:#fafbfc";
+      item.append(slot);
+      if (panel.caption || panel.label) {
+        const cap = document.createElement("div");
+        cap.style.cssText = "font-size:0.88em;text-align:center";
+        if (panel.label) cap.append(panel.label + " ");
+        if (panel.caption) cap.append(draw(panel.caption));
+        item.append(cap);
+      }
+      row.append(item);
+    }
+    fig.append(row);
+    if (b.figureLayout.caption) {
+      const cap = document.createElement("figcaption");
+      cap.style.cssText = "font-size:0.92em;text-align:center";
+      cap.append(draw(b.figureLayout.caption));
+      fig.append(cap);
+    }
+    el.append(fig);
+  } else if (b.equationNumber && b.tree) {
+    const row = document.createElement("div");
+    row.style.cssText =
+      "display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%";
+    const leftPad = document.createElement("span");
+    leftPad.style.minWidth = "2.5em";
+    const body = document.createElement("div");
+    body.style.cssText = "flex:1;text-align:center;min-width:0";
+    body.append(draw(b.tree));
+    const num = document.createElement("span");
+    num.style.cssText = "min-width:2.5em;text-align:right;font-size:0.92em;color:#334155";
+    num.textContent = b.equationNumber;
+    row.append(leftPad, body, num);
+    el.append(row);
+  } else if (b.listing && b.tree?.kind === "row") {
     el.dir = "ltr";
     el.style.textAlign = "left";
     el.style.fontFamily = "monospace";

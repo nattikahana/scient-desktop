@@ -54,6 +54,8 @@ export interface InkViewState {
   } | null;
   readonly list: "ordered" | "bullet" | null;
   readonly statement: { readonly label: string; readonly environment?: string } | null;
+  readonly alignment: "left" | "center" | "right" | null;
+  readonly callout: "quote" | "quotation" | "verse" | "callout" | null;
   readonly table: {
     readonly row: number;
     readonly column: number;
@@ -72,6 +74,7 @@ export interface InkViewState {
 
 export interface InkControls {
   readonly figures?: (targets: Map<number, HTMLElement>) => void;
+  readonly artworks?: (targets: Map<string, HTMLElement>) => void;
   readonly labels?: Readonly<
     Partial<Record<InkAction | "commands", string>> &
       Record<"failed" | "numerator" | "denominator" | "row" | "column", string>
@@ -680,6 +683,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     choose(point);
   }
   let figures = new Map<number, HTMLElement>();
+  let artworks = new Map<string, HTMLElement>();
   function updateVisiblePage() {
     const probe = viewport.top + 24;
     let lo = 0,
@@ -835,6 +839,23 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       if (next.size !== figures.size || Array.from(next).some(([i, el]) => figures.get(i) !== el)) {
         figures = next;
         controls.figures(next);
+      }
+    }
+    if (controls.artworks) {
+      const next = new Map<string, HTMLElement>();
+      for (const [i, row] of painted) {
+        if (row.plan) continue;
+        for (const target of row.element.querySelectorAll<HTMLElement>("[data-ink-artwork]")) {
+          const panelId = target.dataset.inkArtwork;
+          if (panelId) next.set(i + ":" + panelId, target);
+        }
+      }
+      if (
+        next.size !== artworks.size ||
+        Array.from(next).some(([key, el]) => artworks.get(key) !== el)
+      ) {
+        artworks = next;
+        controls.artworks(next);
       }
     }
     updateVisiblePage();
@@ -1447,6 +1468,8 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
             ...(block.statement.environment ? { environment: block.statement.environment } : {}),
           }
         : null,
+      alignment: block?.alignment ?? null,
+      callout: block?.callout?.kind ?? null,
       table: tableInfo,
       styles: field?.styles ?? [],
       actions: actList,

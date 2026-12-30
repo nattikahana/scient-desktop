@@ -1,26 +1,57 @@
 // Ink addresses are local display positions. Adjacent fields have a one-unit gap.
+export type InkStyle = "bold" | "italic" | "underline" | "code" | "strike";
+
+export type InkRowPresentation =
+  | "math"
+  | "display"
+  | "bold"
+  | "italic"
+  | "underline"
+  | "code"
+  | "strike"
+  | "sans"
+  | "serif"
+  | "note"
+  | "vector"
+  | "blackboard"
+  | "calligraphic"
+  | "overline"
+  | "underbrace"
+  | "overbrace"
+  | "link"
+  | "footnote"
+  | "heading"
+  | "paragraph"
+  | "list"
+  | "orderedList";
+
 export type InkNode =
   | {
       kind: "run";
       upright?: boolean;
-      style?: "bold" | "italic" | "underline" | "code";
+      style?: InkStyle;
       text: string;
       from: number;
       to: number;
       math: boolean;
     }
-  | { kind: "symbol"; prose?: boolean; reference?: boolean; text: string; from: number; to: number }
+  | {
+      kind: "symbol";
+      prose?: boolean;
+      reference?: boolean;
+      chip?: boolean;
+      footnote?: boolean;
+      text: string;
+      from: number;
+      to: number;
+    }
   | {
       kind: "row";
-      presentation?:
-        | "math"
-        | "display"
-        | "bold"
-        | "italic"
-        | "underline"
-        | "code"
-        | "note"
-        | "vector";
+      presentation?: InkRowPresentation;
+      color?: string;
+      scale?: number;
+      level?: number;
+      annotation?: InkNode;
       items: InkNode[];
     }
   | {
@@ -32,6 +63,7 @@ export type InkNode =
         | "bar"
         | "doubleBar"
         | "aligned"
+        | "array"
         | "plain"
         | "table"
         | "cases";
@@ -41,8 +73,6 @@ export type InkNode =
   | { kind: "frac"; top: InkNode; bottom: InkNode }
   | { kind: "root"; body: InkNode }
   | { kind: "script"; base: InkNode; sup?: InkNode; sub?: InkNode };
-
-export type InkStyle = "bold" | "italic" | "underline" | "code";
 
 export type InkAction =
   | "split"
@@ -61,6 +91,7 @@ export type InkAction =
   | "italic"
   | "underline"
   | "code"
+  | "strike"
   | "clearFormatting"
   | "paragraph"
   | "heading1"
@@ -70,6 +101,12 @@ export type InkAction =
   | "heading2Unnumbered"
   | "heading3Unnumbered"
   | "toggleHeadingNumbered"
+  | "quote"
+  | "quotation"
+  | "verse"
+  | "flushleft"
+  | "flushright"
+  | "center"
   | "bulletList"
   | "orderedList"
   | "inlineMath"
@@ -77,6 +114,8 @@ export type InkAction =
   | "aligned"
   | "cases"
   | "pageBreak"
+  | "part"
+  | "contents"
   | "alignLeft"
   | "alignCenter"
   | "alignRight"
@@ -115,9 +154,45 @@ export type InkCommand =
         | "example"
         | "remark"
         | "proof"
-        | "pageBreak";
+        | "quote"
+        | "quotation"
+        | "verse"
+        | "flushleft"
+        | "flushright"
+        | "pageBreak"
+        | "part"
+        | "contents";
     }
-  | { readonly kind: "insertMath"; readonly notation: string; readonly display: boolean };
+  | { readonly kind: "insertMath"; readonly notation: string; readonly display: boolean }
+  | { readonly kind: "insertLink"; readonly url: string; readonly label: string }
+  | { readonly kind: "insertFootnote"; readonly text: string }
+  | {
+      readonly kind: "insertReference";
+      readonly command: "ref" | "eqref" | "pageref";
+      readonly key: string;
+    }
+  | { readonly kind: "insertCitation"; readonly key: string }
+  | {
+      readonly kind: "insertFigure";
+      readonly path: string;
+      readonly caption: string;
+      readonly width?: string;
+    }
+  | {
+      readonly kind: "setFontSize";
+      readonly scale:
+        | "tiny"
+        | "scriptsize"
+        | "footnotesize"
+        | "small"
+        | "normalsize"
+        | "large"
+        | "Large"
+        | "LARGE"
+        | "huge"
+        | "Huge";
+    }
+  | { readonly kind: "setFontFamily"; readonly family: "serif" | "sans" | "mono" };
 
 export interface InkCell {
   readonly column: number;
@@ -125,6 +200,12 @@ export interface InkCell {
   readonly rowSpan: number;
   readonly alignment: "left" | "center" | "right";
   readonly locked: boolean;
+}
+export interface InkFigurePanel {
+  readonly id: string;
+  readonly width?: string;
+  readonly caption?: InkNode;
+  readonly label?: string;
 }
 export interface InkBlock {
   readonly listing?: { first?: number; step: number; tabSize: number; framed: boolean };
@@ -135,6 +216,23 @@ export interface InkBlock {
   readonly list?: "ordered" | "bullet";
   readonly rich?: boolean;
   readonly figure?: boolean;
+  readonly figureLayout?: {
+    readonly panels: readonly InkFigurePanel[];
+    readonly caption?: InkNode;
+  };
+  readonly equationNumber?: string;
+  readonly alignment?: "left" | "center" | "right";
+  readonly callout?: {
+    readonly kind: "quote" | "quotation" | "verse" | "callout";
+    readonly color?: string;
+    readonly sans?: boolean;
+    readonly scale?: number;
+  };
+  readonly columns?: {
+    readonly count: number;
+    readonly parts: readonly InkNode[];
+  };
+  readonly protectedBlock?: { readonly label: string };
   readonly table?: {
     readonly cells: InkCell[][];
     readonly caption?: InkNode;

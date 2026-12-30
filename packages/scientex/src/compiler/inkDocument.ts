@@ -4,7 +4,17 @@ import { latexVisualLayoutProfile } from "../latexVisualLayout";
 import { latexHeadingSource } from "../latexHeadingSource";
 import { inkContext, inkProse, statementBody, type InkContext } from "./inkProse";
 import { editLatexTable, latexTableStructureEditable } from "../latexTableAuthoring";
-import type { InkAction, InkCell, InkCommand, InkStyle } from "../display";
+import type {
+  InkAction,
+  InkBlock,
+  InkCell,
+  InkCommand,
+  InkDocument,
+  InkFigurePanel,
+  InkNode,
+  InkPoint,
+  InkStyle,
+} from "../display";
 import type { LatexTableCellLayout } from "./tables";
 import {
   latexOwnedSourcePatch,
@@ -20,7 +30,6 @@ import {
 } from "../latexVisualDocument";
 import { parseLine } from "./inkParse";
 import type { FieldRange } from "./fields";
-import type { InkBlock, InkDocument, InkNode, InkPoint } from "../display";
 
 const unsafe = /[\\{}^_$%&#~\r\n\t\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
 function describe(block: LatexVisualSourceBlock, gap: string, context: InkContext) {
@@ -33,19 +42,39 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
   let table: InkBlock["table"], heading: InkBlock["heading"], list: InkBlock["list"];
   let listing: InkBlock["listing"];
   let statement: InkBlock["statement"], spacing: number | undefined;
+  let equationNumber: string | undefined;
+  let alignment: InkBlock["alignment"];
+  let callout: InkBlock["callout"];
+  let columns: InkBlock["columns"];
+  let figureLayout: InkBlock["figureLayout"];
+  let panelArtworks:
+    | Map<
+        string,
+        | { readonly kind: "tikz"; readonly code: string }
+        | {
+            readonly kind: "image";
+            readonly path: string;
+            readonly alt: string;
+            readonly options: string;
+            readonly width: string;
+          }
+      >
+    | undefined;
   let rich = false,
     figure = false;
   let offset = 0;
   let invalid = false;
   function cell(value: string, base: number, flow = false, proof = false): InkNode {
     const semanticMath =
-      /\\(?:left|right|text|mathrm|operatorname)\b/u.test(value) &&
-      !value.trimStart().startsWith("\\begin{");
-    let tree = flow || semanticMath ? null : parseLine(value);
+      /\\(?:left|right|text|mathrm|operatorname|mbox|mathbb|mathcal|underbrace|overbrace|overline|underline|bm|mathbf|textsf|textcolor)\b/u.test(
+        value,
+      ) && !value.trimStart().startsWith("\\begin{");
+    const macros = context.setup?.math.macros ?? {};
+    let tree = flow || semanticMath ? null : parseLine(value, macros);
     if (
       !tree ||
       (tree.kind === "row" &&
-        tree.items.some((n) => n.kind === "run" && !n.math && /[\\$~\t\r\n]/u.test(n.text)))
+        tree.items.some((n) => n.kind === "run" && !n.math && /[\\$~\t\r\n{}]/u.test(n.text)))
     ) {
       tree = inkProse(value, context, 0, value.length, 0, proof);
       if (!tree) {
@@ -85,11 +114,16 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
         case "row": {
           const p = n.presentation;
           const nextStyles =
-            (p === "bold" || p === "italic" || p === "underline" || p === "code") &&
+            (p === "bold" ||
+              p === "italic" ||
+              p === "underline" ||
+              p === "code" ||
+              p === "strike") &&
             !styles.includes(p)
               ? [...styles, p]
               : styles;
           for (const child of n.items) visit(child, part, nextStyles);
+          if (n.annotation) visit(n.annotation, part, nextStyles);
           break;
         }
         case "grid":
@@ -102,13 +136,22 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
         case "root":
           visit(n.body, part, styles);
           break;
-        case "script":
-          if (n.base.kind === "run" && /[_^]/u.test(value[n.base.to] ?? ""))
-            (scriptBases ??= new Set<number>()).add(base + n.base.from);
+        case "script": {
+          const singleBase =
+            n.base.kind === "run"
+              ? n.base
+              : n.base.kind === "row" &&
+                  n.base.items.length === 1 &&
+                  n.base.items[0]!.kind === "run"
+                ? n.base.items[0]!
+                : null;
+          if (singleBase && /[_^]/u.test(value[singleBase.to] ?? ""))
+            (scriptBases ??= new Set<number>()).add(base + singleBase.from);
           visit(n.base, part, styles);
           if (n.sub) visit(n.sub, part, styles);
           if (n.sup) visit(n.sup, part, styles);
           break;
+        }
       }
     }
     // Keep an editable exit after a final inline formula, including one just inserted.
@@ -122,11 +165,213 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
     visit(tree);
     return tree;
   }
+  function unwrapEnvironment(env: string): { from: number; to: number } | null {
+    const open = "\\begin{" + env + "}";
+    const close = "\\end{" + env + "}";
+    if (!source.startsWith(open) || !source.endsWith(close)) return null;
+    let from = open.length;
+    const body = source.slice(from, -close.length);
+    const lead = /^\r?\n/u.exec(body)?.[0].length ?? 0;
+    const trail = /\r?\n$/u.exec(body)?.[0].length ?? 0;
+    from += lead;
+    const to = source.length - close.length - trail;
+    return from <= to ? { from, to } : null;
+  }
+  function readListItems(
+    listSource: string,
+    baseOffset: number,
+    listItems: readonly {
+      from: number;
+      bodyFrom: number;
+      bodyTo: number;
+      blocks?: readonly {
+        node: LatexVisualSourceBlock["node"];
+        from: number;
+        to: number;
+        source: string;
+      }[];
+    }[],
+  ): InkNode[] | null {
+    const result: InkNode[] = [];
+    for (const item of listItems) {
+      if (!listSource.slice(item.from, item.bodyFrom).match(/^\\item(?:\s*\[[^\]\r\n]*\])?\s*$/u))
+        return null;
+      if (!item.blocks?.length) return null;
+      if (item.blocks.length === 1 && item.blocks[0]!.node.type === "paragraph") {
+        result.push(cell(listSource.slice(item.bodyFrom, item.bodyTo), baseOffset + item.bodyFrom));
+        continue;
+      }
+      const parts: InkNode[] = [];
+      let cursor = item.bodyFrom;
+      for (const child of item.blocks) {
+        const idx = listSource.indexOf(child.source, cursor);
+        if (idx < 0 || idx + child.source.length > item.bodyTo) return null;
+        if (child.node.type === "paragraph") {
+          parts.push(cell(child.source, baseOffset + idx, true));
+        } else if (child.node.type === "bulletList" || child.node.type === "orderedList") {
+          const childMeta = child.node.attrs?.sourceMeta;
+          if (!Array.isArray(childMeta?.items)) return null;
+          const nested = readListItems(child.source, baseOffset + idx, childMeta.items);
+          if (!nested) return null;
+          parts.push({
+            kind: "row",
+            presentation: child.node.type === "orderedList" ? "orderedList" : "list",
+            items: nested,
+          });
+        } else {
+          return null;
+        }
+        cursor = idx + child.source.length;
+      }
+      result.push(parts.length === 1 ? parts[0]! : { kind: "row", items: parts });
+    }
+    return result;
+  }
   function read(): InkNode | null {
     if (!block.editable || node.attrs?.lockedSource || source.length > 16000) return null;
-    if (node.type === "paragraph" || node.type === "latexDisplayMath") return cell(source, 0);
+    if (node.type === "paragraph") return cell(source, 0);
+    if (node.type === "latexDisplayMath") {
+      equationNumber = context.equationNumbers.get(block.id);
+      const macros = context.setup?.math.macros ?? {};
+      const parsed = parseLine(source, macros);
+      // Verify the display math actually parsed (not left as literal text with backslashes).
+      if (
+        parsed.kind === "row" &&
+        parsed.items.length === 1 &&
+        parsed.items[0]!.kind === "run" &&
+        !parsed.items[0]!.math &&
+        /[\\$]/u.test(parsed.items[0]!.text)
+      )
+        return null;
+      if (equationNumber) rich = true;
+      return cell(source, 0);
+    }
+    if (node.type === "blockquote") {
+      const env = source.startsWith("\\begin{quotation}") ? "quotation" : "quote";
+      const range = unwrapEnvironment(env);
+      if (!range) return null;
+      callout = { kind: env };
+      rich = true;
+      return cell(source.slice(range.from, range.to), range.from, true);
+    }
     const attrs = node.attrs;
     if (node.type === "latexScientific" && attrs) {
+      const layoutKind = attrs.layout?.kind as string | undefined;
+      if (layoutKind === "contentGroup") {
+        rich = true;
+        return cell(source, 0, true);
+      }
+      if (layoutKind === "alignment") {
+        const env = String(attrs.environment ?? "");
+        const range = unwrapEnvironment(env);
+        if (!range) return null;
+        alignment = env === "flushleft" ? "left" : env === "flushright" ? "right" : "center";
+        rich = true;
+        return cell(source.slice(range.from, range.to), range.from, true);
+      }
+      if (
+        layoutKind === "small" ||
+        ["small", "footnotesize", "large", "Large", "LARGE"].includes(attrs.environment)
+      ) {
+        const range = unwrapEnvironment(attrs.environment);
+        if (!range) return null;
+        callout = {
+          kind: "callout",
+          scale:
+            attrs.environment === "footnotesize"
+              ? 0.8
+              : attrs.environment === "small"
+                ? 0.88
+                : 1.15,
+        };
+        rich = true;
+        return cell(source.slice(range.from, range.to), range.from, true);
+      }
+      if (layoutKind === "environment") {
+        const env = String(attrs.environment ?? "");
+        const range = unwrapEnvironment(env);
+        if (!range) return null;
+        const custom = context.customEnvs.get(env);
+        if (custom) {
+          callout = custom;
+        } else if (env === "quote" || env === "quotation" || env === "verse") {
+          callout = { kind: env };
+        } else {
+          return null;
+        }
+        rich = true;
+        return cell(source.slice(range.from, range.to), range.from, true);
+      }
+      if (layoutKind === "columns" && attrs.environment === "multicols") {
+        const openMatch = /^\\begin\{multicols\}\{(\d+)\}\s*/u.exec(source);
+        const closeTag = "\\end{multicols}";
+        if (!openMatch || !source.endsWith(closeTag)) return null;
+        const colCount = Math.max(2, Math.min(4, Number(openMatch[1])));
+        const innerFrom = openMatch[0].length;
+        const innerTo = source.length - closeTag.length;
+        const inner = source.slice(innerFrom, innerTo);
+        const parts: InkNode[] = [];
+        const breakRe = /\\columnbreak\b/gu;
+        const slices: { from: number; to: number }[] = [];
+        let lastStart = 0;
+        let bm: RegExpExecArray | null;
+        while ((bm = breakRe.exec(inner)) !== null) {
+          slices.push({ from: lastStart, to: bm.index });
+          lastStart = bm.index + bm[0].length;
+        }
+        slices.push({ from: lastStart, to: inner.length });
+        for (const slice of slices) {
+          const text = inner.slice(slice.from, slice.to);
+          const subDoc = compileScientex(text, 0, context.setup ?? text);
+          const colItems: InkNode[] = [];
+          let searchFrom = 0;
+          for (const sub of subDoc.blocks) {
+            const idx = text.indexOf(sub.source, searchFrom);
+            if (idx < 0) return null;
+            const absBase = innerFrom + slice.from + idx;
+            searchFrom = idx + sub.source.length;
+            if (sub.node.type === "heading") {
+              const h = latexHeadingSource(sub.source);
+              if (!h) return null;
+              colItems.push({
+                kind: "row",
+                presentation: "heading",
+                level: Number(sub.node.attrs?.level ?? 2),
+                items: [
+                  cell(sub.source.slice(h.title.from, h.title.to), absBase + h.title.from, true),
+                ],
+              });
+            } else if (sub.node.type === "latexDisplayMath") {
+              const parsed = parseLine(sub.source, context.setup?.math.macros ?? {});
+              if (
+                parsed.kind === "row" &&
+                parsed.items.length === 1 &&
+                parsed.items[0]!.kind === "run" &&
+                !parsed.items[0]!.math &&
+                /[\\$]/u.test(parsed.items[0]!.text)
+              )
+                return null;
+              colItems.push({
+                kind: "row",
+                presentation: "display",
+                items: [cell(sub.source, absBase)],
+              });
+            } else if (sub.node.type === "paragraph") {
+              colItems.push({
+                kind: "row",
+                presentation: "paragraph",
+                items: [cell(sub.source, absBase, true)],
+              });
+            } else {
+              return null;
+            }
+          }
+          parts.push({ kind: "row", items: colItems });
+        }
+        columns = { count: colCount, parts };
+        rich = true;
+        return { kind: "row", items: parts };
+      }
       const description = context.statements.get(block.id);
       const body = statementBody(source, attrs.environment);
       if (!description || !body || body.from >= body.to) return null;
@@ -185,9 +430,18 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
       }
       return { kind: "row", items };
     }
-    if (attrs?.kind === "spacing" && /^\\(?:small|med|big)skip\s*$/u.test(source)) {
+    if (
+      attrs?.kind === "spacing" &&
+      (/^\\(?:small|med|big)skip\s*$/u.test(source) || /^\\vspace\*?\{[^{}]+\}\s*$/u.test(source))
+    ) {
       spacing =
-        attrs.environment === "smallskip" ? 0.4 : attrs.environment === "bigskip" ? 1.2 : 0.8;
+        attrs.environment === "smallskip"
+          ? 0.4
+          : attrs.environment === "bigskip"
+            ? 1.2
+            : attrs.environment === "vspace"
+              ? 1
+              : 0.8;
       return { kind: "row", items: [] };
     }
     if (attrs?.kind === "bibliography" && attrs.sourceMeta?.bibliographySource) {
@@ -200,12 +454,13 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
         if (
           !entry.editable ||
           entry.displayLabel !== null ||
-          !source.startsWith(entry.source, pos) ||
           entry.source.slice(entry.bodyFrom, entry.bodyTo) !== entry.body
         )
           return null;
-        items.push(cell(entry.body, pos + entry.bodyFrom, true));
-        pos += entry.source.length;
+        const found = source.indexOf(entry.source, pos);
+        if (found < 0 || source.slice(pos, found).trim() !== "") return null;
+        items.push(cell(entry.body, found + entry.bodyFrom, true));
+        pos = found + entry.source.length;
       }
       if (source.slice(pos).trim() !== "\\end{thebibliography}") return null;
       list = "ordered";
@@ -239,16 +494,8 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
       )
         return null;
       list = node.type === "orderedList" ? "ordered" : "bullet";
-      const items: InkNode[] = [];
-      for (const item of meta.items) {
-        if (
-          !source.slice(item.from, item.bodyFrom).match(/^\\item\s*$/u) ||
-          item.blocks?.length !== 1 ||
-          item.blocks[0].node.type !== "paragraph"
-        )
-          return null;
-        items.push(cell(source.slice(item.bodyFrom, item.bodyTo), item.bodyFrom));
-      }
+      const items = readListItems(source, 0, meta.items);
+      if (!items) return null;
       return { kind: "row", items };
     }
     if (attrs?.kind === "figure" && attrs.raw === source && attrs.path && attrs.editable) {
@@ -256,6 +503,67 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
       if (!cap || source.slice(cap.from, cap.to) !== cap.original) return null;
       figure = true;
       return cell(cap.original, cap.from);
+    }
+    if (
+      attrs?.kind === "figureLayout" &&
+      attrs.raw === source &&
+      Array.isArray(attrs.sourceMeta?.panels)
+    ) {
+      const meta = attrs.sourceMeta;
+      const panels: InkFigurePanel[] = [];
+      const treeItems: InkNode[] = [];
+      panelArtworks = new Map();
+      for (const [idx, panel] of (
+        meta.panels as {
+          tikz?: boolean;
+          path?: string | null;
+          panelWidth?: string | null;
+          subfigure?: boolean;
+          textRange?: FieldRange | null;
+          captionRange?: FieldRange | null;
+          labelRange?: FieldRange | null;
+        }[]
+      ).entries()) {
+        const panelId = `p${idx}`;
+        let panelCaption: InkNode | undefined;
+        if (
+          panel.captionRange &&
+          source.slice(panel.captionRange.from, panel.captionRange.to) ===
+            panel.captionRange.original
+        ) {
+          panelCaption = cell(panel.captionRange.original, panel.captionRange.from, true);
+          treeItems.push(panelCaption);
+        }
+        if (panel.tikz && panel.textRange?.original) {
+          panelArtworks.set(panelId, { kind: "tikz", code: panel.textRange.original });
+        } else if (panel.path) {
+          panelArtworks.set(panelId, {
+            kind: "image",
+            path: panel.path,
+            alt: panel.captionRange?.original ?? "",
+            options: "",
+            width: panel.panelWidth ?? "",
+          });
+        }
+        panels.push({
+          id: panelId,
+          ...(panel.panelWidth ? { width: panel.panelWidth } : {}),
+          ...(panelCaption ? { caption: panelCaption } : {}),
+          ...(panel.subfigure ? { label: "(" + String.fromCharCode(97 + idx) + ")" } : {}),
+        });
+      }
+      let outerCaption: InkNode | undefined;
+      const cap = meta.captionRange as FieldRange | null;
+      if (cap && source.slice(cap.from, cap.to) === cap.original) {
+        outerCaption = cell(cap.original, cap.from, true);
+        treeItems.push(outerCaption);
+      }
+      figureLayout = {
+        panels,
+        ...(outerCaption ? { caption: outerCaption } : {}),
+      };
+      rich = true;
+      return { kind: "row", items: treeItems };
     }
     if (attrs?.kind !== "table" || attrs.raw !== source || !Array.isArray(attrs.cellRanges))
       return null;
@@ -340,6 +648,11 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
           ...(rich ? { rich } : {}),
           ...(list ? { list } : {}),
           ...(figure ? { figure } : {}),
+          ...(figureLayout ? { figureLayout } : {}),
+          ...(equationNumber ? { equationNumber } : {}),
+          ...(alignment ? { alignment } : {}),
+          ...(callout ? { callout } : {}),
+          ...(columns ? { columns } : {}),
           ...(table ? { table } : {}),
           display: node.type !== "paragraph",
           pageBreak: false,
@@ -352,7 +665,16 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
         };
   for (const field of view.fields) Object.freeze(field);
   Object.freeze(view.fields);
-  return { view: Object.freeze(view), ranges, scriptBases, source, owners, block, gap };
+  return {
+    view: Object.freeze(view),
+    ranges,
+    scriptBases,
+    source,
+    owners,
+    block,
+    gap,
+    panelArtworks,
+  };
 }
 
 interface SourceOwner {
@@ -655,6 +977,7 @@ export function createInkSession(
     italic: "textit",
     underline: "underline",
     code: "texttt",
+    strike: "sout",
   };
   function unwrapStyleAt(
     source: string,
@@ -666,7 +989,7 @@ export function createInkSession(
       ? only === "italic"
         ? ["textit", "emph"]
         : [styleCommandMap[only]]
-      : ["textbf", "textit", "emph", "underline", "texttt"];
+      : ["textbf", "textit", "emph", "underline", "texttt", "sout", "textsf", "textrm"];
     for (const cmd of names) {
       const prefix = "\\" + cmd + "{";
       const open = fieldFrom - prefix.length;
@@ -722,7 +1045,7 @@ export function createInkSession(
     if (item.view.listing) return [];
     const a: InkAction[] = ["fraction", "root", "power", "subscript"];
     if (!f.math && !item.view.table) {
-      a.push("bold", "italic", "underline", "code");
+      a.push("bold", "italic", "underline", "code", "strike");
       if (f.styles?.length || unwrapStyleAt(item.source, item.ranges[p.field]!, f.text.length))
         a.push("clearFormatting");
     }
@@ -742,7 +1065,16 @@ export function createInkSession(
         "heading3Unnumbered",
         "bulletList",
         "orderedList",
+        "quote",
+        "quotation",
+        "verse",
+        "flushleft",
+        "flushright",
+        "center",
       );
+    }
+    if (item.view.callout || item.view.alignment) {
+      a.push("paragraph", "quote", "quotation", "verse", "flushleft", "flushright", "center");
     }
     if (item.view.heading) {
       const h = latexHeadingSource(item.source);
@@ -933,6 +1265,20 @@ export function createInkSession(
       return insertBlocksAt(i, p, items, nextIndex, 0);
     }
     if (action === "paragraph") {
+      if (current.view.callout || current.view.alignment) {
+        const envMatch = /^\\begin\{([A-Za-z]+)\}\r?\n?([\s\S]*?)\r?\n?\\end\{\1\}$/u.exec(
+          current.source,
+        );
+        if (!envMatch) return false;
+        const inner = envMatch[2]!;
+        const next = compile(current, inner, false, current.gap, true);
+        if (!next?.view.fields.length) return false;
+        return commit({
+          at: i,
+          before,
+          after: { items: [next], point: { block: i, field: 0, caret: 0 } },
+        });
+      }
       if (current.view.heading) {
         const h = latexHeadingSource(current.source);
         if (!h || h.label) return false;
@@ -1016,6 +1362,35 @@ export function createInkSession(
         },
       });
     }
+    if (
+      action === "quote" ||
+      action === "quotation" ||
+      action === "verse" ||
+      action === "flushleft" ||
+      action === "flushright" ||
+      action === "center"
+    ) {
+      const unwrapped =
+        current.view.callout || current.view.alignment
+          ? /^\\begin\{([A-Za-z]+)\}\r?\n?([\s\S]*?)\r?\n?\\end\{\1\}$/u.exec(current.source)?.[2]
+          : current.source;
+      if (unwrapped === undefined) return false;
+      const value = `\\begin{${action}}${eol}${unwrapped}${eol}\\end{${action}}`;
+      const next = compile(current, value, false, current.gap, true);
+      if (!next?.view.fields.length) return false;
+      return commit({
+        at: i,
+        before,
+        after: {
+          items: [next],
+          point: {
+            block: i,
+            field: 0,
+            caret: Math.min(p.caret, next.view.fields[0]!.text.length),
+          },
+        },
+      });
+    }
     if (action === "bulletList" || action === "orderedList") {
       const env = action === "orderedList" ? "enumerate" : "itemize";
       let value: string;
@@ -1076,6 +1451,7 @@ export function createInkSession(
       action === "italic" ||
       action === "underline" ||
       action === "code" ||
+      action === "strike" ||
       action === "power" ||
       action === "subscript"
     ) {
@@ -1239,12 +1615,132 @@ export function createInkSession(
     }
     if (cmd.kind === "insertBlock") {
       if (cmd.block === "pageBreak") return transform(version, p, end, "pageBreak");
+      if (cmd.block === "part") {
+        const block = compileFresh("\\part{Part}", current.gap, "part");
+        return !!block && insertBlocksAt(i, p, [block], 0, 0);
+      }
+      if (cmd.block === "contents") {
+        const block = compileFresh("\\tableofcontents", current.gap, "toc");
+        return !!block && insertBlocksAt(i, p, [block], 0, 0);
+      }
       const env =
         cmd.block === "code" ? "lstlisting" : cmd.block === "verbatim" ? "verbatim" : cmd.block;
       const source = `\\begin{${env}}${eol} ${eol}\\end{${env}}`;
       const block = compileFresh(source, current.gap, env);
       if (!block || !block.view.fields.length) return false;
       return insertBlocksAt(i, p, [block], 0, 0);
+    }
+    if (cmd.kind === "insertLink") {
+      if (field.math || !cmd.url || /[{}%\\\r\n]/u.test(cmd.url)) return false;
+      const from = current.ranges[k]! + p.caret;
+      const label = (cmd.label || cmd.url).replace(/[{}%\\\r\n]/gu, "");
+      const insert = label === cmd.url ? `\\url{${cmd.url}}` : `\\href{${cmd.url}}{${label}}`;
+      const value =
+        current.source.slice(0, from) + insert + current.source.slice(current.ranges[k]! + end);
+      const next = compile(current, value);
+      if (!next) return false;
+      const focus = from + (label === cmd.url ? "\\url{".length : `\\href{${cmd.url}}{`.length);
+      const target = Math.max(0, next.ranges.indexOf(focus));
+      return commit({
+        at: i,
+        before,
+        after: { items: [next], point: { block: i, field: target, caret: label.length } },
+      });
+    }
+    if (cmd.kind === "insertFootnote") {
+      if (field.math || /[{}%\\\r\n]/u.test(cmd.text)) return false;
+      const from = current.ranges[k]! + p.caret;
+      const body = cmd.text || field.text.slice(p.caret, end);
+      const insert = `\\footnote{${body}}`;
+      const value =
+        current.source.slice(0, from) + insert + current.source.slice(current.ranges[k]! + end);
+      const next = compile(current, value);
+      if (!next) return false;
+      const focus = from + "\\footnote{".length;
+      const target = Math.max(0, next.ranges.indexOf(focus));
+      return commit({
+        at: i,
+        before,
+        after: { items: [next], point: { block: i, field: target, caret: body.length } },
+      });
+    }
+    if (cmd.kind === "insertReference") {
+      if (field.math || !cmd.key || /[{}%\\\s]/u.test(cmd.key)) return false;
+      const from = current.ranges[k]! + end;
+      const insert = `\\${cmd.command}{${cmd.key}}`;
+      const value = current.source.slice(0, from) + insert + current.source.slice(from);
+      const next = compile(current, value);
+      if (!next) return false;
+      const target = Math.max(
+        0,
+        next.ranges.findIndex((offset) => offset >= from + insert.length),
+      );
+      return commit({
+        at: i,
+        before,
+        after: { items: [next], point: { block: i, field: target, caret: 0 } },
+      });
+    }
+    if (cmd.kind === "insertCitation") {
+      if (field.math || !cmd.key || /[{}%\\\r\n]/u.test(cmd.key)) return false;
+      const from = current.ranges[k]! + end;
+      const insert = `\\cite{${cmd.key}}`;
+      const value = current.source.slice(0, from) + insert + current.source.slice(from);
+      const next = compile(current, value);
+      if (!next) return false;
+      const target = Math.max(
+        0,
+        next.ranges.findIndex((offset) => offset >= from + insert.length),
+      );
+      return commit({
+        at: i,
+        before,
+        after: { items: [next], point: { block: i, field: target, caret: 0 } },
+      });
+    }
+    if (cmd.kind === "insertFigure") {
+      if (!cmd.path || /[{}%\\\r\n]/u.test(cmd.path)) return false;
+      const width = cmd.width ? `[width=${cmd.width}]` : "";
+      const cap = (cmd.caption || "Figure").replace(/[{}%\\\r\n]/gu, "");
+      const source = `\\begin{figure}[htbp]${eol}\\centering${eol}\\includegraphics${width}{${cmd.path}}${eol}\\caption{${cap}}${eol}\\end{figure}`;
+      const block = compileFresh(source, current.gap, "fig");
+      if (!block || !block.view.fields.length) return false;
+      return insertBlocksAt(i, p, [block], 0, 0);
+    }
+    if (cmd.kind === "setFontSize") {
+      if (field.math) return false;
+      const from = current.ranges[k]! + p.caret;
+      const selected = field.text.slice(p.caret, end);
+      const prefix = `{\\${cmd.scale} `;
+      const body = `${prefix}${selected}}`;
+      const value =
+        current.source.slice(0, from) + body + current.source.slice(current.ranges[k]! + end);
+      const next = compile(current, value);
+      if (!next) return false;
+      const target = Math.max(0, next.ranges.indexOf(from + prefix.length));
+      return commit({
+        at: i,
+        before,
+        after: { items: [next], point: { block: i, field: target, caret: selected.length } },
+      });
+    }
+    if (cmd.kind === "setFontFamily") {
+      if (field.math) return false;
+      const from = current.ranges[k]! + p.caret;
+      const selected = field.text.slice(p.caret, end);
+      const macro = cmd.family === "sans" ? "textsf" : cmd.family === "mono" ? "texttt" : "textrm";
+      const prefix = `\\${macro}{`;
+      const body = `${prefix}${selected}}`;
+      const value =
+        current.source.slice(0, from) + body + current.source.slice(current.ranges[k]! + end);
+      const next = compile(current, value);
+      if (!next) return false;
+      const target = Math.max(0, next.ranges.indexOf(from + prefix.length));
+      return commit({
+        at: i,
+        before,
+        after: { items: [next], point: { block: i, field: target, caret: selected.length } },
+      });
     }
     if (cmd.kind === "insertMatrix") {
       const rows = Math.max(1, Math.min(10, Math.floor(cmd.rows)));
@@ -1649,6 +2145,11 @@ export function createInkSession(
           }
         : null;
     },
+    artwork(i: number, panelId: string) {
+      return blocks[i]?.panelArtworks?.get(panelId) ?? null;
+    },
+    labels: () => context.labelsList,
+    citations: () => context.citationsList,
     editable: blocks.some((b) => b.view.fields.length > 0),
     current: () => snapshot,
     valid: () => !stale,

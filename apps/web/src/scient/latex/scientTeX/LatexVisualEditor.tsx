@@ -33,6 +33,7 @@ import {
 } from "./formulaNodes";
 import { useEditorEditable, caretBetweenObjects } from "../visualEditorSelection";
 import type { DocumentChange } from "./view";
+import { InkEditor, inkEnabled } from "./InkEditor";
 import { useDocumentOpening } from "./useDocumentOpening";
 import { useDocumentSession } from "./useDocumentSession";
 import { useProjection } from "./useProjection";
@@ -4279,6 +4280,20 @@ function LatexVisualNotice(props: { message: ReactNode; children: ReactNode }) {
 }
 
 export function LatexVisualEditor(props: LatexVisualEditorProps) {
+  const [standard, setStandard] = useState(false);
+  return (
+    <DocumentOpening
+      key={standard ? "standard" : "auto"}
+      {...props}
+      standard={standard}
+      switchToStandard={() => setStandard(true)}
+    />
+  );
+}
+function DocumentOpening(
+  props: LatexVisualEditorProps & { standard: boolean; switchToStandard: () => void },
+) {
+  const [ink] = useState(() => !props.standard && inkEnabled(props.draftKey));
   const gt = useGT();
 
   const {
@@ -4319,6 +4334,15 @@ export function LatexVisualEditor(props: LatexVisualEditorProps) {
           <T>Open Source</T>
         </button>
       </div>
+    );
+  if (import.meta.env.DEV && ink && !recoveryPrepared.offer)
+    return (
+      <InkEditor
+        key={identity}
+        settings={props}
+        projection={prepared.projection}
+        standard={props.switchToStandard}
+      />
     );
   return (
     <LatexVisualEditorReady

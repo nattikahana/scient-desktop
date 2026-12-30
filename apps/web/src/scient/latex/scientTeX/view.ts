@@ -301,3 +301,34 @@ export interface ScientTeXWorkspace {
   colors: CSSProperties;
   readonly surfaces: WorkspaceSurfaces;
 }
+
+// Ink addresses are local display positions. Adjacent fields have a one-unit gap.
+export type InkNode =
+  | { kind: "run"; text: string; from: number; to: number; math: boolean }
+  | { kind: "symbol"; text: string; from: number; to: number }
+  | { kind: "row"; items: InkNode[] }
+  | { kind: "grid"; env: "round" | "square" | "aligned" | "plain" | "table"; rows: InkNode[][] }
+  | { kind: "frac"; top: InkNode; bottom: InkNode }
+  | { kind: "root"; body: InkNode }
+  | { kind: "script"; base: InkNode; sup?: InkNode; sub?: InkNode };
+
+export interface InkBlock {
+  readonly tree: InkNode | null;
+  readonly display: boolean;
+  readonly pageBreak: boolean;
+  readonly fields: readonly { from: number; text: string; math: boolean }[];
+}
+export interface InkPoint {
+  readonly block: number;
+  readonly field: number;
+  readonly caret: number;
+}
+export interface InkDocument {
+  readonly length: number;
+  readonly revision: number;
+  block(index: number): InkBlock;
+  replace(revision: number, point: InkPoint, text: string): boolean;
+  history(redo: boolean): boolean;
+  subscribe(listener: (point: InkPoint) => void): () => void;
+  reveal(block: number): void;
+}

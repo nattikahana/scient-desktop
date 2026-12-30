@@ -4,7 +4,8 @@ import { randomUUID } from "~/lib/utils";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useGT } from "gt-react";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { mountInk } from "../VisualInk";
+import { mountInk } from "@scientfactory/ink";
+import { commitScientexEdit } from "@scientfactory/scientex-integration";
 import { createInkSession } from "./inkDocument";
 import {
   checkpointVisualDraft,
@@ -54,26 +55,17 @@ export function InkEditor({
   const host = useRef<HTMLDivElement>(null);
   const gt = useGT();
   const [targets, setTargets] = useState(new Map<number, HTMLElement>());
-  const write = useStableCallback((request: LatexVisualEditRequest) => {
-    if (settings.disabled || settings.projectIncomplete)
-      return { accepted: false, reason: "unavailable" } as const;
-    const result = settings.onEdit(request);
-    if (result.accepted) {
-      if (settings.projectRecovery) settings.projectRecovery.checkpoint(result.snapshot);
-      else
-        checkpointVisualDraft(
-          settings.draftKey,
-          result.snapshot.source,
-          settings.fileRevision,
-          undefined,
-          { source: request.snapshot.source },
-        );
-      settings.sourceSession?.visualEdited();
-      const notify = settings.onDocumentChange;
-      if (notify) queueMicrotask(() => notify({ revision: randomUUID(), changed: "all" }));
-    }
-    return result;
-  });
+  const write = useStableCallback((request: LatexVisualEditRequest) =>
+    commitScientexEdit(
+      settings,
+      request,
+      (source, previous) =>
+        checkpointVisualDraft(settings.draftKey, source, settings.fileRevision, undefined, {
+          source: previous,
+        }),
+      randomUUID,
+    ),
+  );
   const reveal = useStableCallback((offset: number) => {
     if (settings.onOpenSourceAt) settings.onOpenSourceAt(offset);
     else settings.onOpenSource();

@@ -60,28 +60,6 @@ export interface FormulaView extends FormulaReading {
   };
 }
 
-export type LatexTableAction =
-  | { kind: "background" | "foreground"; scope: "cell" | "row" | "column" | "table"; color: string }
-  | { kind: "stripes"; first: string; second: string; startRow: number }
-  | { kind: "rule-color"; color: string }
-  | {
-      kind: "column";
-      alignment: "left" | "center" | "right";
-      width: string;
-      wrapping: "natural" | "fixed" | "flexible";
-    }
-  | { kind: "rule"; edge: "above" | "below"; enabled: boolean }
-  | { kind: "merge" | "split" }
-  | { kind: "caption-position"; position: "above" | "below" }
-  | { kind: "placement"; value: string }
-  | { kind: "multipage" }
-  | {
-      kind: "row" | "column-structure";
-      operation: "insert-before" | "insert-after" | "delete" | "previous" | "next";
-    }
-  | { kind: "repeat-header"; rows: number }
-  | { kind: "continuation"; text: string };
-
 /** Field identifiers are scoped to the mounted table. Only span owners draw cells. */
 export interface TableCellView {
   readonly id: string;
@@ -140,14 +118,6 @@ export interface TableOptions {
   readonly placement: string | null;
 }
 
-export interface Artwork {
-  frame: boolean;
-  width: string | null;
-  height: string | null;
-  vertical: "center" | "bottom";
-  angle: number;
-}
-
 export interface GraphicLayout {
   readonly width: string | undefined;
   readonly height: string | undefined;
@@ -196,32 +166,6 @@ export interface TitleField {
   readonly mark?: string | undefined;
   readonly markAfter?: boolean | undefined;
   readonly pieces: readonly FieldPiece[];
-}
-
-type ListingStyle = {
-  size: string;
-  color: string;
-  bold: boolean | null;
-  italic: boolean | null;
-  family: string;
-};
-export interface ListingPresentation {
-  basic: ListingStyle;
-  keyword: ListingStyle;
-  comment: ListingStyle;
-  string: ListingStyle;
-  number: ListingStyle;
-  language: string;
-  numbers: string;
-  frame: string;
-  captionPosition: string;
-  firstNumber: number;
-  step: number;
-  tabSize: number;
-  numberSep: string | undefined;
-  breakLines: boolean;
-  showStringSpaces: boolean;
-  numberBlankLines: boolean;
 }
 
 export type OutlineItem = {
@@ -302,92 +246,9 @@ export interface ScientTeXWorkspace {
   readonly surfaces: WorkspaceSurfaces;
 }
 
-// Ink addresses are local display positions. Adjacent fields have a one-unit gap.
-export type InkNode =
-  | {
-      kind: "run";
-      style?: "bold" | "italic" | "underline" | "code";
-      text: string;
-      from: number;
-      to: number;
-      math: boolean;
-    }
-  | { kind: "symbol"; reference?: boolean; text: string; from: number; to: number }
-  | { kind: "row"; items: InkNode[] }
-  | { kind: "grid"; env: "round" | "square" | "aligned" | "plain" | "table"; rows: InkNode[][] }
-  | { kind: "frac"; top: InkNode; bottom: InkNode }
-  | { kind: "root"; body: InkNode }
-  | { kind: "script"; base: InkNode; sup?: InkNode; sub?: InkNode };
-
-export type InkAction =
-  | "split"
-  | "joinPrevious"
-  | "joinNext"
-  | "fraction"
-  | "root"
-  | "addRow"
-  | "addColumn"
-  | "deleteRow"
-  | "deleteColumn"
-  | "bold"
-  | "italic"
-  | "underline"
-  | "alignLeft"
-  | "alignCenter"
-  | "alignRight"
-  | "power"
-  | "subscript"
-  | "mergeRight"
-  | "unmerge";
-export interface InkCell {
-  readonly column: number;
-  readonly colSpan: number;
-  readonly rowSpan: number;
-  readonly alignment: "left" | "center" | "right";
-  readonly locked: boolean;
-}
-export interface InkBlock {
-  readonly title?: readonly string[];
-  readonly heading?: { level: number; number: string };
-  readonly list?: "ordered" | "bullet";
-  readonly rich?: boolean;
-  readonly figure?: boolean;
-  readonly table?: {
-    readonly cells: InkCell[][];
-    readonly caption?: InkNode;
-    readonly header: boolean;
-  };
-  readonly paragraph?: boolean;
-
-  readonly tree: InkNode | null;
-  readonly display: boolean;
-  readonly pageBreak: boolean;
-  readonly fields: readonly {
-    from: number;
-    text: string;
-    math: boolean;
-    part?: "numerator" | "denominator";
-    cell?: { row: number; column: number };
-  }[];
-}
-export interface InkPoint {
-  readonly block: number;
-  readonly field: number;
-  readonly caret: number;
-}
-export interface InkDocument {
-  readonly page?: { width: number; height: number; size: number };
-  readonly length: number;
-  readonly revision: number;
-  block(index: number): InkBlock;
-  replace(revision: number, point: InkPoint, text: string): boolean;
-  selection?(version: number, from: InkPoint, to: InkPoint): string | null;
-  replaceSelection?(version: number, from: InkPoint, to: InkPoint, value: string): boolean;
-  actions?(point: InkPoint): readonly InkAction[];
-  transform?(revision: number, point: InkPoint, end: number, action: InkAction): boolean;
-  history(redo: boolean): boolean;
-  subscribe(
-    listener: (point: InkPoint, changedAt?: number, changedCount?: number) => void,
-  ): () => void;
-  reveal(block: number): void;
-}
+export type {
+  Artwork,
+  LatexTableAction,
+  ListingPresentation,
+} from "@scientfactory/scientex/objects";
+export type * from "@scientfactory/scientex/display";

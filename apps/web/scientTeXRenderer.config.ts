@@ -25,6 +25,7 @@ export default defineConfig({
               for (const id of Object.keys(chunk.modules)) {
                 const path = id.replaceAll("\\", "/");
                 if (
+                  /\/packages\/scientex(?:-integration)?\//u.test(path) ||
                   /\/(?:@tiptap|prosemirror-[^/]+|@scientfactory\/scient-document|src\/scient\/latex\/(?:source|scientTeX))\//u.test(
                     path,
                   ) ||

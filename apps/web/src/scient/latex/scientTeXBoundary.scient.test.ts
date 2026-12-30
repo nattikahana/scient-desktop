@@ -4,7 +4,27 @@ import { parseSync, Visitor } from "vite-plus";
 import { expect, it } from "vite-plus/test";
 
 const root = new URL("./", import.meta.url);
-const read = (name: string) => NodeFS.readFileSync(new URL(name, root), "utf8");
+const packages = new URL("../../../../../packages/", root);
+const read = (name: string) => {
+  const url = ["VisualInk.ts", "ink/layout.ts", "ink/semantic.ts"].includes(name)
+    ? new URL("ink/src/" + name, packages)
+    : new URL(name, root);
+  return NodeFS.readFileSync(url, "utf8");
+};
+
+function allowedExport(
+  name: string,
+  entry: { isType: boolean; moduleRequest?: { value: string } | null },
+) {
+  return (
+    !entry.moduleRequest ||
+    (name === "scientTeX/view.ts" &&
+      entry.isType &&
+      ["@scientfactory/scientex/display", "@scientfactory/scientex/objects"].includes(
+        entry.moduleRequest.value,
+      ))
+  );
+}
 
 function inspect(name: string, text = read(name)) {
   const parsed = parseSync(name, text);
@@ -22,7 +42,7 @@ function isolated(name: string, text: string) {
         entries.length > 0 &&
         entries.every((entry) => entry.isType),
     ) &&
-    staticExports.every(({ entries }) => entries.every((entry) => !entry.moduleRequest)) &&
+    staticExports.every(({ entries }) => entries.every((entry) => allowedExport(name, entry))) &&
     !dynamicImports.length &&
     !/\\\\[A-Za-z]+|\b(?:import|require)\s*\(|\b(?:attrs|source|raw|tex|setupSource|rootSource|preamble|editorSnapshot|readLiveProject)\b/u.test(
       text,
@@ -30,9 +50,45 @@ function isolated(name: string, text: string) {
   );
 }
 
+it("keeps the compiler independent of the application, Ink and editor plugins", () => {
+  const dir = new URL("scientex/src/", packages);
+  for (const entry of NodeFS.readdirSync(dir, { recursive: true })) {
+    const name = entry.toString();
+    if (!name.endsWith(".ts")) continue;
+    const url = new URL(name.replaceAll("\\", "/"), dir);
+    const text = NodeFS.readFileSync(url, "utf8");
+    const { staticImports, staticExports, dynamicImports } = inspect(name, text);
+    expect(dynamicImports, name).toHaveLength(0);
+    for (const specifier of [
+      ...staticImports.map((entry) => entry.moduleRequest.value),
+      ...staticExports.flatMap((exp) => exp.entries.map((entry) => entry.moduleRequest?.value)),
+    ]) {
+      if (!specifier) continue;
+      if (specifier.startsWith("."))
+        expect(new URL(specifier, url).href.startsWith(dir.href), name).toBe(true);
+      else
+        expect(
+          [
+            "@scientfactory/scient-document/latex",
+            "@scientfactory/scient-document/patches",
+            "@scientfactory/scient-markdown/fonts",
+          ],
+          name,
+        ).toContain(specifier);
+    }
+    expect(text, name).not.toMatch(/\brequire\s*\(/u);
+  }
+});
+
 it("keeps the paragraph renderer dependent only on the public display types", () => {
   for (const name of ["scientTeXInput.ts", "scientTeX/view.ts"]) {
     expect(isolated(name, read(name)), name).toBe(true);
+  }
+  for (const name of ["display.ts", "objects.ts"]) {
+    expect(
+      isolated(name, NodeFS.readFileSync(new URL("scientex/src/" + name, packages), "utf8")),
+      name,
+    ).toBe(true);
   }
   for (const example of [
     'import type { Doc } from "./latexVisualDocument";',
@@ -115,6 +171,23 @@ function checkLocalDependencies(name: string, seen: Set<string>, via: string[] =
     entry.entries.map((item) => item.moduleRequest?.value),
   );
   for (const request of [...imports, ...exports]) {
+    if (request?.startsWith("@scientfactory/scientex")) {
+      const helper = request.slice("@scientfactory/scientex/".length);
+      expect(
+        [
+          "display",
+          "objects",
+          "settingsView",
+          "blankLines",
+          "latexApostropheText",
+          "textRuns",
+          "trace",
+        ],
+        description,
+      ).toContain(helper);
+      const code = NodeFS.readFileSync(new URL("scientex/src/" + helper + ".ts", packages), "utf8");
+      expect(isolated(helper + ".ts", code), description).toBe(true);
+    }
     if (!request || request.endsWith(".css")) continue;
     if (!request.startsWith(".") && !request.startsWith("~/")) continue;
     const resolved = request.startsWith(".")
@@ -185,14 +258,14 @@ it("runs the substitute workspace with only display components, browser controls
     const { staticImports, staticExports, dynamicImports } = inspect(file, text);
     expect(dynamicImports, file).toHaveLength(0);
     expect(
-      staticExports.some((e) => e.entries.some((item) => item.moduleRequest)),
+      staticExports.some((e) => e.entries.some((item) => !allowedExport(file, item))),
       file,
     ).toBe(false);
     for (const { moduleRequest, entries } of staticImports) {
       const path = moduleRequest.value;
       if (
-        (file === "ink/layout.ts" || file === "ink/semantic.ts") &&
-        path === "../scientTeX/view"
+        (file === "VisualInk.ts" || file === "ink/layout.ts" || file === "ink/semantic.ts") &&
+        path === "@scientfactory/scientex/display"
       ) {
         expect(entries.every((e) => e.isType)).toBe(true);
         continue;
@@ -362,7 +435,7 @@ it("checks every presentation component and its local dependencies", () => {
 const presentation =
   /(?:\.tsx$|^(?:latexPaged|latexClipboard|latexEditTracker|latexMathFieldEdit|latexCompletionMenu|mathReading|scientificStatementNodeView|scientTeX(?:Desktop|PagedInput)|visual(?:Processing|Recovery|Typing|DocumentJson|Drafts)|useLatex).*\.ts$)/u;
 const privateModule =
-  /(?:[Ss]ource(?!s\/)|latex(?:Project|VisualDocument|DocumentMacros|TableAuthoring|Graphics)|scientTeX(?!\/view$|Input$)|scient-document|visual(?:Recovery|Processing|Typing))/u;
+  /(?:@scientfactory\/scientex(?:-integration)?(?:$|\/(?!display$|objects$))|[Ss]ource(?!s\/)|latex(?:Project|VisualDocument|DocumentMacros|TableAuthoring|Graphics)|scientTeX(?!\/view$|Input$)|scient-document|visual(?:Recovery|Processing|Typing))/u;
 const reads =
   /\\\\[A-Za-z]+|\.(?:attrs|source|raw|tex|setupSource|rootSource|lockedSource|sourceNode|preamble|editorSnapshot|readLiveProject)\b/gu;
 

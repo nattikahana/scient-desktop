@@ -1,3 +1,5 @@
+import { latexItemOpener, type LatexItemProof } from "@scientfactory/scientex/latexItemOwners";
+export * from "@scientfactory/scientex/latexItemOwners";
 import type { JSONContent } from "@tiptap/core";
 import type { Node as DocumentNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
@@ -72,13 +74,6 @@ function carried({ before, after, removed, place, bytes }: Carry): boolean {
     put.some((item) => item.from === start) &&
     put.some((item) => item.to === start + bytes.length)
   );
-}
-
-type Item = { readonly attrs?: JSONContent["attrs"] };
-export function latexItemOpener(item: Item): string | null {
-  const label: unknown = item.attrs?.sourceMeta?.itemSource;
-  const opening: unknown = item.attrs?.latexExamItem?.opening;
-  return label === undefined && opening === undefined ? null : JSON.stringify([label, opening]);
 }
 
 /** Each interval still containing original tokens, including atoms and container boundaries.
@@ -186,11 +181,6 @@ interface LiveEdit {
 
 /** Prove ownership before publishing a structural transaction. Ordinary typing cannot
  * cross a paragraph boundary. A source carry has its own exact removal/insertion map. */
-export interface LatexItemProof {
-  readonly removed: readonly Range[];
-  readonly edited: ReadonlySet<Range>;
-}
-
 export function latexItemOpenersKept(edit: Carry): boolean;
 export function latexItemOpenersKept(edit: LiveEdit): LatexItemProof | false;
 export function latexItemOpenersKept(edit: LiveEdit | Carry): boolean | LatexItemProof {

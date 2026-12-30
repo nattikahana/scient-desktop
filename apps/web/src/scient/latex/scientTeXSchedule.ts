@@ -14,12 +14,7 @@ export function rangeEnabled() {
   }
 }
 
-export function traceLive(kind: string, detail: (number | string | boolean)[]) {
-  if (!import.meta.env.DEV) return;
-  const name = "live:" + kind;
-  if (performance.getEntriesByName(name).length >= 64) performance.clearMarks(name);
-  performance.mark(name, { detail });
-}
+export { traceLive } from "@scientfactory/scientex/trace";
 
 // The project owner can publish after the editor has committed. Retry that
 // handoff briefly. A new projection or explicit retry can always wake it again.

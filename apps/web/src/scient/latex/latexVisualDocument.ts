@@ -1565,7 +1565,7 @@ const SIUNITX_CELL = new RegExp(
  * parse (3.0.1, or "ee" in "three"), unless the cell is braced. A finished
  * edit there must keep a readable number or stay grouped text.
  */
-function numericCellRefuses(
+export function numericCellRefuses(
   columnKinds: readonly string[] | undefined,
   column: number,
   source: string,

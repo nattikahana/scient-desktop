@@ -144,6 +144,12 @@ it.each([false, true])(
     });
     const i = doc.blocks.findIndex((b) => b.source.startsWith("Twin"));
     expect(i).toBeGreaterThanOrEqual(0);
+    // The paragraph after this include belongs to a different physical file
+    // (or a second occurrence). Even a whitespace-only boundary is off limits.
+    expect(session.paper.transform!(0, { block: i, field: 6, caret: 1 }, 1, "joinNext")).toBe(
+      false,
+    );
+    expect(version).toBe(0);
     expect(session.paper.replace(0, { block: i, field: 5, caret: 2 }, "27")).toBe(!repeated);
     if (!repeated) {
       const saved = project.files.get(chapter)!.contents;
@@ -180,5 +186,104 @@ it("keeps spaces between bursts and preserves physical lines when editing wrappe
   expect(paper.history(false)).toBe(true);
   expect(paper.history(false)).toBe(true);
   expect(paper.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+});
+
+it("splits and joins a paragraph and routes later writes through undo and redo", () => {
+  const f = open("FirstSecond\r\n\r\nTail");
+  const p = f.paper;
+  expect(p.transform!(0, { block: 0, field: 0, caret: 5 }, 5, "split")).toBe(true);
+  expect(p.length).toBe(3);
+  expect(p.replace(1, { block: 2, field: 0, caret: 5 }, "Tail!")).toBe(true);
+  expect(f.current().source).toBe(
+    f.initial.replace("FirstSecond", "First\r\n\r\nSecond").replace("Tail", "Tail!"),
+  );
+  expect(p.transform!(2, { block: 1, field: 0, caret: 0 }, 0, "joinPrevious")).toBe(true);
+  expect(f.current().source).toBe(f.initial.replace("Tail", "Tail!"));
+  for (let i = 0; i < 3; i++) expect(p.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+  for (let i = 0; i < 3; i++) expect(p.history(true)).toBe(true);
+  expect(f.current().source).toBe(f.initial.replace("Tail", "Tail!"));
+});
+it("inserts a fraction on a selection and edits the new slot", () => {
+  const f = open("Value 1 here.");
+  const p = f.paper;
+  expect(p.transform!(0, { block: 0, field: 0, caret: 6 }, 7, "fraction")).toBe(true);
+  expect(p.block(0).fields.map((v) => v.text)).toEqual(["Value ", "1", "", " here."]);
+  expect(p.replace(1, { block: 0, field: 2, caret: 1 }, "2")).toBe(true);
+  expect(f.current().source).toBe(f.initial.replace("1", "$\\frac{1}{2}$"));
+  expect(p.history(false)).toBe(true);
+  expect(p.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+});
+it.each(["addRow", "addColumn", "deleteRow", "deleteColumn"] as const)(
+  "edits a table structure and restores every byte for %s",
+  (action) => {
+    const f = open("\\begin{tabular}{lr}\r\nA & B \\\\\r\nC & D \\\\\r\n\\end{tabular}");
+    const p = f.paper;
+    expect(p.transform!(0, { block: 0, field: 0, caret: 0 }, 0, action)).toBe(true);
+    expect(p.block(0).fields.length).toBe(action.startsWith("add") ? 6 : 2);
+    expect(p.history(false)).toBe(true);
+    expect(f.current().source).toBe(f.initial);
+  },
+);
+it.each([
+  "\\begin{tabular}{lll}\\multicolumn{2}{c}{Wide}&\\makecell{one\\\\two}\\\\A&B&North\\\\\\end{tabular}",
+  "\\begin{longtable}{lr}\n\\caption{All sites}\\\\\nSite & Size\\\\\\endhead\nNorth & 12\\\\\n\\end{longtable}",
+  "\\begin{table}\\caption{Names}\\begin{tabular}{lr}A & North\\\\\\end{tabular}\\end{table}",
+])("edits only the physical cell in %s", (body) => {
+  const f = open(body);
+  const b = f.paper.block(0);
+  expect(b.fields.map((v) => v.text)).toContain("North");
+  const field = b.fields.findIndex((v) => v.text === "North");
+  expect(f.paper.replace(0, { block: 0, field, caret: 5 }, "South")).toBe(true);
+  expect(f.current().source).toBe(f.initial.replace("North", "South"));
+  expect(f.paper.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+});
+
+it("splits and rejoins prose beside math and continues after a final formula", () => {
+  const f = open("Start $x$ tailEnd");
+  const p = f.paper;
+  expect(p.transform!(0, { block: 0, field: 2, caret: 5 }, 5, "split")).toBe(true);
+  expect(p.transform!(1, { block: 1, field: 0, caret: 0 }, 0, "joinPrevious")).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+  expect(p.transform!(2, { block: 0, field: 2, caret: 5 }, 8, "root")).toBe(true);
+  const last = p.block(0).fields.length - 1;
+  expect(p.block(0).fields[last]!.text).toBe("");
+  expect(p.replace(3, { block: 0, field: last, caret: 1 }, "!")).toBe(true);
+  expect(f.current().source).toBe(f.initial.replace("End", "$\\sqrt{End}$!"));
+});
+it("merges and splits cells without disturbing following rows or history", () => {
+  const f = open("\\begin{tabular}{ll}A&B\\\\C&D\\\\\\end{tabular}");
+  const p = f.paper,
+    point = { block: 0, field: 0, caret: 0 };
+  expect(p.transform!(0, point, 0, "mergeRight")).toBe(true);
+  expect(p.block(0).table!.cells[0]![0]!.colSpan).toBe(2);
+  expect(p.transform!(0, point, 0, "unmerge")).toBe(false);
+  expect(p.transform!(1, point, 0, "unmerge")).toBe(true);
+  expect(p.block(0).table!.cells[0]).toHaveLength(2);
+  expect(p.history(false) && p.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+});
+it("does not join across a comment or delete a row with protected content", () => {
+  const f = open("Before\r\n\r\n% important\r\n\r\nAfter");
+  expect(f.paper.transform!(0, { block: 0, field: 0, caret: 6 }, 6, "joinNext")).toBe(false);
+  const t = open(
+    "\\begin{tabular}{lll}\\multicolumn{2}{c}{Wide}&\\makecell{one\\\\two}\\\\A&B&North\\\\\\end{tabular}",
+  );
+  const p = t.paper;
+  expect(p.transform!(0, { block: 0, field: 0, caret: 0 }, 0, "deleteRow")).toBe(false);
+  expect(p.replace(0, { block: 0, field: 0, caret: 6 }, "Widest")).toBe(true);
+  expect(t.current().source).toBe(t.initial.replace("Wide", "Widest"));
+});
+
+it("types into an empty paragraph created at the end and undoes it exactly", () => {
+  const f = open("Body");
+  const p = f.paper;
+  expect(p.transform!(0, { block: 0, field: 0, caret: 4 }, 4, "split")).toBe(true);
+  expect(p.replace(1, { block: 1, field: 0, caret: 1 }, "X")).toBe(true);
+  expect(f.current().source).toBe(f.initial.replace("Body", "Body\r\n\r\nX"));
+  expect(p.history(false) && p.history(false)).toBe(true);
   expect(f.current().source).toBe(f.initial);
 });

@@ -162,6 +162,7 @@ it("runs the substitute workspace with only display components, browser controls
       "VisualRenderer.tsx",
       "VisualInk.ts",
       "ink/layout.ts",
+      "ink/semantic.ts",
       "VisualWorkspace.tsx",
       "VisualPaper.tsx",
       "VisualDocument.tsx",
@@ -189,7 +190,10 @@ it("runs the substitute workspace with only display components, browser controls
     ).toBe(false);
     for (const { moduleRequest, entries } of staticImports) {
       const path = moduleRequest.value;
-      if (file === "ink/layout.ts" && path === "../scientTeX/view") {
+      if (
+        (file === "ink/layout.ts" || file === "ink/semantic.ts") &&
+        path === "../scientTeX/view"
+      ) {
         expect(entries.every((e) => e.isType)).toBe(true);
         continue;
       }

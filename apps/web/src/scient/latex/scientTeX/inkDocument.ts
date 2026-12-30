@@ -1,3 +1,6 @@
+import { editLatexTable, latexTableStructureEditable } from "../latexTableAuthoring";
+import type { InkAction, InkCell } from "./view";
+import type { LatexTableCellLayout } from "./tables";
 import { mapVisualProjectRange, type VisualProjectSource } from "../latexProjectRanges";
 import {
   latexOwnedSourcePatch,
@@ -6,6 +9,7 @@ import {
   type LatexVisualEditRequest,
 } from "../latexSourceEditPlan";
 import {
+  numericCellRefuses,
   compileScientTeX,
   type LatexVisualDocument,
   type LatexVisualSourceBlock,
@@ -14,13 +18,14 @@ import { parseLine } from "./inkParse";
 import type { FieldRange } from "./fields";
 import type { InkBlock, InkDocument, InkNode, InkPoint } from "./view";
 
-// A failed parse in the prototype produced a literal row. Never publish that
-// fallback. Bidirectional shaping needs the standard surface for now.
-const unsafe = /[\\{}^_$%&#~\r\n\t\u0590-\u08ff\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
-function describe(block: LatexVisualSourceBlock) {
+const unsafe = /[\\{}^_$%&#~\r\n\t\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+function describe(block: LatexVisualSourceBlock, gap: string) {
   const { node, source } = block;
   const fields: InkBlock["fields"][number][] = [];
   const ranges: number[] = [];
+  const owners: ({ row: number; column: number; loc: { from: number; to: number } } | undefined)[] =
+    [];
+  let table: InkBlock["table"];
   let offset = 0;
   let invalid = false;
   function cell(value: string, base: number) {
@@ -49,7 +54,7 @@ function describe(block: LatexVisualSourceBlock) {
           });
         return lines;
       });
-    function visit(n: InkNode): void {
+    function visit(n: InkNode, part?: "numerator" | "denominator"): void {
       switch (n.kind) {
         case "symbol":
         case "run": {
@@ -60,30 +65,38 @@ function describe(block: LatexVisualSourceBlock) {
           if (n.kind === "run") {
             if (unsafe.test(n.text) || value.slice(from, from + n.text.length) !== n.text)
               invalid = true;
-            fields.push({ from: n.from, text: n.text, math: n.math });
+            fields.push({ from: n.from, text: n.text, math: n.math, ...(part ? { part } : {}) });
             ranges.push(base + from);
           }
           break;
         }
         case "row":
-          n.items.forEach(visit);
+          for (const child of n.items) visit(child, part);
           break;
         case "grid":
-          for (const row of n.rows) row.forEach(visit);
+          for (const row of n.rows) for (const item of row) visit(item, part);
           break;
         case "frac":
-          visit(n.top);
-          visit(n.bottom);
+          visit(n.top, "numerator");
+          visit(n.bottom, "denominator");
           break;
         case "root":
-          visit(n.body);
+          visit(n.body, part);
           break;
         case "script":
-          visit(n.base);
-          if (n.sub) visit(n.sub);
-          if (n.sup) visit(n.sup);
+          visit(n.base, part);
+          if (n.sub) visit(n.sub, part);
+          if (n.sup) visit(n.sup, part);
           break;
       }
+    }
+    // Keep an editable exit after a final inline formula, including one just inserted.
+    if (
+      node.type === "paragraph" &&
+      tree.kind === "row" &&
+      (value.endsWith("$") || value.endsWith("\\)"))
+    ) {
+      tree.items.push({ kind: "run", from: value.length, to: value.length, text: "", math: false });
     }
     visit(tree);
     return tree;
@@ -92,31 +105,85 @@ function describe(block: LatexVisualSourceBlock) {
     if (!block.editable || node.attrs?.lockedSource || source.length > 16000) return null;
     if (node.type === "paragraph" || node.type === "latexDisplayMath") return cell(source, 0);
     const attrs = node.attrs;
-    if (
-      attrs?.kind !== "table" ||
-      attrs.raw !== source ||
-      attrs.caption ||
-      attrs.sourceMeta?.longtable ||
-      attrs.sourceMeta?.preserveStructure ||
-      !Array.isArray(attrs.cellRanges)
-    )
+    if (attrs?.kind !== "table" || attrs.raw !== source || !Array.isArray(attrs.cellRanges))
       return null;
+    const meta = attrs.sourceMeta;
+    const layout = meta?.tableLayout as (LatexTableCellLayout | null)[][] | undefined;
     const rows: InkNode[][] = [];
-    for (const line of attrs.cellRanges as (FieldRange | null)[][]) {
-      const cells: InkNode[] = [];
-      for (const range of line) {
-        if (!range || source.slice(range.from, range.to) !== range.original) return null;
-        cells.push(cell(range.original, range.from));
+    const cells: InkCell[][] = [];
+    const expansions = (meta?.longtable?.expansions ?? []) as {
+      from: number;
+      to: number;
+      virtualFrom: number;
+      virtualTo: number;
+    }[];
+    function address(range: FieldRange | null) {
+      if (!range) return null;
+      let shift = 0;
+      for (const e of expansions) {
+        if (range.from >= e.virtualTo) shift += e.to - e.from - (e.virtualTo - e.virtualFrom);
+        else if (range.to > e.virtualFrom) return null;
       }
-      if (!cells.length || (rows.length && cells.length !== rows[0]!.length)) return null;
-      rows.push(cells);
+      const from = range.from + shift,
+        to = range.to + shift;
+      return source.slice(from, to) === range.original ? { from, to } : null;
     }
+    const captionRange = address(meta?.captionRange);
+    if (attrs.caption && !captionRange) return null;
+    const caption = captionRange
+      ? cell(source.slice(captionRange.from, captionRange.to), captionRange.from)
+      : undefined;
+    for (const [r, line] of (attrs.cellRanges as (FieldRange | null)[][]).entries()) {
+      const row: InkNode[] = [];
+      const details: InkCell[] = [];
+      for (const [c, range] of line.entries()) {
+        const span = layout?.[r]?.[c];
+        if (span && (span.row !== r || span.column !== c)) continue;
+        const loc = address(range);
+        const start = fields.length;
+        const saved = offset;
+        const prior = invalid;
+        invalid = false;
+        let content: InkNode | null = null;
+        if (loc && typeof meta?.lockedCells?.[r]?.[c] !== "string") {
+          content = cell(source.slice(loc.from, loc.to), loc.from);
+          if (invalid) {
+            content = null;
+            fields.length = ranges.length = start;
+            offset = saved;
+          } else
+            for (let j = start; j < fields.length; j++) {
+              owners[j] = { row: r, column: c, loc };
+              fields[j] = { ...fields[j]!, cell: { row: r, column: c } };
+            }
+        }
+        invalid = prior;
+        details.push({
+          column: c,
+          colSpan: span?.colSpan ?? 1,
+          rowSpan: span?.rowSpan ?? 1,
+          alignment: span?.alignment ?? attrs.columnAlignments?.[c] ?? "left",
+          locked: !content,
+        });
+        row.push(content ?? { kind: "row", items: [] });
+      }
+      cells.push(details);
+      rows.push(row);
+    }
+    table = { cells, header: !!attrs.hasHeader, ...(caption ? { caption } : {}) };
     return rows.length ? { kind: "grid", env: "table", rows } : null;
   }
   const tree = read();
   const view: InkBlock =
     tree && !invalid
-      ? { tree, fields, display: node.type !== "paragraph", pageBreak: false }
+      ? {
+          tree,
+          fields,
+          paragraph: node.type === "paragraph",
+          ...(table ? { table } : {}),
+          display: node.type !== "paragraph",
+          pageBreak: false,
+        }
       : {
           tree: null,
           fields: [],
@@ -125,176 +192,382 @@ function describe(block: LatexVisualSourceBlock) {
         };
   for (const field of view.fields) Object.freeze(field);
   Object.freeze(view.fields);
-  return { view: Object.freeze(view), ranges, source };
+  return { view: Object.freeze(view), ranges, source, owners, block, gap };
 }
 type Owner = {
   read?: (() => VisualProjectSource | null) | undefined;
   write: (request: LatexVisualEditRequest) => LatexVisualEditOutcome;
   reveal: (offset: number) => void;
 };
-type Step = { point: InkPoint; before: string; after: string };
+type Entry = ReturnType<typeof describe>;
+type Slice = { items: Entry[]; point: InkPoint };
+type Step = { at: number; before: Slice; after: Slice };
+function joined(items: Entry[]) {
+  return items.map((item, i) => item.source + (i === items.length - 1 ? "" : item.gap)).join("");
+}
+function plain(item: Entry) {
+  const f = item.view.fields;
+  return item.view.paragraph && f.length === 1 && !f[0]!.math && item.source === f[0]!.text;
+}
 
-// The writer still owns the bytes. Index changes in block length so later
-// occurrences resolve in logarithmic time even after a long editing session.
+// Ordinary writes update a prefix-sum index. A change in the number of
+// paragraphs rebuilds that directory without recompiling untouched blocks.
 export function createInkSession(
   doc: LatexVisualDocument,
   initial: LatexEditorSourceSnapshot,
   owner: Owner,
 ) {
-  const blocks = doc.blocks.map(describe);
-  const deltas = new Float64Array(blocks.length + 1);
+  const blocks = doc.blocks.map((b, i) =>
+    describe(b, doc.source.slice(b.to, doc.blocks[i + 1]?.from ?? b.to)),
+  );
+  const first = doc.blocks[0]?.from ?? 0;
+  const eol = doc.source.includes("\r\n") ? "\r\n" : "\n";
+  let sums = new Float64Array(0);
+  function shift(i: number, delta: number) {
+    for (let j = i + 1; j < sums.length; j += j & -j) sums[j] = sums[j]! + delta;
+  }
+  function index() {
+    sums = new Float64Array(blocks.length + 1);
+    blocks.forEach((b, i) => shift(i, b.source.length + b.gap.length));
+  }
+  index();
   function start(i: number) {
-    let at = doc.blocks[i]!.from;
-    for (let j = i; j > 0; j -= j & -j) at += deltas[j]!;
+    let at = first;
+    for (let j = i; j > 0; j -= j & -j) at += sums[j]!;
     return at;
   }
   const undo: Step[] = [],
     redo: Step[] = [];
-  let snapshot = initial;
-  let revision = 0;
-  let writing = false;
-  let stale = initial.source !== doc.source;
-  const observers = new Set<(point: InkPoint) => void>();
-  function apply(point: InkPoint, text: string) {
-    const { block: i, field: k } = point;
-    const current = blocks[i];
-    const field = current?.view.fields[k];
-    if (
-      stale ||
-      writing ||
-      !current ||
-      !field ||
-      unsafe.test(text) ||
-      text.length > 16000 ||
-      !Number.isInteger(point.caret) ||
-      point.caret < 0 ||
-      point.caret > text.length
-    )
-      return false;
-    const at = start(i);
-    const from = current.ranges[k]!;
-    const to = from + field.text.length;
-    const old = snapshot.source;
-    if (old.slice(at, at + current.source.length) !== current.source) return false;
-    const value = current.source.slice(0, from) + text + current.source.slice(to);
-    // Recompile just this occurrence. A delimiter, command name or unbraced
-    // exponent absorbing a character would change the field partition.
-    const original = doc.blocks[i]!;
-    // Keep transient leading and trailing spaces in the active paragraph.
-    // No syntax can enter an ordinary text run through this edit.
-    const plain =
-      original.node.type === "paragraph" &&
-      current.view.fields.length === 1 &&
-      !field.math &&
-      from === 0 &&
-      to === current.source.length;
-    let updated = original;
-    if (!plain) {
-      const fragment = compileScientTeX(value, 0, doc.setup ?? value);
-      const [block, extra] = fragment.blocks;
-      if (
-        !block ||
-        extra ||
-        block.node.type !== original.node.type ||
-        (block.source !== value &&
-          (block.node.type !== "paragraph" || block.source.trim() !== value.trim()))
-      )
-        return false;
-      updated = block;
-    }
-    const next = describe({ ...updated, source: value });
-    if (
-      !next.view.tree ||
-      next.view.fields.length !== current.view.fields.length ||
-      next.view.fields.some(
-        (f, j) =>
-          f.math !== current.view.fields[j]!.math ||
-          f.text !== (j === k ? text : current.view.fields[j]!.text),
-      ) ||
-      next.ranges[k] !== from
-    )
-      return false;
-    const patch = latexOwnedSourcePatch(old, at + from, at + to, text);
+  let snapshot = initial,
+    revision = 0,
+    writing = false,
+    stale = initial.source !== doc.source;
+  const observers = new Set<(point: InkPoint, changedAt?: number) => void>();
+  function write(
+    i: number,
+    before: Slice,
+    after: Slice,
+    range?: { from: number; to: number; text: string },
+  ) {
+    if (stale || writing || !before.items.every((b, j) => blocks[i + j] === b)) return false;
+    const at = start(i),
+      old = snapshot.source;
+    const original = joined(before.items),
+      value = joined(after.items);
+    if (old.slice(at, at + original.length) !== original) return false;
+    const patch = range
+      ? latexOwnedSourcePatch(old, at + range.from, at + range.to, range.text)
+      : latexOwnedSourcePatch(old, at, at + original.length, value);
     if (!patch) return false;
     const project = owner.read?.();
     let expectedTarget: LatexVisualEditRequest["expectedTarget"];
     if (owner.read) {
       if (!project || project.editorSnapshot !== snapshot) return false;
+      // An empty paragraph has no bytes to prove ownership. Bind both
+      // neighbors in one appearance and let the writer check insertion seams.
+      const assembled = original.length
+        ? { from: at, to: at + original.length }
+        : { from: Math.max(0, at - 1), to: Math.min(old.length, at + 1) };
       const physical = mapVisualProjectRange(project, {
         snapshotId: snapshot.id,
-        assembled: { from: at, to: at + current.source.length },
+        assembled,
       })?.physical;
       if (!physical?.owner || physical.occurrence === undefined) return false;
-      const shift = physical.from - at;
+      const delta = physical.from - assembled.from;
       expectedTarget = {
         path: physical.path,
         documentId: physical.owner.documentId,
         editVersion: physical.owner.editVersion,
         revision: physical.revision,
         occurrence: physical.occurrence,
-        start: patch.start + shift,
-        end: patch.end + shift,
+        start: patch.start + delta,
+        end: patch.end + delta,
       };
     }
     writing = true;
     try {
-      const outcome = owner.write({
+      const result = owner.write({
         snapshot,
         edit: { source: old, patches: [patch] },
         ...(expectedTarget ? { expectedTarget } : {}),
       });
-      if (!outcome.accepted) return false;
-      snapshot = outcome.snapshot;
-      // A successful write cannot be retried if project assembly also changed.
-      stale = snapshot.source !== old.slice(0, at) + value + old.slice(at + current.source.length);
-      blocks[i] = next;
-      for (let j = i + 1; j < deltas.length; j += j & -j)
-        deltas[j] = deltas[j]! + value.length - current.source.length;
+      if (!result.accepted) return false;
+      snapshot = result.snapshot;
+      stale = snapshot.source !== old.slice(0, at) + value + old.slice(at + original.length);
+      if (before.items.length === 1 && after.items.length === 1) {
+        blocks[i] = after.items[0]!;
+        shift(i, value.length - original.length);
+      } else {
+        blocks.splice(i, before.items.length, ...after.items);
+        index();
+      }
       revision++;
       return true;
     } finally {
       writing = false;
     }
   }
-  function publish(point: InkPoint) {
-    for (const notify of observers) notify(point);
+  function publish(point: InkPoint, changedAt: number) {
+    for (const notify of observers) notify({ ...point }, changedAt);
     return true;
   }
+  function commit(step: Step, range?: { from: number; to: number; text: string }) {
+    if (!write(step.at, step.before, step.after, range)) return false;
+    if (undo.length >= 500) undo.shift();
+    undo.push(step);
+    redo.length = 0;
+    return publish(step.after.point, step.at);
+  }
+  function compile(current: Entry, value: string, literal = false, gap = current.gap) {
+    if (value.length > 16000) return null;
+    if (literal) return describe({ ...current.block, source: value }, gap);
+    const fragment = compileScientTeX(value, 0, doc.setup ?? value);
+    const [block, extra] = fragment.blocks;
+    if (
+      !block ||
+      extra ||
+      block.node.type !== current.block.node.type ||
+      (block.source !== value &&
+        (block.node.type !== "paragraph" || block.source.trim() !== value.trim()))
+    )
+      return null;
+    const next = describe({ ...block, source: value }, gap);
+    return next.view.tree ? next : null;
+  }
+  function actions(p: InkPoint): InkAction[] {
+    const item = blocks[p.block];
+    const f = item?.view.fields[p.field];
+    if (!item || !f || !Number.isInteger(p.caret) || p.caret < 0 || p.caret > f.text.length)
+      return [];
+    const a: InkAction[] = ["fraction", "root"];
+    if (item.view.paragraph && !f.math) {
+      a.push("split");
+      const joinable = (j: number) =>
+        blocks[j] &&
+        blocks[j + 1] &&
+        blocks[j]!.view.paragraph &&
+        blocks[j]!.view.fields.at(-1)?.math === false &&
+        blocks[j + 1]!.view.paragraph &&
+        blocks[j + 1]!.view.fields[0]?.math === false &&
+        /^[ \r\n\t]*\n[ \t]*\r?\n[ \t]*$/u.test(blocks[j]!.gap);
+      if (item.ranges[p.field] === 0 && p.caret === 0 && joinable(p.block - 1))
+        a.push("joinPrevious");
+      if (item.ranges[p.field]! + p.caret === item.source.length && joinable(p.block))
+        a.push("joinNext");
+    }
+    const cell = item.owners[p.field];
+    if (cell && item.view.table) {
+      const { row, column } = cell;
+      const rows = item.view.table.cells;
+      if (latexTableStructureEditable(item.source, doc.setup?.tableColumnTypes)) {
+        a.push("addRow", "addColumn");
+        if (rows.length > 1 && !rows[row]!.some((c) => c.locked)) a.push("deleteRow");
+        if (
+          rows[row]!.length > 1 &&
+          !rows.some((line) => line.some((c) => c.column === column && c.locked))
+        )
+          a.push("deleteColumn");
+      }
+      const own = rows[row]?.find((c) => c.column === column);
+      if (own && (own.colSpan > 1 || own.rowSpan > 1)) a.push("unmerge");
+      else if (
+        rows[row]?.some(
+          (c) => c.column === column + 1 && !c.locked && c.colSpan === 1 && c.rowSpan === 1,
+        )
+      )
+        a.push("mergeRight");
+    }
+    return a;
+  }
+  function transform(version: number, p: InkPoint, end: number, action: InkAction) {
+    if (version !== revision || !actions(p).includes(action)) return false;
+    const i = p.block,
+      k = p.field,
+      current = blocks[i]!,
+      field = current.view.fields[k]!;
+    if (!Number.isInteger(end) || end < p.caret || end > field.text.length) return false;
+    const before = { point: { ...p }, items: [current] };
+    const text = field.text;
+    if (action === "split") {
+      const pos = current.ranges[k]!;
+      const a = current.source.slice(0, pos + p.caret),
+        b = current.source.slice(pos + end);
+      const left = compile(current, a, !a.trim() || plain(current), eol + eol);
+      const right = compile(current, b, !b.trim() || plain(current));
+      if (!right?.view.fields.length) return false;
+      return (
+        !!left &&
+        !!right &&
+        commit({
+          at: i,
+          before,
+          after: { items: [left, right], point: { block: i + 1, field: 0, caret: 0 } },
+        })
+      );
+    }
+    if (action === "joinPrevious" || action === "joinNext") {
+      if (end !== p.caret) return false;
+      const at = action === "joinPrevious" ? i - 1 : i;
+      const left = blocks[at]!,
+        right = blocks[at + 1]!;
+      const next = compile(
+        left,
+        left.source + right.source,
+        plain(left) && plain(right),
+        right.gap,
+      );
+      const fieldIndex = left.view.fields.length - 1;
+      const caret = left.view.fields[fieldIndex]!.text.length;
+      if (!next?.view.fields[fieldIndex] || next.ranges[fieldIndex] !== left.ranges[fieldIndex])
+        return false;
+      return (
+        !!next &&
+        commit({
+          at,
+          before: { point: { ...p }, items: [left, right] },
+          after: { items: [next], point: { block: at, field: fieldIndex, caret } },
+        })
+      );
+    }
+    let next: Entry | null;
+    let target = 0;
+    if (action === "fraction" || action === "root") {
+      const from = current.ranges[k]! + p.caret;
+      const selected = text.slice(p.caret, end);
+      const command = action === "fraction" ? "\\frac" : "\\sqrt";
+      const body = command + "{" + selected + "}" + (action === "fraction" ? "{}" : "");
+      const insert = field.math ? body : "$" + body + "$";
+      const value =
+        current.source.slice(0, from) + insert + current.source.slice(current.ranges[k]! + end);
+      next = compile(current, value);
+      if (!next) return false;
+      const focus =
+        from +
+        (field.math ? 0 : 1) +
+        command.length +
+        1 +
+        (action === "fraction" && selected ? selected.length + 2 : 0);
+      target = next.ranges.indexOf(focus);
+    } else {
+      const { row, column } = current.owners[k]!;
+      const change = editLatexTable(
+        current.source,
+        {
+          firstRow: row,
+          lastRow: row,
+          firstColumn: column,
+          lastColumn: column + (action === "mergeRight" ? 1 : 0),
+        },
+        action === "unmerge"
+          ? { kind: "split" }
+          : action === "mergeRight"
+            ? { kind: "merge" }
+            : {
+                kind: action.endsWith("Row") ? "row" : "column-structure",
+                operation: action.startsWith("add") ? "insert-after" : "delete",
+              },
+        {
+          ...(doc.setup?.tableColumnTypes ? { types: doc.setup.tableColumnTypes } : {}),
+          locked: (_, r, c) => !!current.view.table?.cells[r]?.find((x) => x.column === c)?.locked,
+        },
+      );
+      if ("error" in change) return false;
+      next = compile(current, change.source);
+      if (!next) return false;
+      target = next.owners.findIndex(
+        (o) =>
+          o?.row === row + Number(action === "addRow") &&
+          o.column === column + Number(action === "addColumn"),
+      );
+      if (target < 0) target = next.owners.findIndex(Boolean);
+    }
+    return (
+      target >= 0 &&
+      commit({
+        at: i,
+        before,
+        after: { items: [next], point: { block: i, field: target, caret: 0 } },
+      })
+    );
+  }
   const paper: InkDocument = {
-    length: blocks.length,
+    get length() {
+      return blocks.length;
+    },
     get revision() {
       return revision;
     },
     block(i) {
       return blocks[i]!.view;
     },
+    actions,
+    transform,
     replace(version, point, text) {
-      const before = blocks[point.block]?.view.fields[point.field]?.text;
-      if (version !== revision || before === undefined || before === text || !apply(point, text))
+      const { block: i, field: k, caret } = point;
+      const current = blocks[i],
+        field = current?.view.fields[k];
+      if (
+        version !== revision ||
+        !current ||
+        !field ||
+        unsafe.test(text) ||
+        text.length > 16000 ||
+        !Number.isInteger(caret) ||
+        caret < 0 ||
+        caret > text.length ||
+        field.text === text
+      )
         return false;
-      if (undo.length >= 500) undo.shift();
-      undo.push({ point: { ...point }, before, after: text });
-      redo.length = 0;
-      return publish(point);
+      const from = current.ranges[k]!,
+        to = from + field.text.length;
+      const value = current.source.slice(0, from) + text + current.source.slice(to);
+      const cell = current.owners[k];
+      if (
+        cell &&
+        numericCellRefuses(
+          current.block.node.attrs?.sourceMeta?.columnKinds,
+          cell.column,
+          current.source,
+          cell.loc,
+          value.slice(cell.loc.from, cell.loc.to + text.length - field.text.length),
+        )
+      )
+        return false;
+      const next = compile(current, value, plain(current));
+      if (
+        !next ||
+        next.view.fields.length !== current.view.fields.length ||
+        next.view.fields.some(
+          (f, j) =>
+            f.math !== current.view.fields[j]!.math ||
+            f.text !== (j === k ? text : current.view.fields[j]!.text),
+        ) ||
+        next.ranges[k] !== from
+      )
+        return false;
+      const prior = Math.max(
+        0,
+        Math.min(field.text.length, caret + field.text.length - text.length),
+      );
+      return commit(
+        {
+          at: i,
+          before: { point: { ...point, caret: prior }, items: [current] },
+          after: { point: { ...point }, items: [next] },
+        },
+        { from, to, text },
+      );
     },
     history(forward) {
       const stack = forward ? redo : undo;
       const step = stack.at(-1);
       if (!step) return false;
-      const text = forward ? step.after : step.before;
-      const point = forward
-        ? step.point
-        : {
-            ...step.point,
-            caret: Math.max(
-              0,
-              Math.min(text.length, step.point.caret + text.length - step.after.length),
-            ),
-          };
-      if (!apply(point, text)) return false;
+      const from = forward ? step.before : step.after,
+        to = forward ? step.after : step.before;
+      if (!write(step.at, from, to)) return false;
       stack.pop();
       (forward ? undo : redo).push(step);
-      return publish(point);
+      return publish(to.point, step.at);
     },
     subscribe(listener) {
       observers.add(listener);

@@ -312,11 +312,43 @@ export type InkNode =
   | { kind: "root"; body: InkNode }
   | { kind: "script"; base: InkNode; sup?: InkNode; sub?: InkNode };
 
+export type InkAction =
+  | "split"
+  | "joinPrevious"
+  | "joinNext"
+  | "fraction"
+  | "root"
+  | "addRow"
+  | "addColumn"
+  | "deleteRow"
+  | "deleteColumn"
+  | "mergeRight"
+  | "unmerge";
+export interface InkCell {
+  readonly column: number;
+  readonly colSpan: number;
+  readonly rowSpan: number;
+  readonly alignment: "left" | "center" | "right";
+  readonly locked: boolean;
+}
 export interface InkBlock {
+  readonly table?: {
+    readonly cells: InkCell[][];
+    readonly caption?: InkNode;
+    readonly header: boolean;
+  };
+  readonly paragraph?: boolean;
+
   readonly tree: InkNode | null;
   readonly display: boolean;
   readonly pageBreak: boolean;
-  readonly fields: readonly { from: number; text: string; math: boolean }[];
+  readonly fields: readonly {
+    from: number;
+    text: string;
+    math: boolean;
+    part?: "numerator" | "denominator";
+    cell?: { row: number; column: number };
+  }[];
 }
 export interface InkPoint {
   readonly block: number;
@@ -328,7 +360,9 @@ export interface InkDocument {
   readonly revision: number;
   block(index: number): InkBlock;
   replace(revision: number, point: InkPoint, text: string): boolean;
+  actions?(point: InkPoint): readonly InkAction[];
+  transform?(revision: number, point: InkPoint, end: number, action: InkAction): boolean;
   history(redo: boolean): boolean;
-  subscribe(listener: (point: InkPoint) => void): () => void;
+  subscribe(listener: (point: InkPoint, changedAt?: number) => void): () => void;
   reveal(block: number): void;
 }

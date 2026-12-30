@@ -75,6 +75,24 @@ export function InkEditor({
   );
   const { draftKey, registerBackgroundCommit, registerFinishEditing, liveHistory } = settings;
   const binding = useRef<ReturnType<typeof mountInk> | null>(null);
+  const [labels] = useState(() => ({
+    split: gt`Split paragraph`,
+    joinPrevious: gt`Join previous paragraph`,
+    joinNext: gt`Join next paragraph`,
+    fraction: gt`Insert fraction`,
+    root: gt`Insert square root`,
+    addRow: gt`Add row`,
+    addColumn: gt`Add column`,
+    deleteRow: gt`Delete row`,
+    deleteColumn: gt`Delete column`,
+    mergeRight: gt`Merge right`,
+    unmerge: gt`Split cell`,
+    failed: gt`This change is unavailable here.`,
+    numerator: gt`Numerator`,
+    denominator: gt`Denominator`,
+    row: gt`Row`,
+    column: gt`Column`,
+  }));
   const writing = gt`Paragraph`,
     formula = gt`Formula`,
     protectedContent = gt`Open protected content in Source`;
@@ -85,6 +103,7 @@ export function InkEditor({
     let held: ReturnType<typeof parkUnappliedInput> | null = null;
     const id = randomUUID();
     const view = mountInk(host.current!, session.paper, {
+      labels,
       writing,
       formula,
       protectedContent,
@@ -111,6 +130,7 @@ export function InkEditor({
     editing,
     draft,
     opened,
+    labels,
     writing,
     formula,
     protectedContent,

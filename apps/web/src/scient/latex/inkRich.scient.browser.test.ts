@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
 import { mountInk } from "./VisualInk";
 import { createInkSession } from "./scientTeX/inkDocument";
@@ -253,4 +253,30 @@ it("distinguishes identical fractions by keyboard and accessible name", async ()
   expect(f.input.getAttribute("aria-label")).toBe("Formula, Denominator 2 / 2");
   await userEvent.keyboard("{Alt>}{F10}{/Alt}{Escape}{End}7");
   expect(f.source()).toBe(f.initial.replace("{2}$.", "{27}$."));
+});
+
+it("keeps the active RTL paragraph visible across measurement batches and reflow", async () => {
+  const rows = Array.from({ length: 130 }, (_, i) => "\u05e9\u05dc\u05d5\u05dd " + i + ".");
+  using f = mounted(rows.join("\r\n\r\n"));
+  f.input.focus();
+  for (let i = 0; i < 65; i++) {
+    f.input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }),
+    );
+  }
+  expect(f.input.value).toBe(rows[65]);
+  const currentRow = () => f.host.querySelector<HTMLElement>('[data-block="65"]')!;
+  const width = currentRow().offsetWidth;
+  f.host.style.width = "440px";
+  await vi.waitFor(() => expect(currentRow().offsetWidth).toBeLessThan(width));
+  const row = currentRow();
+  expect(row.textContent).toContain(rows[65]);
+  const viewport = f.host.getBoundingClientRect();
+  expect(row.getBoundingClientRect().bottom).toBeGreaterThan(viewport.top);
+  expect(row.getBoundingClientRect().top).toBeLessThan(viewport.bottom);
+  expect(f.host.querySelectorAll("[data-block]").length).toBeLessThan(64);
+  await userEvent.keyboard("q");
+  expect(f.source()).toBe(f.initial.replace(rows[65]!, "q" + rows[65]!));
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(f.source()).toBe(f.initial);
 });

@@ -1,6 +1,8 @@
 import { expect, it } from "vite-plus/test";
 import { assembleLatexProject } from "./latexProjectContext";
 import { createLatexEditorSourceSnapshot } from "./latexSourceEditPlan";
+import { createInkSession } from "./scientTeX/inkDocument";
+import { rangeFixture } from "./scientTeXRangeFixture";
 import { publishParagraph } from "./scientTeXPublication";
 
 const path = "paper.tex";
@@ -106,3 +108,32 @@ it.each(["\\input{file}", "\\newcommand{\\x}{a}", "\n\n", "\\newpage"])(
     expect(publishParagraph(project, request, before, after)).toBeNull();
   },
 );
+
+it("reuses only verified plain Ink paragraphs, including shifted repeated text and history", () => {
+  const f = rangeFixture([paragraph, paragraph, "A $x$.", "Last."].join("\r\n\r\n"));
+  const reused: boolean[] = [];
+  const { paper } = createInkSession(f.doc, f.read().editorSnapshot, {
+    read: f.read,
+    reveal: () => {},
+    write(request) {
+      const prior = f.read().files.get(path)!;
+      const result = f.write(request);
+      if (!result.accepted) return result;
+      const next = f.read().files.get(path)!;
+      const local = publishParagraph(assemble(prior), request, prior, next);
+      reused.push(!!local);
+      if (local) expect(local).toEqual(assemble(next));
+      else expect(request.paragraph).toBeUndefined();
+      return result;
+    },
+  });
+  const replace = (block: number, field: number, text: string) =>
+    paper.replace(paper.revision, { block, field, caret: text.length }, text);
+  expect(replace(1, 0, "Some new text.")).toBe(true);
+  expect(replace(1, 0, "Some newer text.")).toBe(true);
+  expect(paper.history(false)).toBe(true);
+  expect(paper.history(true)).toBe(true);
+  expect(replace(2, 1, "y")).toBe(true);
+  expect(reused).toEqual([true, true, true, true, false]);
+  expect(f.read().document.source).toContain(paragraph + "\r\n\r\nSome newer text.\r\n\r\nA $y$.");
+});

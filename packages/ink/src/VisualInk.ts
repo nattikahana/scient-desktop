@@ -107,20 +107,38 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
   layer.style.width = width + 2 * inset + "px";
   const pageHeight = paper.page?.height ?? 960;
   const size = paper.page?.size ?? 21;
-  const measure = (i: number) => {
-    const b = paper.block(i);
-    if (nativeLayout(b)) {
-      const el = semanticRow(b, width, controls.protectedContent, size);
-      el.style.position = "absolute";
-      el.style.visibility = "hidden";
-      layer.append(el);
-      const h = el.offsetHeight;
-      el.remove();
-      return h;
+  // Interleave neither DOM reads nor canvas metrics with live row insertion.
+  // Limit temporary nodes even on manuscripts consisting entirely of native rows.
+  function measureRows(start: number, count: number) {
+    const result = new Array<number>(count);
+    const pending: { slot: number; el: HTMLElement }[] = [];
+    function flush() {
+      if (!pending.length) return;
+      for (const { el } of pending) layer.append(el);
+      for (const { slot, el } of pending) result[slot] = el.offsetHeight;
+      for (const { el } of pending) el.remove();
+      pending.length = 0;
     }
-    return b.tree ? layout.measureHeight(b.tree, width, size, b.display) : b.pageBreak ? 0 : 36;
-  };
-  const heights = Array.from({ length: paper.length }, (_, i) => measure(i));
+    for (let slot = 0; slot < count; slot++) {
+      const block = paper.block(start + slot);
+      if (nativeLayout(block)) {
+        const el = semanticRow(block, width, controls.protectedContent, size);
+        el.style.position = "absolute";
+        el.style.visibility = "hidden";
+        pending.push({ slot, el });
+        if (pending.length === 64) flush();
+      } else {
+        result[slot] = block.tree
+          ? layout.measureHeight(block.tree, width, size, block.display)
+          : block.pageBreak
+            ? 0
+            : 36;
+      }
+    }
+    flush();
+    return result;
+  }
+  let heights = measureRows(0, paper.length);
   const tops: number[] = [];
   const pages: number[] = [];
   const gaps = document.createElement("div");
@@ -257,7 +275,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     if (!active || refused || selection) return;
     const { block: i, field: k } = active;
 
-    marks.replaceChildren();
+    if (marks.firstChild) marks.replaceChildren();
     const row = painted.get(i);
     const plan = row ? row.plan : planFor(i);
     if (!plan) {
@@ -342,10 +360,11 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
         labels.row + " " + (field.cell.row + 1),
         labels.column + " " + (field.cell.column + 1),
       );
-    input.setAttribute("aria-label", description.join(", "));
+    const label = description.join(", ");
+    if (input.getAttribute("aria-label") !== label) input.setAttribute("aria-label", label);
     if (input.selectionStart !== p.caret || input.selectionEnd !== p.caret)
       input.setSelectionRange(p.caret, p.caret);
-    input.focus({ preventScroll: true });
+    if (document.activeElement !== input) input.focus({ preventScroll: true });
     if (status.textContent) status.textContent = "";
     position(reveal);
     tools();
@@ -817,21 +836,16 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       recent.clear();
       const delta = paper.length - heights.length;
       if (changedAt !== undefined && changedCount !== undefined) {
-        heights.splice(
-          changedAt,
-          changedCount - delta,
-          ...Array.from({ length: changedCount }, (_, j) => measure(changedAt + j)),
-        );
+        heights.splice(changedAt, changedCount - delta, ...measureRows(changedAt, changedCount));
       } else {
-        heights.length = paper.length;
-        for (let j = 0; j < paper.length; j++) heights[j] = measure(j);
+        heights = measureRows(0, paper.length);
       }
       paginate();
       render();
     } else {
       const row = painted.get(i);
       const plan = row?.plan ? planFor(i) : null;
-      const height = plan?.height ?? measure(i);
+      const height = plan?.height ?? measureRows(i, 1)[0]!;
       const resized = height !== heights[i];
       if (resized) {
         heights[i] = height;
@@ -866,11 +880,13 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       for (const { element } of painted.values()) element.remove();
       painted.clear();
       recent.clear();
-      for (let i = 0; i < paper.length; i++) heights[i] = measure(i);
+      heights = measureRows(0, paper.length);
       paginate();
       render();
       position(document.activeElement === input);
-    } else painted.forEach((_, i) => repaint(i));
+      return;
+    }
+    painted.forEach((_, i) => repaint(i));
     render();
   });
   resize.observe(scroll);

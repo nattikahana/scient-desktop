@@ -450,6 +450,15 @@ export function createInkSession(
         snapshot,
         edit: { source: old, patches: [patch] },
         ...(expectedTarget ? { expectedTarget } : {}),
+        // Hint only. The project writer still checks the exact patch, active
+        // owner, single root span, setup and paragraph boundaries.
+        ...(expectedTarget &&
+        before.items.length === 1 &&
+        after.items.length === 1 &&
+        plain(before.items[0]!) &&
+        plain(after.items[0]!)
+          ? { paragraph: { from: at, to: at + original.length } }
+          : {}),
       });
       if (!result.accepted) return false;
       if (owner.history) retained.delete(owner.history);

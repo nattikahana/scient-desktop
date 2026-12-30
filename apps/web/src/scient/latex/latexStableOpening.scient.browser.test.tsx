@@ -127,6 +127,8 @@ it("opens a mid-sized document locally if its projection worker cannot start", a
   const host = document.createElement("div");
   host.style.cssText = "display:flex;flex-direction:column;width:900px;height:700px";
   document.body.append(host);
+  const previousInk = localStorage.getItem("scient.ink");
+  localStorage.setItem("scient.ink", "off");
   try {
     await using _screen = await render(<Harness />, { container: host, router: false });
     await expect
@@ -138,6 +140,8 @@ it("opens a mid-sized document locally if its projection worker cannot start", a
     expect(host.textContent).not.toContain("Retry Visual");
     expect(onEdit).not.toHaveBeenCalled();
   } finally {
+    if (previousInk === null) localStorage.removeItem("scient.ink");
+    else localStorage.setItem("scient.ink", previousInk);
     vi.unstubAllGlobals();
     host.remove();
   }
@@ -232,6 +236,8 @@ it("shows its first screen before any page is laid out, measures twice, keeps fo
       </>
     );
   }
+  const previousInk = localStorage.getItem("scient.ink");
+  localStorage.setItem("scient.ink", "off");
   try {
     using fonts = holdLatexReadingFonts();
     await using _screen = await render(<Harness />, { container: host, router: false });
@@ -297,6 +303,8 @@ it("shows its first screen before any page is laid out, measures twice, keeps fo
     expect(draft.value).toBe("Unsent");
     expect(states).toEqual([true, false]);
   } finally {
+    if (previousInk === null) localStorage.removeItem("scient.ink");
+    else localStorage.setItem("scient.ink", previousInk);
     watch.disconnect();
     copies.disconnect();
     host.remove();
@@ -343,6 +351,8 @@ it("resumes a hidden opening and refreshes running marks and reference targets i
   const host = document.createElement("div");
   host.style.cssText = "display:none;flex-direction:column;width:900px;height:700px";
   document.body.append(host);
+  const previousInk = localStorage.getItem("scient.ink");
+  localStorage.setItem("scient.ink", "off");
   try {
     await using _screen = await render(<Harness />, { container: host, router: false });
     await expect.poll(() => !!readMountedLatexVisualTestEditor(host)).toBe(true);
@@ -374,6 +384,8 @@ it("resumes a hidden opening and refreshes running marks and reference targets i
     expect(readMountedLatexVisualTestEditor(host)).toBe(editor);
     expect(edits).not.toHaveBeenCalled();
   } finally {
+    if (previousInk === null) localStorage.removeItem("scient.ink");
+    else localStorage.setItem("scient.ink", previousInk);
     host.remove();
   }
 });

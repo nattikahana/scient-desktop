@@ -82,18 +82,18 @@ export async function mountVisual(draftKey: string, initial: string, options: Vi
   const container = document.createElement("div");
   container.style.cssText = "display:flex;flex-direction:column";
   const typing = options.readiness === "typing";
+  const previousInk = localStorage.getItem("scient.ink");
+  localStorage.setItem("scient.ink", "off");
+  stack.defer(() => {
+    if (previousInk === null) localStorage.removeItem("scient.ink");
+    else localStorage.setItem("scient.ink", previousInk);
+  });
   if (typing) {
     container.style.width = "1000px";
     container.style.height = "800px";
     stack.defer(() => clearTypingDraft(draftKey));
   } else {
     clearVisualDraft(draftKey);
-    const previousInk = localStorage.getItem("scient.ink");
-    localStorage.setItem("scient.ink", "off");
-    stack.defer(() => {
-      if (previousInk === null) localStorage.removeItem("scient.ink");
-      else localStorage.setItem("scient.ink", previousInk);
-    });
     const [width, height] = options.viewport ?? [1400, 900];
     if (window.innerWidth !== width || window.innerHeight !== height)
       await page.viewport(width, height);

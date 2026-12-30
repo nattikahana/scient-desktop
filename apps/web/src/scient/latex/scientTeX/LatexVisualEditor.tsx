@@ -4344,12 +4344,16 @@ function DocumentOpening(
         </button>
       </div>
     );
-  if (ink && !recoveryPrepared.offer)
+  if (ink)
     return (
       <InkEditor
         key={identity}
         settings={props}
         projection={prepared.projection}
+        journalOffer={recoveryPrepared.offer}
+        onJournalResolved={() =>
+          setRecoveryPrepared((current) => (current === recoveryPrepared ? null : current))
+        }
         renderFigure={(image, paths) => (
           <LatexRootContext value={props.rootRelativePath ?? props.relativePath ?? null}>
             <LatexGraphicsPathsContext value={paths}>

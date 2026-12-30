@@ -129,9 +129,13 @@ import { latexTitleDeclarations } from "../latexDocumentStructure";
 import { latexPreambleEnd } from "../latexSourceSyntax";
 import {
   compileScientex,
+  latexSourceEditKeepsLocks,
   prepareLatexDocumentTitle,
   type LatexVisualDocument,
 } from "../latexVisualDocument";
+import { latexRecoveryEdit } from "../latexRecoveryEdit";
+import { RecoveryOffer } from "./RecoveryOffer";
+import { prepareVisualTypingRecovery, type JournalOffer } from "./visualTypingJournal";
 import { observeLatexWidth } from "../observeLatexWidth";
 import { useLatexPinchZoom } from "../useLatexPinchZoom";
 import {
@@ -154,13 +158,20 @@ import { createInkSession } from "./inkDocument";
 import { SessionSurfaces, useWorkspaceSurfaces } from "./SessionSurfaces";
 import { SymbolPicker } from "./SymbolPicker";
 import { readerValue } from "./readerValue";
+import { checkpointVisualDraft } from "./visualDrafts";
 import {
-  checkpointVisualDraft,
-  readPersistedVisualDraft,
-  visualDraftMatchesSource,
-} from "./visualDrafts";
-import { typingDraftIdentity } from "./visualTyping";
-import { isRecoveryUnstored, parkUnappliedInput, readStoredRecovery } from "./visualRecovery";
+  canApplyRecovery,
+  discardHeldKey,
+  heldIdentity,
+  isRecoveryStored,
+  isRecoveryUnstored,
+  journalAppliedRecovery,
+  parkUnappliedInput,
+  readStartupRecovery,
+  readStoredRecovery,
+  removeRecovery,
+  type LatexVisualRecovery,
+} from "./visualRecovery";
 import type { LatexVisualEditorProps } from "./LatexVisualEditor";
 
 const EMPTY_INK_STATE: InkViewState = {
@@ -276,9 +287,8 @@ function InkDocumentFooter({
   return <DocumentFooter {...props} words={current} />;
 }
 
-export function inkEnabled(settings: LatexVisualEditorProps) {
+export function inkEnabled(_settings: LatexVisualEditorProps) {
   try {
-    const key = settings.draftKey;
     if (localStorage.getItem("scient.ink") === "off") return false;
     if (
       (localStorage.getItem("scient.live") === "on" ||
@@ -286,17 +296,7 @@ export function inkEnabled(settings: LatexVisualEditorProps) {
       localStorage.getItem("scient.ink") !== "on"
     )
       return false;
-    const draft = readPersistedVisualDraft(key);
-    return (
-      !typingDraftIdentity(key) &&
-      !readStoredRecovery(key) &&
-      (!draft ||
-        visualDraftMatchesSource(draft, {
-          source: settings.source,
-          matchesProject: settings.projectRecovery?.matches,
-          projectPaths: settings.projectRecovery?.paths,
-        }))
-    );
+    return true;
   } catch {
     return false;
   }
@@ -375,6 +375,8 @@ function documentInsertActions(actions: readonly LatexInsertAction[]) {
 export function InkEditor({
   settings,
   projection,
+  journalOffer,
+  onJournalResolved,
   standard,
   renderFigure,
 }: {
@@ -384,6 +386,8 @@ export function InkEditor({
   ) => ReactNode;
   settings: LatexVisualEditorProps;
   projection: LatexVisualDocument;
+  journalOffer?: JournalOffer | undefined;
+  onJournalResolved?: () => void;
   standard: () => void;
 }) {
   const gt = useGT();
@@ -432,6 +436,17 @@ export function InkEditor({
     value: string;
   } | null>(null);
   const [figureOpen, setFigureOpen] = useState(false);
+  const [storedRecovery, setStoredRecovery] = useState<LatexVisualRecovery | null>(() =>
+    journalOffer
+      ? null
+      : readStartupRecovery(settings.draftKey, {
+          source: settings.source,
+          project: settings.projectRecovery,
+        }).recovery,
+  );
+  const journalSettling = useRef(false);
+  const pendingScrollRestore = useRef<number | null>(null);
+  const lastNavRequestId = useRef<number | null>(null);
 
   // Search state
   const [findOpen, setFindOpen] = useState(false);
@@ -505,7 +520,7 @@ export function InkEditor({
       read: settings.readLiveProject ? read : undefined,
       reveal,
     });
-    if (nextSession.eligible) {
+    if (nextSession.canOpen) {
       setActiveView({ projection: nextProjection, session: nextSession });
     } else {
       standard();
@@ -554,19 +569,94 @@ export function InkEditor({
   const unstored = gt`Recovery storage is full. Copy your text before leaving.`;
   const refused = gt`This edit could not be applied. Copy your text here. Escape returns to the paper and keeps a recovery copy.`;
 
-  const eligible =
-    session.eligible &&
-    !settings.disabled &&
-    !settings.projectIncomplete &&
-    !settings.sourceNavigationTarget &&
-    (!session.hasFigures ||
-      !!(
-        settings.cwd &&
-        settings.environmentId &&
-        (settings.rootRelativePath || settings.relativePath)
-      ));
+  const recovery = journalOffer?.recovery ?? storedRecovery;
+  const hasBlockingRecovery = Boolean(recovery && !recovery.parked);
+  const canOpen = session.canOpen;
+  const hasFigureWorkspace = Boolean(
+    settings.cwd && settings.environmentId && (settings.rootRelativePath || settings.relativePath),
+  );
+  const readOnly = Boolean(settings.disabled || settings.projectIncomplete || hasBlockingRecovery);
+  const initialReadOnly = useRef(readOnly);
 
-  const readOnly = Boolean(settings.disabled || settings.projectIncomplete);
+  const settleRecovery = useStableCallback((shown: LatexVisualRecovery, resolved: boolean) => {
+    if (shown.parked) {
+      setStoredRecovery(readStoredRecovery(settings.draftKey, settings.projectRecovery));
+      return;
+    }
+    if (!resolved && isRecoveryStored(settings.draftKey, shown)) return;
+    setStoredRecovery(readStoredRecovery(settings.draftKey, settings.projectRecovery));
+  });
+
+  const applyRecovery = useStableCallback((comparedSource: string) => {
+    if (recovery?.source == null) return false;
+    if (!isRecoveryStored(settings.draftKey, recovery)) {
+      settleRecovery(recovery, false);
+      return false;
+    }
+    const singleFile = settings.singleFileDocument !== false;
+    if (!canApplyRecovery(recovery, comparedSource, { source: settings.source, singleFile }))
+      return false;
+    if (session.current().source !== comparedSource) return false;
+    const edit = latexRecoveryEdit(activeProjection, comparedSource, recovery.source);
+    if (!latexSourceEditKeepsLocks(activeProjection, edit)) {
+      setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+      return false;
+    }
+    if (!commitHostEdit(edit)) return false;
+    const resolved = journalAppliedRecovery(
+      settings.draftKey,
+      { ...recovery, source: recovery.source },
+      { source: comparedSource, revision: settings.fileRevision },
+    );
+    settleRecovery(recovery, resolved);
+    return true;
+  });
+
+  const retryJournalImport = useStableCallback(() => {
+    if (journalSettling.current || !journalOffer) return;
+    journalSettling.current = true;
+    const offered = journalOffer.recovery.identity;
+    void prepareVisualTypingRecovery(settings.draftKey).then(
+      (next) => {
+        if (next?.recovery.identity === offered) journalSettling.current = false;
+        else onJournalResolved?.();
+      },
+      () => onJournalResolved?.(),
+    );
+  });
+
+  const discardRecovery = useStableCallback(() => {
+    if (!recovery) return;
+    if (journalOffer?.recovery === recovery) {
+      if (journalSettling.current) return;
+      journalSettling.current = true;
+      void journalOffer.discard().then(
+        () => onJournalResolved?.(),
+        () => onJournalResolved?.(),
+      );
+      return;
+    }
+    const held = heldIdentity(settings.draftKey, recovery);
+    if (held) {
+      const key = settings.draftKey;
+      void discardHeldKey(key, recovery).then((done) => {
+        settleRecovery(recovery, done);
+      });
+      return;
+    }
+    const removed = removeRecovery(settings.draftKey, recovery);
+    settleRecovery(recovery, removed);
+  });
+
+  const handleBlockFocus = useStableCallback((blockIndex: number) => {
+    if (!settings.onRevealSource || !settings.resolveSourceOwner) return;
+    const from = session.offsetOfBlock(blockIndex);
+    const source = session.current().source;
+    const owner =
+      settings.resolveSourceOwner(source, from, from) ??
+      (from < source.length ? settings.resolveSourceOwner(source, from, from + 1) : null);
+    if (owner) settings.onRevealSource(owner);
+  });
 
   // Compute exact Visual paper presentation geometry and styles (cached by preamble slice).
   const setupSource = settings.sourceSnapshot.setupSource;
@@ -737,15 +827,17 @@ export function InkEditor({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind one Ink engine viewport directly inside VisualPaper
   useLayoutEffect(() => {
-    if (!eligible || !paperHostRef.current || !visualScroll.current) return;
+    if (!canOpen || !paperHostRef.current || !visualScroll.current) return;
     let held: ReturnType<typeof parkUnappliedInput> | null = null;
     const id = randomUUID();
     const view = mountInk(paperHostRef.current, session.paper, {
       toolbar: false,
       scrollContainer: visualScroll.current,
       pageMetrics: initialPageMetrics.current,
+      readOnly: initialReadOnly.current,
       onPageChange: handlePageChange,
       onLayoutChange: handleLayoutChange,
+      onBlockFocus: handleBlockFocus,
       labels,
       figures: setTargets,
       artworks: setArtworkTargets,
@@ -763,6 +855,10 @@ export function InkEditor({
       },
     });
     binding.current = view;
+    if (pendingScrollRestore.current !== null) {
+      view.setScrollTop(pendingScrollRestore.current);
+      pendingScrollRestore.current = null;
+    }
     const initialSnap = view.snapshot();
     setInkState(initialSnap);
     liveWords.set({
@@ -793,7 +889,7 @@ export function InkEditor({
     };
   }, [
     session,
-    eligible,
+    canOpen,
     draftKey,
     editing,
     draft,
@@ -806,24 +902,31 @@ export function InkEditor({
     unstored,
     handlePageChange,
     handleLayoutChange,
+    handleBlockFocus,
     syncZoomFrame,
     livePage,
     liveWords,
   ]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep Ink's read-only state synchronized with document permissions and recovery offers
+  useLayoutEffect(() => {
+    initialReadOnly.current = readOnly;
+    binding.current?.setReadOnly(readOnly);
+  }, [readOnly]);
+
   const appliedMetricsKey = useRef(pageMetricsKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sync page geometry changes into the mounted Ink viewport
   useLayoutEffect(() => {
-    if (!eligible) return;
+    if (!canOpen) return;
     if (appliedMetricsKey.current === pageMetricsKey) return;
     appliedMetricsKey.current = pageMetricsKey;
     binding.current?.syncLayout(JSON.parse(pageMetricsKey) as InkPageMetrics);
     syncZoomFrame();
-  }, [eligible, pageMetricsKey, syncZoomFrame]);
+  }, [canOpen, pageMetricsKey, syncZoomFrame]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the current owner's save and history callbacks without rebuilding the viewport
   useLayoutEffect(() => {
-    if (!eligible) return;
+    if (!canOpen) return;
     const inspect = () => binding.current?.state() ?? "unconverted";
     registerBackgroundCommit?.({ inspect, commit: inspect });
     registerFinishEditing?.(() => inspect() === "clean");
@@ -834,41 +937,104 @@ export function InkEditor({
       registerFinishEditing?.(null);
       registerBackgroundCommit?.(null);
     };
-  }, [
-    eligible,
-    registerBackgroundCommit,
-    registerFinishEditing,
-    liveHistory,
-    settings.sourceOwner,
-  ]);
+  }, [canOpen, registerBackgroundCommit, registerFinishEditing, liveHistory, settings.sourceOwner]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a competing document change invalidates the display addresses and requires fresh preparation
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- adopt compatible Source edits in place, or reproject cleanly into a fresh Ink session
   useLayoutEffect(() => {
-    if (
-      !eligible ||
-      (settings.sourceSnapshot.id !== session.current().id &&
-        (binding.current?.state() !== "clean" ||
-          !session.adopt(settings.sourceSnapshot, identity.current, settings.sourceOwner))) ||
-      !session.valid() ||
-      settings.disabled ||
-      settings.projectIncomplete ||
-      settings.sourceNavigationTarget
-    )
+    if (!canOpen) {
       standard();
-    else {
-      identity.current = settings.sourceOwner;
-      session.retain(settings.sourceOwner);
+      return;
     }
+    if (settings.sourceSnapshot.id !== session.current().id) {
+      if (
+        binding.current?.state() === "clean" &&
+        session.adopt(settings.sourceSnapshot, identity.current, settings.sourceOwner)
+      ) {
+        identity.current = settings.sourceOwner;
+        session.retain(settings.sourceOwner);
+        return;
+      }
+      pendingScrollRestore.current = binding.current?.scrollTop() ?? null;
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (cancelled) return;
+        const nextProjection = compileScientex(
+          settings.sourceSnapshot.source,
+          0,
+          settings.sourceSnapshot.setupSource,
+        );
+        const nextSession = createInkSession(nextProjection, settings.sourceSnapshot, {
+          write,
+          history: settings.sourceSession,
+          identity: settings.sourceOwner,
+          read: settings.readLiveProject ? read : undefined,
+          reveal,
+        });
+        if (nextSession.canOpen) {
+          identity.current = settings.sourceOwner;
+          setActiveView({ projection: nextProjection, session: nextSession });
+          setStoredRecovery(readStoredRecovery(settings.draftKey, settings.projectRecovery));
+        } else {
+          standard();
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    if (!session.valid()) {
+      standard();
+      return;
+    }
+    identity.current = settings.sourceOwner;
+    session.retain(settings.sourceOwner);
   }, [
     settings.sourceOwner,
     settings.sourceSnapshot,
-    eligible,
-    settings.disabled,
-    settings.projectIncomplete,
-    settings.sourceNavigationTarget,
+    settings.sourceSession,
+    settings.readLiveProject,
+    settings.draftKey,
+    settings.projectRecovery,
+    canOpen,
     session,
+    write,
+    read,
+    reveal,
     standard,
   ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- surface storage errors and detached held input in Ink's recovery bar
+  useEffect(() => {
+    const failed = (event: Event) => {
+      const key: unknown = (event as CustomEvent).detail;
+      if (
+        typeof key === "string" &&
+        (key === settings.draftKey || key.startsWith(`${settings.draftKey}:`))
+      ) {
+        setNotice(gt`Recovery copy unavailable. Keep this document open until it saves.`);
+      }
+    };
+    const detached = (event: Event) => {
+      const { key, held } = (event as CustomEvent<{ key: string; held: LatexVisualRecovery }>)
+        .detail;
+      if (key === settings.draftKey) setStoredRecovery((shown) => shown ?? held);
+    };
+    window.addEventListener("scient-latex-recovery-error", failed);
+    window.addEventListener("scient-latex-held-input", detached);
+    return () => {
+      window.removeEventListener("scient-latex-recovery-error", failed);
+      window.removeEventListener("scient-latex-held-input", detached);
+    };
+  }, [settings.draftKey, gt]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scroll and focus the target block when navigating from Source to Visual
+  useEffect(() => {
+    const target = settings.sourceNavigationTarget;
+    if (!canOpen || !target || target.requestId === lastNavRequestId.current) return;
+    lastNavRequestId.current = target.requestId;
+    const blockIndex = session.blockForOffset(target.from);
+    if (blockIndex !== null) binding.current?.goToBlock(blockIndex);
+  }, [canOpen, session, settings.sourceNavigationTarget]);
 
   // Command dispatch through Ink
   const runAction = useStableCallback((action: InkAction) => {
@@ -1275,7 +1441,7 @@ export function InkEditor({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attach latex, math and reader shortcuts to the Visual workspace
   useEffect(() => {
     const workspace = workspaceRef.current;
-    if (!workspace || !eligible) return;
+    if (!workspace || !canOpen) return;
     return attachShortcutHost(workspace, ["latex", "math", "pdf"], {
       capture: true,
       feedback: setShortcutHint,
@@ -1290,7 +1456,7 @@ export function InkEditor({
       },
       execute: (id) => shortcutAction(id),
     });
-  }, [eligible, shortcutAction]);
+  }, [canOpen, shortcutAction]);
 
   const applyBibliographyDocument = useStableCallback(
     async (id: string, expected: string, next: string) => {
@@ -1322,7 +1488,7 @@ export function InkEditor({
     },
   );
 
-  if (!eligible) return null;
+  if (!canOpen) return null;
 
   const formattingAvailable = !readOnly && !inkState.listing && !inkState.table;
   const headingNumbered = inkState.heading?.numbered ?? newHeadingNumbered;
@@ -2169,6 +2335,23 @@ export function InkEditor({
 
   const readerControls = (
     <>
+      {recovery && (
+        <RecoveryOffer
+          recovery={recovery}
+          currentSource={settings.source}
+          applicable={
+            recovery.source !== null &&
+            canApplyRecovery(recovery, settings.source, {
+              source: settings.source,
+              singleFile: settings.singleFileDocument !== false,
+            })
+          }
+          disabled={Boolean(settings.disabled || settings.projectIncomplete)}
+          onApply={applyRecovery}
+          onDiscard={discardRecovery}
+          onRetry={journalOffer?.recovery === recovery ? retryJournalImport : undefined}
+        />
+      )}
       {mathPicker === "symbols" && !readOnly && (
         <SymbolPicker
           picker
@@ -2224,16 +2407,43 @@ export function InkEditor({
     <LatexDocumentAuthoring value={authoringContext}>
       {Array.from(targets, ([index, target]) => {
         const image = session.figure(index);
-        return image
-          ? createPortal(renderFigure(image, session.graphicsPaths), target, String(index))
-          : null;
+        if (!image) return null;
+        return createPortal(
+          hasFigureWorkspace ? (
+            renderFigure(image, session.graphicsPaths)
+          ) : (
+            <div
+              className="scient-latex-figure-placeholder"
+              role="img"
+              aria-label={image.alt || image.path}
+            >
+              {image.alt || image.path}
+            </div>
+          ),
+          target,
+          String(index),
+        );
       })}
       {Array.from(artworkTargets, ([key, target]) => {
         const [idxStr, panelId] = key.split(":");
         const art = idxStr && panelId ? session.artwork(Number(idxStr), panelId) : null;
         if (!art) return null;
         if (art.kind === "image")
-          return createPortal(renderFigure(art, session.graphicsPaths), target, key);
+          return createPortal(
+            hasFigureWorkspace ? (
+              renderFigure(art, session.graphicsPaths)
+            ) : (
+              <div
+                className="scient-latex-figure-placeholder"
+                role="img"
+                aria-label={art.alt || art.path}
+              >
+                {art.alt || art.path}
+              </div>
+            ),
+            target,
+            key,
+          );
         return createPortal(
           <LatexTikzArtwork
             source={art.code}

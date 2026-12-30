@@ -32,6 +32,32 @@ import { parseLine } from "./inkParse";
 import type { FieldRange } from "./fields";
 
 const unsafe = /[\\{}^_$%&#~\r\n\t\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+function protectedBlockLabel(block: LatexVisualSourceBlock): string {
+  const { node, source } = block;
+  const attrs = node.attrs;
+  if (attrs?.kind === "title") return "Title block";
+  if (attrs?.kind === "table" || /\\begin\{(?:table|tabular|longtable)\b/u.test(source))
+    return "Table";
+  if (
+    attrs?.kind === "figure" ||
+    attrs?.kind === "figureLayout" ||
+    /\\begin\{figure\b/u.test(source)
+  )
+    return "Figure";
+  if (attrs?.kind === "slide" || attrs?.environment === "frame" || /\\begin\{frame\b/u.test(source))
+    return "Slide";
+  if (attrs?.kind === "algorithm" || /\\begin\{algorithm/u.test(source)) return "Algorithm";
+  if (
+    node.type === "latexDisplayMath" ||
+    /\\begin\{(?:equation|align|eqnarray|gather|multline|subequations)/u.test(source)
+  )
+    return "Equation";
+  if (typeof attrs?.environment === "string" && attrs.environment)
+    return `Source block (${attrs.environment})`;
+  const env = /\\begin\{([A-Za-z][A-Za-z0-9*]*)\}/u.exec(source);
+  if (env) return `Source block (${env[1]})`;
+  return "LaTeX source block";
+}
 function describe(block: LatexVisualSourceBlock, gap: string, context: InkContext) {
   const { node, source } = block;
   const fields: InkBlock["fields"][number][] = [];
@@ -694,12 +720,16 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
           display: node.type !== "paragraph",
           pageBreak: false,
         }
-      : {
-          tree: null,
-          fields: [],
-          display: false,
-          pageBreak: /^\s*\\(?:newpage|clearpage)\s*$/u.test(source),
-        };
+      : (() => {
+          const isPageBreak = /^\s*\\(?:newpage|clearpage)\s*$/u.test(source);
+          return {
+            tree: null,
+            fields: [],
+            display: false,
+            pageBreak: isPageBreak,
+            ...(isPageBreak ? {} : { protectedBlock: { label: protectedBlockLabel(block) } }),
+          };
+        })();
   for (const field of view.fields) Object.freeze(field);
   Object.freeze(view.fields);
   return {
@@ -2234,6 +2264,21 @@ export function createInkSession(
     },
     graphicsPaths: latexGraphicsPaths(preamble),
     hasFigures: blocks.some((b) => b.view.figure),
+    canOpen: !stale && !doc.generated,
+    blockForOffset(offset: number): number | null {
+      if (!blocks.length) return null;
+      let lo = 0,
+        hi = blocks.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >>> 1;
+        if (start(mid) <= offset) lo = mid;
+        else hi = mid - 1;
+      }
+      return lo;
+    },
+    offsetOfBlock(i: number): number {
+      return i >= 0 && i < blocks.length ? start(i) : first;
+    },
     eligible:
       supportedLayout &&
       !stale &&

@@ -3,7 +3,7 @@ import { randomUUID } from "~/lib/utils";
 import { getClientSettings, updateClientSettings } from "~/hooks/useSettings";
 import "../../index.css";
 import "./scient-latex.css";
-import { useState, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
 import {
@@ -25,6 +25,7 @@ import {
   flushVisualDraft,
   readPersistedVisualDraft,
 } from "./scientTeX/visualDrafts";
+import { parkUnappliedInput } from "./scientTeX/visualRecovery";
 import { compileScientTeX } from "./latexVisualDocument";
 import {
   CSS_PIXELS_PER_INCH,
@@ -775,49 +776,232 @@ it("opens eligible documents in Ink by default when no preference is stored", as
   }
 });
 
-it.each([
-  ["off", "Plain"],
-  [null, "Plain\r\n\r\n$\\unknown{x}$"],
-  ["on", "Plain\r\n\r\n$\\unknown{x}$"],
-  [
-    "on",
-    "Plain\r\n\r\n\\begin{figure}\\includegraphics{missing.png}\\caption{Figure}\\end{figure}",
-  ],
-] as const)(
-  "uses standard Visual without publishing an edit with preference %s for %s",
-  async (preference, body) => {
-    const previous = localStorage.getItem("scient.ink");
-    const container = document.createElement("div");
-    container.style.cssText = "height:520px;width:820px";
-    document.body.append(container);
-    if (preference === null) localStorage.removeItem("scient.ink");
-    else localStorage.setItem("scient.ink", preference);
-    try {
-      const f = rangeFixture(body);
-      await using screen = await render(
-        <LatexVisualEditor
-          draftKey={randomUUID()}
-          fileRevision="r"
-          disabled={false}
-          source={f.initial}
-          sourceSnapshot={f.read().editorSnapshot}
-          readLiveProject={f.read}
-          onEditingChange={() => {}}
-          onOpenSource={() => {}}
-          onEdit={f.write}
-        />,
-        { container, router: false },
+it("renders unsupported blocks as in-place protected cards in Ink, handles read-only mode, external edits, navigation and recovery without falling back to standard Visual", async () => {
+  const previous = localStorage.getItem("scient.ink");
+  localStorage.removeItem("scient.ink");
+  const key = randomUUID();
+  const container = document.createElement("div");
+  container.style.cssText = "height:620px;width:900px";
+  document.body.append(container);
+  try {
+    // 1. Unsupported syntax ($\unknown{x}$), locked table cell, and workspace-less figure all open in Ink
+    const body =
+      "Plain paragraph\r\n\r\n$\\unknown{x}$\r\n\r\n\\begin{figure}\\includegraphics{missing.png}\\caption{Figure}\\end{figure}";
+    const f = rangeFixture(body);
+    const revealedOffsets: number[] = [];
+    let setExternal: ((next: string) => void) | null = null;
+    let setDisabledState: ((v: boolean) => void) | null = null;
+    let setNavTarget: ((offset: number) => void) | null = null;
+    function Harness() {
+      const [current, setCurrent] = useState(f.read());
+      const [disabled, setDisabled] = useState(false);
+      const [nav, setNav] = useState<{
+        requestId: number;
+        snapshotId: string;
+        source: string;
+        from: number;
+        to: number;
+      } | null>(null);
+      useEffect(() => {
+        setDisabledState = setDisabled;
+        setNavTarget = (offset: number) =>
+          setNav({
+            requestId: Date.now(),
+            snapshotId: current.editorSnapshot.id,
+            source: current.document.source,
+            from: offset,
+            to: offset + 1,
+          });
+        setExternal = (nextSource: string) => {
+          const files = new Map([
+            [
+              "paper.tex",
+              {
+                contents: nextSource,
+                revision: "r2",
+                owner: { documentId: "paper.tex", editVersion: 99 },
+                truncated: false,
+              },
+            ],
+          ]);
+          const { document: doc, context } = assembleLatexProject("paper.tex", files, {
+            absent: { has: (p) => !files.has(p) },
+          });
+          setCurrent({
+            document: doc,
+            files,
+            editorSnapshot: createLatexEditorSourceSnapshot(
+              doc.source,
+              nextSource,
+              context.setupSource,
+            ),
+          });
+        };
+      }, [current]);
+      return (
+        <div style={{ height: 580 }}>
+          <LatexVisualEditor
+            draftKey={key}
+            fileRevision="r"
+            disabled={disabled}
+            source={current.document.source}
+            sourceSnapshot={current.editorSnapshot}
+            sourceNavigationTarget={nav}
+            readLiveProject={f.read}
+            onEditingChange={() => {}}
+            onOpenSource={() => {}}
+            onOpenSourceAt={(offset) => revealedOffsets.push(offset)}
+            onEdit={(request) => {
+              const outcome = f.write(request);
+              setCurrent(f.read());
+              return outcome;
+            }}
+          />
+        </div>
       );
-      await expect
-        .poll(() => screen.container.querySelector(".ProseMirror")?.textContent, { timeout: 20000 })
-        .toContain("Plain");
-      expect(screen.container.querySelector("[data-scient-ink]")).toBeNull();
-      expect(f.writes).toEqual([]);
-      expect(f.read().document.source).toBe(f.initial);
-    } finally {
-      if (previous === null) localStorage.removeItem("scient.ink");
-      else localStorage.setItem("scient.ink", previous);
-      container.remove();
     }
-  },
-);
+    await using screen = await render(<Harness />, { container, router: false });
+    const root = screen.container;
+    await expect
+      .poll(() => root.querySelector("[data-scient-ink]"), { timeout: 20000 })
+      .toBeTruthy();
+    expect(root.querySelector(".ProseMirror")).toBeNull();
+
+    // Protected card renders with an "Open protected content in Source" button that reveals the offset
+    const openProtectedBtn = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find(
+      (btn) => btn.textContent?.includes("Open protected content in Source"),
+    );
+    expect(openProtectedBtn).toBeTruthy();
+    openProtectedBtn!.click();
+    expect(revealedOffsets.length).toBe(1);
+    expect(f.read().document.source.slice(revealedOffsets[0]!)).toContain("$\\unknown{x}$");
+
+    // Editable sibling paragraph still edits and undoes cleanly
+    const input = root.querySelector<HTMLTextAreaElement>("[data-scient-ink] textarea")!;
+    input.focus();
+    expect(input.value).toBe("Plain paragraph");
+    await userEvent.keyboard("{End}!");
+    expect(f.read().document.source).toContain("Plain paragraph!");
+    await userEvent.keyboard("{Control>}z{/Control}");
+    expect(f.read().document.source).toBe(f.initial);
+
+    // 2. Read-only mode stays in Ink without falling back and blocks edits
+    setDisabledState!(true);
+    await expect.poll(() => input.readOnly).toBe(true);
+    expect(root.querySelector("[data-scient-ink]")).toBeTruthy();
+    expect(root.querySelector(".ProseMirror")).toBeNull();
+    setDisabledState!(false);
+    await expect.poll(() => input.readOnly).toBe(false);
+
+    // 3. External structural Source edit rebinds Ink in place without falling back
+    const updatedSource =
+      "\\documentclass{article}\r\n\\begin{document}\r\n\\section{Added Externally}\r\n\r\nUpdated body.\r\n\\end{document}";
+    setExternal!(updatedSource);
+    await expect
+      .poll(() => root.querySelector('[role="heading"][aria-level="1"]')?.textContent)
+      .toContain("Added Externally");
+    expect(root.querySelector("[data-scient-ink]")).toBeTruthy();
+    expect(root.querySelector(".ProseMirror")).toBeNull();
+
+    // 4. Source-to-Visual navigation focuses the target block inside Ink
+    const bodyOffset = updatedSource.indexOf("Updated body.");
+    setNavTarget!(bodyOffset);
+    await expect
+      .poll(() => root.querySelector<HTMLTextAreaElement>("[data-scient-ink] textarea")?.value)
+      .toBe("Updated body.");
+    expect(root.querySelector(".ProseMirror")).toBeNull();
+  } finally {
+    clearVisualDraft(key);
+    if (previous === null) localStorage.removeItem("scient.ink");
+    else localStorage.setItem("scient.ink", previous);
+    container.remove();
+  }
+});
+
+it("displays recovery offers directly inside Ink without falling back to standard Visual", async () => {
+  const previous = localStorage.getItem("scient.ink");
+  localStorage.removeItem("scient.ink");
+  const key = randomUUID();
+  const container = document.createElement("div");
+  container.style.cssText = "height:520px;width:820px";
+  document.body.append(container);
+  parkUnappliedInput(key, "Unsaved paragraph text", randomUUID(), null);
+  try {
+    const f = rangeFixture("Clean paragraph");
+    await using screen = await render(
+      <LatexVisualEditor
+        draftKey={key}
+        fileRevision="r"
+        disabled={false}
+        source={f.initial}
+        sourceSnapshot={f.read().editorSnapshot}
+        readLiveProject={f.read}
+        onEditingChange={() => {}}
+        onOpenSource={() => {}}
+        onEdit={f.write}
+      />,
+      { container, router: false },
+    );
+    const root = screen.container;
+    await expect
+      .poll(() => root.querySelector("[data-scient-ink]"), { timeout: 20000 })
+      .toBeTruthy();
+    expect(root.querySelector(".ProseMirror")).toBeNull();
+    // Recovery bar is shown inside Ink and Discard clears it
+    await expect
+      .poll(() =>
+        Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find((btn) =>
+          btn.textContent?.includes("Discard"),
+        ),
+      )
+      .toBeTruthy();
+    const discardBtn = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find((btn) =>
+      btn.textContent?.includes("Discard"),
+    )!;
+    discardBtn.click();
+    await expect.poll(() => readStoredRecovery(key)).toBeNull();
+    expect(root.querySelector("[data-scient-ink]")).toBeTruthy();
+  } finally {
+    const remaining = readStoredRecovery(key);
+    if (remaining) removeRecovery(key, remaining);
+    clearVisualDraft(key);
+    if (previous === null) localStorage.removeItem("scient.ink");
+    else localStorage.setItem("scient.ink", previous);
+    container.remove();
+  }
+});
+
+it("uses standard Visual without publishing an edit when scient.ink is explicitly off", async () => {
+  const previous = localStorage.getItem("scient.ink");
+  const container = document.createElement("div");
+  container.style.cssText = "height:520px;width:820px";
+  document.body.append(container);
+  localStorage.setItem("scient.ink", "off");
+  try {
+    const f = rangeFixture("Plain");
+    await using screen = await render(
+      <LatexVisualEditor
+        draftKey={randomUUID()}
+        fileRevision="r"
+        disabled={false}
+        source={f.initial}
+        sourceSnapshot={f.read().editorSnapshot}
+        readLiveProject={f.read}
+        onEditingChange={() => {}}
+        onOpenSource={() => {}}
+        onEdit={f.write}
+      />,
+      { container, router: false },
+    );
+    await expect
+      .poll(() => screen.container.querySelector(".ProseMirror")?.textContent, { timeout: 20000 })
+      .toContain("Plain");
+    expect(screen.container.querySelector("[data-scient-ink]")).toBeNull();
+    expect(f.writes).toEqual([]);
+    expect(f.read().document.source).toBe(f.initial);
+  } finally {
+    if (previous === null) localStorage.removeItem("scient.ink");
+    else localStorage.setItem("scient.ink", previous);
+    container.remove();
+  }
+});

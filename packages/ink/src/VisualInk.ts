@@ -85,8 +85,11 @@ export interface InkControls {
   readonly scrollContainer?: HTMLElement | null;
   /** Page geometry matching the host paper presentation. */
   readonly pageMetrics?: InkPageMetrics;
+  /** Disable mutations while preserving viewing, selection, copy and navigation. */
+  readonly readOnly?: boolean;
   readonly onPageChange?: (page: number, pageCount: number) => void;
   readonly onLayoutChange?: (totalHeight: number) => void;
+  readonly onBlockFocus?: (blockIndex: number) => void;
   readonly writing: string;
   readonly formula: string;
   readonly protectedContent: string;
@@ -148,6 +151,8 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
   input.wrap = "off";
   input.spellcheck = false;
   input.autocapitalize = "off";
+  let isReadOnly = Boolean(controls.readOnly);
+  input.readOnly = isReadOnly;
   input.setAttribute("aria-label", controls.writing);
   const caretStyle =
     "position:absolute;opacity:0;width:2px;resize:none;padding:0;border:0;z-index:1;overflow:hidden";
@@ -213,7 +218,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
   }
 
   function apply(action: InkAction): boolean {
-    if (!active || detached || refused || composing) return false;
+    if (isReadOnly || !active || detached || refused || composing) return false;
     const point = { ...active, caret: input.selectionStart };
     input.focus({ preventScroll: true });
     const ok = Boolean(paper.transform?.(version, point, input.selectionEnd, action));
@@ -223,7 +228,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
   }
 
   function runCommand(cmd: InkCommand): boolean {
-    if (detached || refused || composing) return false;
+    if (isReadOnly || detached || refused || composing) return false;
     if (!active) move(1);
     if (!active) return false;
     const point = { ...active, caret: input.selectionStart };
@@ -674,6 +679,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     tools();
     if (hadSelection) painted.forEach((_, i) => repaint(i));
     if (previous && previous.block !== p.block) repaint(previous.block);
+    if (previous?.block !== p.block) controls.onBlockFocus?.(p.block);
     repaint(p.block);
   }
   function hit(i: number, s?: Stop, extend = false) {
@@ -807,7 +813,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
           canvas.style.cursor = "text";
           describeCanvas(canvas, i, plan);
           paint(i, plan, canvas);
-        } else if (paper.block(i).tree) {
+        } else if (paper.block(i).tree || paper.block(i).protectedBlock) {
           element = semanticRow(paper.block(i), width, controls.protectedContent, size);
           element.onclick = (e) => {
             if (e.target instanceof HTMLButtonElement && !detached && !composing && !refused)
@@ -1127,7 +1133,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
               ? selection.from
               : selection.to,
         );
-      } else if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
+      } else if (!isReadOnly && (e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
         e.preventDefault();
         choose(selection.anchor);
         paper.history(key === "y" || e.shiftKey);
@@ -1139,8 +1145,9 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       toolbar.querySelector("button")!.focus();
       return;
     }
-    const action =
-      key === "enter"
+    const action = isReadOnly
+      ? null
+      : key === "enter"
         ? "split"
         : key === "backspace"
           ? "joinPrevious"
@@ -1156,7 +1163,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       apply(action);
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
+    if (!isReadOnly && (e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
       e.preventDefault();
       paper.history(key === "y" || e.shiftKey);
     } else if (key === "tab") {
@@ -1204,7 +1211,13 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     notice.textContent = controls.hold(input.value) ? controls.refused : controls.unstored;
   }
   function commit() {
-    if (detached || !active || composing) return;
+    if (isReadOnly || detached || !active || composing) {
+      if (isReadOnly && active) {
+        const orig = paper.block(active.block).fields[active.field]?.text ?? "";
+        if (input.value !== orig) input.value = orig;
+      }
+      return;
+    }
     if (refused) {
       hold();
       return;
@@ -1242,7 +1255,12 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       "position:sticky;left:0;top:60px;width:90%;height:80px;z-index:2;background:white;color:#142233";
   }
   input.onbeforeinput = (e) => {
+    if (isReadOnly && !e.inputType.startsWith("history")) {
+      e.preventDefault();
+      return;
+    }
     if (
+      !isReadOnly &&
       !composing &&
       !refused &&
       (e.inputType === "historyUndo" || e.inputType === "historyRedo")
@@ -1474,7 +1492,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       };
     }
     const actList =
-      active && !refused && !composing && !selection && paper.actions
+      !isReadOnly && active && !refused && !composing && !selection && paper.actions
         ? paper.actions({ ...active, caret: selStart })
         : [];
     stateCache = {
@@ -1520,8 +1538,8 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       table: tableInfo,
       styles: field?.styles ?? [],
       actions: actList,
-      canUndo: Boolean(paper.canUndo),
-      canRedo: Boolean(paper.canRedo),
+      canUndo: !isReadOnly && Boolean(paper.canUndo),
+      canRedo: !isReadOnly && Boolean(paper.canRedo),
       pageCount: totalPages,
       outline: outlineCache,
       state: composing ? "composing" : refused ? "unconverted" : "clean",
@@ -1546,8 +1564,20 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     },
     apply,
     command: runCommand,
+    setReadOnly(next: boolean) {
+      if (isReadOnly === next) return;
+      isReadOnly = next;
+      input.readOnly = next;
+      emitState();
+    },
+    scrollTop: () => scroll.scrollTop,
+    setScrollTop(top: number) {
+      if (detached) return;
+      scroll.scrollTop = top;
+      render();
+    },
     history(redo: boolean) {
-      if (detached || composing || refused) return false;
+      if (isReadOnly || detached || composing || refused) return false;
       const ok = paper.history(redo);
       emitState();
       return ok;
@@ -1585,7 +1615,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       return currentSearchState();
     },
     replaceFind(replacement: string, all = false) {
-      if (detached || composing || refused || !searchMatches.length) return false;
+      if (isReadOnly || detached || composing || refused || !searchMatches.length) return false;
       const targets = all ? searchMatches.slice().reverse() : [searchMatches[searchActiveIndex]!];
       let replaced = false;
       for (const target of targets) {

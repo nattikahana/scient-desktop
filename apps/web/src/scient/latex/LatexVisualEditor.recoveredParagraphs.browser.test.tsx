@@ -79,6 +79,12 @@ function Harness({ initial }: { initial: string }) {
 
 async function open(stack: AsyncDisposableStack, source: string) {
   published = [];
+  const previousInk = localStorage.getItem("scient.ink");
+  localStorage.setItem("scient.ink", "off");
+  stack.defer(() => {
+    if (previousInk === null) localStorage.removeItem("scient.ink");
+    else localStorage.setItem("scient.ink", previousInk);
+  });
   const container = document.createElement("div");
   Object.assign(container.style, { width: "1000px", height: "800px" });
   document.body.append(container);

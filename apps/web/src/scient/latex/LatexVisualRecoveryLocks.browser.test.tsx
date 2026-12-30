@@ -193,6 +193,7 @@ it.each(["available", "full"])(
     await using stack = new AsyncDisposableStack();
     stack.defer(stubLatexReadingFonts());
     localStorage.clear();
+    localStorage.setItem("scient.ink", "off");
     clearVisualDraft(KEY);
     stack.defer(() => {
       clearVisualDraft(KEY);
@@ -237,6 +238,7 @@ it.each(["available", "full"])(
 async function openRetained(stack: AsyncDisposableStack, earlierSave = false) {
   stack.defer(stubLatexReadingFonts());
   localStorage.clear();
+  localStorage.setItem("scient.ink", "off");
   clearVisualDraft(KEY);
   stack.defer(async () => {
     const left = await indexedDbDocumentInputs.read(JOURNAL);
@@ -379,6 +381,7 @@ it("acts on a retained journal once, however often its actions are pressed", asy
 async function closeWhileTyping(stack: AsyncDisposableStack, beforeAccepted: Promise<void>) {
   stack.defer(stubLatexReadingFonts());
   localStorage.clear();
+  localStorage.setItem("scient.ink", "off");
   clearVisualDraft(KEY);
   stack.defer(() => {
     clearVisualDraft(KEY);

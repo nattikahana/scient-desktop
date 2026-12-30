@@ -304,8 +304,15 @@ export interface ScientTeXWorkspace {
 
 // Ink addresses are local display positions. Adjacent fields have a one-unit gap.
 export type InkNode =
-  | { kind: "run"; text: string; from: number; to: number; math: boolean }
-  | { kind: "symbol"; text: string; from: number; to: number }
+  | {
+      kind: "run";
+      style?: "bold" | "italic" | "underline" | "code";
+      text: string;
+      from: number;
+      to: number;
+      math: boolean;
+    }
+  | { kind: "symbol"; reference?: boolean; text: string; from: number; to: number }
   | { kind: "row"; items: InkNode[] }
   | { kind: "grid"; env: "round" | "square" | "aligned" | "plain" | "table"; rows: InkNode[][] }
   | { kind: "frac"; top: InkNode; bottom: InkNode }
@@ -322,6 +329,14 @@ export type InkAction =
   | "addColumn"
   | "deleteRow"
   | "deleteColumn"
+  | "bold"
+  | "italic"
+  | "underline"
+  | "alignLeft"
+  | "alignCenter"
+  | "alignRight"
+  | "power"
+  | "subscript"
   | "mergeRight"
   | "unmerge";
 export interface InkCell {
@@ -332,6 +347,10 @@ export interface InkCell {
   readonly locked: boolean;
 }
 export interface InkBlock {
+  readonly heading?: { level: number; number: string };
+  readonly list?: "ordered" | "bullet";
+  readonly rich?: boolean;
+  readonly figure?: boolean;
   readonly table?: {
     readonly cells: InkCell[][];
     readonly caption?: InkNode;
@@ -356,13 +375,18 @@ export interface InkPoint {
   readonly caret: number;
 }
 export interface InkDocument {
+  readonly page?: { width: number; height: number; size: number };
   readonly length: number;
   readonly revision: number;
   block(index: number): InkBlock;
   replace(revision: number, point: InkPoint, text: string): boolean;
+  selection?(version: number, from: InkPoint, to: InkPoint): string | null;
+  replaceSelection?(version: number, from: InkPoint, to: InkPoint, value: string): boolean;
   actions?(point: InkPoint): readonly InkAction[];
   transform?(revision: number, point: InkPoint, end: number, action: InkAction): boolean;
   history(redo: boolean): boolean;
-  subscribe(listener: (point: InkPoint, changedAt?: number) => void): () => void;
+  subscribe(
+    listener: (point: InkPoint, changedAt?: number, changedCount?: number) => void,
+  ): () => void;
   reveal(block: number): void;
 }

@@ -9,6 +9,8 @@ import { createLatexEditorSourceSnapshot, invertLatexSourcePatches } from "../la
 import { compileScientTeX } from "../latexVisualDocument";
 import { expect, it } from "vite-plus/test";
 import { rangeFixture } from "../scientTeXRangeFixture";
+import type { MarkdownPersistenceLease } from "../../markdownEditor/persistence/markdownPersistenceRegistry";
+import { SourceSessionHistory } from "../sourceSessionHistory";
 import { createInkSession } from "./inkDocument";
 
 function open(body: string) {
@@ -286,4 +288,153 @@ it("types into an empty paragraph created at the end and undoes it exactly", () 
   expect(f.current().source).toBe(f.initial.replace("Body", "Body\r\n\r\nX"));
   expect(p.history(false) && p.history(false)).toBe(true);
   expect(f.current().source).toBe(f.initial);
+});
+
+it("projects headings, references, styles, lists and figure captions without handing their syntax to Ink", () => {
+  const f = open(
+    "\\section[Short]{Title}\\label{sec:a}\r\n\r\nSee \\ref{sec:a} and \\textbf{bold}.\r\n\r\n\\begin{enumerate}\r\n\\item A\r\n\\item B $x$\r\n\\end{enumerate}\r\n\r\n\\begin{figure}\\includegraphics{secret-path.png}\\caption{Caption}\\end{figure}",
+  );
+  const p = f.paper;
+  expect(p.block(0).heading?.number).toBe("1");
+  expect(p.block(1).rich).toBe(true);
+  expect(p.block(2).list).toBe("ordered");
+  expect(p.block(3).figure).toBe(true);
+  expect(f.eligible).toBe(true);
+  expect(JSON.stringify(Array.from({ length: p.length }, (_, i) => p.block(i)))).not.toMatch(
+    /sec:a|textbf|secret-path|enumerate|Short/u,
+  );
+  for (const [i, word] of ["Title", "bold", "A", "Caption"].entries()) {
+    const field = p.block(i).fields.findIndex((v) => v.text === word);
+    expect(p.replace(i, { block: i, field, caret: 1 }, "Q" + word)).toBe(true);
+  }
+  expect(f.current().source).toBe(
+    f.initial
+      .replace("Title", "QTitle")
+      .replace("bold", "Qbold")
+      .replace("item A", "item QA")
+      .replace("Caption", "QCaption"),
+  );
+  for (let i = 0; i < 4; i++) expect(p.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+});
+it.each(["bold", "underline", "italic", "power", "subscript"] as const)(
+  "formats the selected run using %s and restores it exactly",
+  (action) => {
+    const f = open("Use value here");
+    expect(f.paper.transform!(0, { block: 0, field: 0, caret: 4 }, 9, action)).toBe(true);
+    expect(f.paper.block(0).fields.map((v) => v.text)).toContain("value");
+    expect(f.paper.history(false)).toBe(true);
+    expect(f.current().source).toBe(f.initial);
+  },
+);
+it("uses the table author to change alignment without touching the body", () => {
+  const f = open("\\begin{tabular}{ll}A&B\\\\C&D\\\\\\end{tabular}");
+  expect(f.paper.transform!(0, { block: 0, field: 0, caret: 0 }, 0, "alignRight")).toBe(true);
+  expect(f.current().source).toBe(f.initial.replace("{ll}", "{rl}"));
+});
+it("declines an unsupported document as a whole", () => {
+  expect(open("Good\r\n\r\n$\\unknown{z}$").eligible).toBe(false);
+  expect(
+    open("Good\r\n\r\n\\begin{tabular}{ll}A&\\makecell{one\\\\two}\\\\\\end{tabular}").eligible,
+  ).toBe(false);
+});
+
+it("rejects stale, nonliteral and comment-crossing clipboard edits and preserves following addresses", () => {
+  const f = open("Start\r\n\r\nEnd\r\n\r\n% untouched\r\n\r\nTail");
+  const a = { block: 0, field: 0, caret: 1 },
+    b = { ...a, block: 1 },
+    c = { ...a, block: 2 },
+    p = f.paper;
+  expect(p.selection!(0, a, c)).toBeNull();
+  expect(p.replaceSelection!(0, a, b, "X\\input{file}")).toBe(false);
+  expect(p.replaceSelection!(0, a, b, "a\nb\nc\nd")).toBe(true);
+  expect(p.replaceSelection!(0, a, b, "stale")).toBe(false);
+  expect(p.replace(1, { ...a, block: 4 }, "Tails")).toBe(true);
+  expect(f.current().source).toBe(
+    f.initial
+      .replace("Start\r\n\r\nEnd", "Sa\r\n\r\nb\r\n\r\nc\r\n\r\ndnd")
+      .replace("Tail", "Tails"),
+  );
+  expect(p.history(false) && p.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+});
+
+it.each([
+  ["Second", 0],
+  ["$\\frac{1}{Second}$", 1],
+  ["\\section{Second}", 0],
+  ["\\begin{tabular}{ll}A&Second\\\\\\end{tabular}", 1],
+] as const)(
+  "resumes shared history for the same owner and consumes a Source edit once in %s",
+  (body, field) => {
+    const f = rangeFixture("First\r\n\r\n" + body);
+    const identity = { documentId: "paper.tex", path: "paper.tex", editVersion: 0 };
+    const lease = {
+      documentId: identity.documentId,
+      target: { relativePath: identity.path },
+      getSnapshot: () => ({ draftSource: f.read().document.source, editVersion: f.writes.length }),
+      getPendingInput: () => null,
+    } as unknown as MarkdownPersistenceLease;
+    const history = new SourceSessionHistory(lease);
+    const create = (editVersion: number) =>
+      createInkSession(compileScientTeX(f.read().document.source), f.read().editorSnapshot, {
+        read: f.read,
+        write: f.write,
+        reveal: () => {},
+        history,
+        identity: { ...identity, editVersion },
+      });
+    const one = create(0);
+    history.registerHistory(one.paper.history);
+    expect(one.paper.replace(0, { block: 0, field: 0, caret: 6 }, "First!")).toBe(true);
+    const prior = { ...identity, editVersion: 1 };
+    one.retain(prior);
+    history.registerHistory(null);
+    expect(create(2).paper.history(false)).toBe(false);
+    const two = create(1);
+    history.registerHistory(two.paper.history);
+    expect(history.replay(false)).toBe(true);
+    expect(two.current().source).toBe(f.initial);
+    expect(history.replay(true)).toBe(true);
+    const old = lease.getSnapshot();
+    const source = create(3);
+    expect(source.paper.replace(0, { block: 1, field, caret: 7 }, "Second?")).toBe(true);
+    history.accepted(lease, old, f.read().document.source);
+    expect(
+      two.adopt(
+        f.read().editorSnapshot,
+        { ...identity, editVersion: 3 },
+        { ...identity, editVersion: 4 },
+      ),
+    ).toBe(true);
+    expect(history.replay(false)).toBe(true);
+    expect(two.current().source).toBe(f.initial.replace("First", "First!"));
+    expect(history.replay(false)).toBe(true);
+    expect(two.current().source).toBe(f.initial);
+  },
+);
+
+it("passes custom geometry and size through display values and declines multi-column layouts", () => {
+  const setup = (options: string) => {
+    const source =
+      "\\documentclass[" +
+      options +
+      "]{article}\r\n\\usepackage[margin=1in]{geometry}\r\n\\begin{document}\r\nBody\r\n\\end{document}";
+    return createInkSession(
+      compileScientTeX(source),
+      createLatexEditorSourceSnapshot(source, source, source),
+      {
+        reveal() {},
+        write() {
+          throw new Error("unexpected write");
+        },
+      },
+    );
+  };
+  const custom = setup("12pt,a4paper");
+  expect(custom.eligible).toBe(true);
+  expect(custom.paper.page?.size).toBe(25);
+  expect(custom.paper.page?.width).toBeGreaterThan(590);
+  expect(custom.paper.page?.height).toBeGreaterThan(900);
+  expect(setup("12pt,twocolumn").eligible).toBe(false);
 });

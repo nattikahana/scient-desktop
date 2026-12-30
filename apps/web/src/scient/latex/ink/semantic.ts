@@ -4,20 +4,45 @@ import type { InkBlock, InkNode } from "../scientTeX/view";
 // index addresses a display run even inside a fraction in a merged cell.
 export function nativeLayout(b: InkBlock) {
   return (
-    !!b.table || b.fields.some((f) => /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u.test(f.text))
+    !!b.table ||
+    !!b.list ||
+    !!b.heading ||
+    !!b.rich ||
+    !!b.figure ||
+    b.fields.some((f) => /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u.test(f.text))
   );
 }
-export function semanticRow(b: InkBlock, width: number, protectedContent: string) {
+export function semanticRow(b: InkBlock, width: number, protectedContent: string, size = 21) {
   const el = document.createElement("div");
   el.dir = "auto";
   el.style.cssText =
     "font:21px/1.45 'Cambria Math','Times New Roman',serif;white-space:pre-wrap;overflow-wrap:anywhere;padding:4px 5px;box-sizing:border-box;cursor:text;width:" +
     width +
     "px";
-  if (b.display) el.style.textAlign = "center";
+  el.style.fontSize = size + "px";
+  if (b.heading) {
+    el.setAttribute("role", "heading");
+    el.setAttribute("aria-level", String(b.heading.level));
+    el.style.fontSize = Math.max(22, 33 - b.heading.level * 3) + "px";
+    el.style.fontWeight = "bold";
+    if (b.heading.number) el.append(b.heading.number + "  ");
+  } else if (b.display && !b.list) el.style.textAlign = "center";
+  if (b.figure) {
+    const frame = document.createElement("div");
+    frame.dataset.inkFigure = "";
+    frame.style.cssText =
+      "height:240px;display:flex;align-items:center;justify-content:center;overflow:hidden";
+    el.append(frame);
+  }
   const indices = new Map(b.fields.map((f, i) => [f.from, i]));
   const math = (tag: string) => document.createElementNS("http://www.w3.org/1998/Math/MathML", tag);
   function draw(n: InkNode, inMath = false): Element {
+    if (n.kind === "symbol" && n.reference) {
+      const link = document.createElement("span");
+      link.style.color = "#185fb0";
+      link.textContent = n.text;
+      return link;
+    }
     if (!inMath && n.kind !== "row" && !(n.kind === "run" && !n.math)) {
       const m = math("math");
       m.setAttribute("dir", "ltr");
@@ -27,7 +52,11 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     if (n.kind === "symbol" || n.kind === "run") {
       const r = inMath
         ? math(n.kind === "symbol" ? "mo" : /^\d+$/u.test(n.text) ? "mn" : "mi")
-        : document.createElement("span");
+        : document.createElement(
+            n.kind === "run" && n.style
+              ? ({ bold: "strong", italic: "em", underline: "u", code: "code" } as const)[n.style]
+              : "span",
+          );
       const index = indices.get(n.from);
       r.textContent = n.text || "\u200b";
       if (index !== undefined) r.setAttribute("data-ink-field", String(index));
@@ -104,6 +133,17 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
       }
     }
     el.append(table);
+  } else if (b.list && b.tree?.kind === "row") {
+    const list = document.createElement(b.list === "ordered" ? "ol" : "ul");
+    list.style.cssText =
+      "margin:0;padding-inline-start:2em;list-style-type:" +
+      (b.list === "ordered" ? "decimal" : "disc");
+    for (const item of b.tree.items) {
+      const li = document.createElement("li");
+      li.append(draw(item));
+      list.append(li);
+    }
+    el.append(list);
   } else if (b.tree) el.append(draw(b.tree));
   return el;
 }

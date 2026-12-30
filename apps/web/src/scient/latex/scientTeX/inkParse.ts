@@ -10,6 +10,16 @@ const environments = ["matrix", "pmatrix", "bmatrix", "aligned", "align", "align
 
 // Only control words with a single glyph. Keep aliases separate in the source.
 const symbols: Readonly<Record<string, string>> = {
+  sin: "sin",
+  cos: "cos",
+  tan: "tan",
+  log: "log",
+  ln: "ln",
+  exp: "exp",
+  lim: "lim",
+  max: "max",
+  min: "min",
+  det: "det",
   alpha: "α",
   beta: "β",
   gamma: "γ",

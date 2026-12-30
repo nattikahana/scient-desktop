@@ -181,3 +181,44 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
     container.remove();
   }
 });
+
+it.each([
+  "Plain\r\n\r\n$\\unknown{x}$",
+  "Plain\r\n\r\n\\begin{figure}\\includegraphics{missing.png}\\caption{Figure}\\end{figure}",
+])(
+  "switches an ineligible document to standard Visual without publishing an edit for %s",
+  async (body) => {
+    const previous = localStorage.getItem("scient.ink");
+    const container = document.createElement("div");
+    container.style.cssText = "height:520px;width:820px";
+    document.body.append(container);
+    localStorage.setItem("scient.ink", "on");
+    try {
+      const f = rangeFixture(body);
+      await using screen = await render(
+        <LatexVisualEditor
+          draftKey={randomUUID()}
+          fileRevision="r"
+          disabled={false}
+          source={f.initial}
+          sourceSnapshot={f.read().editorSnapshot}
+          readLiveProject={f.read}
+          onEditingChange={() => {}}
+          onOpenSource={() => {}}
+          onEdit={f.write}
+        />,
+        { container, router: false },
+      );
+      await expect
+        .poll(() => screen.container.querySelector(".ProseMirror")?.textContent, { timeout: 20000 })
+        .toContain("Plain");
+      expect(screen.container.querySelector("[data-scient-ink]")).toBeNull();
+      expect(f.writes).toEqual([]);
+      expect(f.read().document.source).toBe(f.initial);
+    } finally {
+      if (previous === null) localStorage.removeItem("scient.ink");
+      else localStorage.setItem("scient.ink", previous);
+      container.remove();
+    }
+  },
+);

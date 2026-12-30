@@ -29,6 +29,14 @@ function mounted(text: string, reads?: Set<number>) {
     refused: "Refused",
     unstored: "Unstored",
     labels: {
+      bold: "Bold",
+      italic: "Italic",
+      underline: "Underline",
+      alignLeft: "Left",
+      alignRight: "Right",
+      alignCenter: "Center",
+      power: "Power",
+      subscript: "Subscript",
       fraction: "Fraction",
       root: "Root",
       split: "Split",
@@ -178,4 +186,60 @@ it("reuses a returning page and invalidates the detached copy on history changes
   expect(f.history(false)).toBe(true);
   jump(0);
   expect(canvas()?.getAttribute("aria-label")).toBe("Line 0.");
+});
+
+it("extends a selection across paragraphs and replaces it through the native clipboard input", async () => {
+  using f = mounted("Alpha\r\n\r\nBeta\r\n\r\nGamma");
+  f.input.focus();
+  f.input.setSelectionRange(2, 2);
+  await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+  expect(f.input.value.slice(f.input.selectionStart, f.input.selectionEnd)).toBe("pha\n\nBe");
+  f.input.setRangeText("One\n\nTwo", 0, f.input.value.length, "end");
+  f.input.dispatchEvent(new InputEvent("input", { inputType: "insertFromPaste" }));
+  expect(f.source()).toBe(f.initial.replace("Alpha\r\n\r\nBeta", "AlOne\r\n\r\nTwota"));
+  expect(f.input.value).toBe("Twota");
+  expect(f.input.selectionStart).toBe(3);
+  expect(f.host.querySelector('[data-block="0"]')?.getAttribute("aria-label")).toBe("AlOne");
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(f.source()).toBe(f.initial);
+  await userEvent.keyboard("{Control>}a{/Control}");
+  expect(f.input.value).toBe("Alpha\n\nBeta\n\nGamma");
+  await userEvent.keyboard("X");
+  expect(f.source()).toBe(f.initial.replace("Alpha\r\n\r\nBeta\r\n\r\nGamma", "X"));
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(f.source()).toBe(f.initial);
+  expect(f.host.querySelectorAll("canvas")).toHaveLength(3);
+});
+it("renders semantic headings, list items, references and inline emphasis", () => {
+  using f = mounted(
+    "\\section{Title}\\label{sec:a}\r\n\r\nSee \\ref{sec:a} and \\textbf{bold}.\r\n\r\n\\begin{itemize}\r\n\\item A\r\n\\item B\r\n\\end{itemize}",
+  );
+  expect(f.host.querySelector('[role="heading"]')?.textContent).toContain("Title");
+  expect(f.host.querySelector('[data-block="1"]')?.textContent).toBe("See 1 and bold.");
+  expect(f.host.querySelector("strong")?.textContent).toBe("bold");
+  expect(f.host.querySelectorAll("ul li")).toHaveLength(2);
+});
+
+it("places the caret before the old suffix when pasting lines into one paragraph", async () => {
+  using f = mounted("Alpha");
+  f.input.focus();
+  f.input.setRangeText("One\nTwo", 2, 3, "end");
+  f.input.dispatchEvent(new InputEvent("input", { inputType: "insertFromPaste" }));
+  expect(f.source()).toBe(f.initial.replace("Alpha", "AlOne\r\n\r\nTwoha"));
+  expect(f.input.value).toBe("Twoha");
+  expect(f.input.selectionStart).toBe(3);
+  await userEvent.keyboard("X");
+  expect(f.source()).toBe(f.initial.replace("Alpha", "AlOne\r\n\r\nTwoXha"));
+});
+it("highlights native bidirectional selections across paragraphs and clears highlights on collapse", async () => {
+  using f = mounted("\u05d0\u05d1\u05d2\u05d3\r\n\r\n\u05d4\u05d5\u05d6");
+  f.input.focus();
+  f.input.setSelectionRange(2, 2);
+  await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+  expect(f.input.value).toBe("\u05d2\u05d3\n\n\u05d4\u05d5");
+  const highlights = () => f.host.querySelectorAll("[data-ink-selection]");
+  expect(highlights().length).toBeGreaterThanOrEqual(2);
+  await userEvent.keyboard("{ArrowLeft}");
+  expect(highlights()).toHaveLength(0);
+  expect(f.source()).toBe(f.initial);
 });

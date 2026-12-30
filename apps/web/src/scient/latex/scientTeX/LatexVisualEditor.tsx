@@ -1398,6 +1398,7 @@ function normalizeFigurePath(sourceRelativePath: string, figurePath: string): st
 }
 
 function LatexFigureImage(props: {
+  readonly fitPreview?: boolean;
   readonly alt: string;
   readonly path: string;
   readonly width: string;
@@ -1473,7 +1474,15 @@ function LatexFigureImage(props: {
       element.removeEventListener("scient-latex-preview-retry", retry);
     };
   };
-  const graphics = compileGraphic(props.width, props.options);
+  const authored = compileGraphic(props.width, props.options);
+  const graphics = props.fitPreview
+    ? {
+        ...authored,
+        keepAspectRatio: true,
+        height: authored.height ? "min(240px, " + authored.height + ")" : "240px",
+        width: authored.width ? "min(100%, " + authored.width + ")" : "100%",
+      }
+    : authored;
   const trimIdentity = JSON.stringify(graphics.trim ?? null);
   const [physical, setPhysical] = useState<{
     url: string;
@@ -4293,7 +4302,7 @@ export function LatexVisualEditor(props: LatexVisualEditorProps) {
 function DocumentOpening(
   props: LatexVisualEditorProps & { standard: boolean; switchToStandard: () => void },
 ) {
-  const [ink] = useState(() => !props.standard && inkEnabled(props.draftKey));
+  const [ink] = useState(() => !props.standard && inkEnabled(props));
   const gt = useGT();
 
   const {
@@ -4341,6 +4350,22 @@ function DocumentOpening(
         key={identity}
         settings={props}
         projection={prepared.projection}
+        renderFigure={(image, paths) => (
+          <LatexRootContext value={props.rootRelativePath ?? props.relativePath ?? null}>
+            <LatexGraphicsPathsContext value={paths}>
+              <LatexFigureImage
+                {...image}
+                fitPreview
+                workspace={{
+                  draftKey: props.draftKey,
+                  environmentId: props.environmentId ?? null,
+                  cwd: props.cwd ?? null,
+                  relativePath: props.relativePath ?? null,
+                }}
+              />
+            </LatexGraphicsPathsContext>
+          </LatexRootContext>
+        )}
         standard={props.switchToStandard}
       />
     );

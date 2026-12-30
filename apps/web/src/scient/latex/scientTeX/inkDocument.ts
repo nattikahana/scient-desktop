@@ -1,3 +1,9 @@
+import type { SourceOwner, SourceSessionHistory } from "../sourceSessionHistory";
+import { latexGraphicsPaths } from "../latexGraphics";
+import { latexPreambleEnd } from "../latexSourceSyntax";
+import { latexVisualLayoutProfile } from "../latexVisualLayout";
+import { latexHeadingSource } from "../latexHeadingSource";
+import { inkContext, inkProse, type InkContext } from "./inkProse";
 import { editLatexTable, latexTableStructureEditable } from "../latexTableAuthoring";
 import type { InkAction, InkCell } from "./view";
 import type { LatexTableCellLayout } from "./tables";
@@ -19,13 +25,15 @@ import type { FieldRange } from "./fields";
 import type { InkBlock, InkDocument, InkNode, InkPoint } from "./view";
 
 const unsafe = /[\\{}^_$%&#~\r\n\t\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
-function describe(block: LatexVisualSourceBlock, gap: string) {
+function describe(block: LatexVisualSourceBlock, gap: string, context: InkContext) {
   const { node, source } = block;
   const fields: InkBlock["fields"][number][] = [];
   const ranges: number[] = [];
   const owners: ({ row: number; column: number; loc: { from: number; to: number } } | undefined)[] =
     [];
-  let table: InkBlock["table"];
+  let table: InkBlock["table"], heading: InkBlock["heading"], list: InkBlock["list"];
+  let rich = false,
+    figure = false;
   let offset = 0;
   let invalid = false;
   function cell(value: string, base: number) {
@@ -54,6 +62,14 @@ function describe(block: LatexVisualSourceBlock, gap: string) {
           });
         return lines;
       });
+    if (tree.kind === "row") {
+      tree.items = tree.items.flatMap((n) => {
+        if (n.kind !== "run" || n.math) return [n];
+        const parts = inkProse(n, context);
+        if (parts.length !== 1 || parts[0] !== n) rich = true;
+        return parts;
+      });
+    }
     function visit(n: InkNode, part?: "numerator" | "denominator"): void {
       switch (n.kind) {
         case "symbol":
@@ -105,6 +121,46 @@ function describe(block: LatexVisualSourceBlock, gap: string) {
     if (!block.editable || node.attrs?.lockedSource || source.length > 16000) return null;
     if (node.type === "paragraph" || node.type === "latexDisplayMath") return cell(source, 0);
     const attrs = node.attrs;
+    if (node.type === "heading") {
+      const h = latexHeadingSource(source);
+      if (
+        !h ||
+        source.slice(h.end).trim() ||
+        !["section", "subsection", "subsubsection"].includes(h.command)
+      )
+        return null;
+      heading = { level: Number(attrs?.level ?? 1), number: context.headings.get(block.id) ?? "" };
+      return cell(source.slice(h.title.from, h.title.to), h.title.from);
+    }
+    if (node.type === "bulletList" || node.type === "orderedList") {
+      const meta = attrs?.sourceMeta;
+      if (
+        meta?.raw !== source ||
+        !Array.isArray(meta.items) ||
+        attrs?.latexListOptions ||
+        attrs?.resume ||
+        !/^\\begin\{(?:itemize|enumerate)\}(?!\s*\[)/u.test(source)
+      )
+        return null;
+      list = node.type === "orderedList" ? "ordered" : "bullet";
+      const items: InkNode[] = [];
+      for (const item of meta.items) {
+        if (
+          !source.slice(item.from, item.bodyFrom).match(/^\\item\s*$/u) ||
+          item.blocks?.length !== 1 ||
+          item.blocks[0].node.type !== "paragraph"
+        )
+          return null;
+        items.push(cell(source.slice(item.bodyFrom, item.bodyTo), item.bodyFrom));
+      }
+      return { kind: "row", items };
+    }
+    if (attrs?.kind === "figure" && attrs.raw === source && attrs.path && attrs.editable) {
+      const cap = attrs.sourceMeta?.captionRange as FieldRange | null;
+      if (!cap || source.slice(cap.from, cap.to) !== cap.original) return null;
+      figure = true;
+      return cell(cap.original, cap.from);
+    }
     if (attrs?.kind !== "table" || attrs.raw !== source || !Array.isArray(attrs.cellRanges))
       return null;
     const meta = attrs.sourceMeta;
@@ -179,7 +235,11 @@ function describe(block: LatexVisualSourceBlock, gap: string) {
       ? {
           tree,
           fields,
-          paragraph: node.type === "paragraph",
+          paragraph: node.type === "paragraph" && !rich,
+          ...(heading ? { heading } : {}),
+          ...(rich ? { rich } : {}),
+          ...(list ? { list } : {}),
+          ...(figure ? { figure } : {}),
           ...(table ? { table } : {}),
           display: node.type !== "paragraph",
           pageBreak: false,
@@ -195,6 +255,8 @@ function describe(block: LatexVisualSourceBlock, gap: string) {
   return { view: Object.freeze(view), ranges, source, owners, block, gap };
 }
 type Owner = {
+  history?: SourceSessionHistory | undefined;
+  identity?: SourceOwner | undefined;
   read?: (() => VisualProjectSource | null) | undefined;
   write: (request: LatexVisualEditRequest) => LatexVisualEditOutcome;
   reveal: (offset: number) => void;
@@ -202,6 +264,36 @@ type Owner = {
 type Entry = ReturnType<typeof describe>;
 type Slice = { items: Entry[]; point: InkPoint };
 type Step = { at: number; before: Slice; after: Slice };
+// Keep history with the live source owner. No callbacks or DOM survive a remount.
+// An identical string after a competing edit is not the same revision.
+type Retained = {
+  owner: SourceOwner;
+  generation: number;
+  snapshot: LatexEditorSourceSnapshot;
+  blocks: Entry[];
+  undo: Step[];
+  redo: Step[];
+};
+const retained = new WeakMap<SourceSessionHistory, Retained>();
+function sameOwner(a: SourceOwner, b: SourceOwner) {
+  return (
+    a.documentId === b.documentId &&
+    a.path === b.path &&
+    a.editVersion === b.editVersion &&
+    a.files?.length === b.files?.length &&
+    (!a.files ||
+      a.files.every((f, i) => {
+        const g = b.files?.[i];
+        return (
+          g &&
+          g.documentId === f.documentId &&
+          g.editVersion === f.editVersion &&
+          g.path === f.path &&
+          g.contents === f.contents
+        );
+      }))
+  );
+}
 function joined(items: Entry[]) {
   return items.map((item, i) => item.source + (i === items.length - 1 ? "" : item.gap)).join("");
 }
@@ -217,9 +309,44 @@ export function createInkSession(
   initial: LatexEditorSourceSnapshot,
   owner: Owner,
 ) {
-  const blocks = doc.blocks.map((b, i) =>
-    describe(b, doc.source.slice(b.to, doc.blocks[i + 1]?.from ?? b.to)),
-  );
+  const context = inkContext(doc.blocks);
+  const preamble = initial.setupSource.slice(0, latexPreambleEnd(initial.setupSource));
+  const profile = latexVisualLayoutProfile(initial.setupSource);
+  const custom =
+    /\\geometry\b|\bgeometry\b|(?:a[345]|letter|legal|executive)paper|landscape|1[12]pt/u.test(
+      preamble,
+    );
+  const page = custom
+    ? {
+        width: Math.round(
+          (profile.paperWidthIn - profile.marginLeftIn - profile.marginRightIn) * 96,
+        ),
+        height: Math.round(
+          (profile.paperHeightIn - profile.marginTopIn - profile.marginBottomIn) * 96,
+        ),
+        size: Math.round((21 * profile.fontSizePt) / 10),
+      }
+    : null;
+  const supportedLayout =
+    (!page || (page.width >= 160 && page.height >= 100)) &&
+    !/\btwocolumn\b|\\(?:setcounter|addtocounter)\s*\{(?:section|subsection|subsubsection|secnumdepth)\}|\\appendix\b/u.test(
+      initial.setupSource,
+    );
+  const prior = owner.history && retained.get(owner.history);
+  const resume =
+    prior &&
+    owner.identity &&
+    owner.history?.historyState().generation === prior.generation &&
+    sameOwner(owner.identity, prior.owner) &&
+    initial.source === prior.snapshot.source &&
+    initial.setupSource === prior.snapshot.setupSource
+      ? prior
+      : null;
+  const blocks =
+    resume?.blocks.slice() ??
+    doc.blocks.map((b, i) =>
+      describe(b, doc.source.slice(b.to, doc.blocks[i + 1]?.from ?? b.to), context),
+    );
   const first = doc.blocks[0]?.from ?? 0;
   const eol = doc.source.includes("\r\n") ? "\r\n" : "\n";
   let sums = new Float64Array(0);
@@ -236,13 +363,13 @@ export function createInkSession(
     for (let j = i; j > 0; j -= j & -j) at += sums[j]!;
     return at;
   }
-  const undo: Step[] = [],
-    redo: Step[] = [];
+  const undo: Step[] = resume?.undo.slice() ?? [],
+    redo: Step[] = resume?.redo.slice() ?? [];
   let snapshot = initial,
     revision = 0,
     writing = false,
     stale = initial.source !== doc.source;
-  const observers = new Set<(point: InkPoint, changedAt?: number) => void>();
+  const observers = new Set<(point: InkPoint, changedAt?: number, changedCount?: number) => void>();
   function write(
     i: number,
     before: Slice,
@@ -292,6 +419,7 @@ export function createInkSession(
         ...(expectedTarget ? { expectedTarget } : {}),
       });
       if (!result.accepted) return false;
+      if (owner.history) retained.delete(owner.history);
       snapshot = result.snapshot;
       stale = snapshot.source !== old.slice(0, at) + value + old.slice(at + original.length);
       if (before.items.length === 1 && after.items.length === 1) {
@@ -307,8 +435,8 @@ export function createInkSession(
       writing = false;
     }
   }
-  function publish(point: InkPoint, changedAt: number) {
-    for (const notify of observers) notify({ ...point }, changedAt);
+  function publish(point: InkPoint, changedAt: number, changedCount: number) {
+    for (const notify of observers) notify({ ...point }, changedAt, changedCount);
     return true;
   }
   function commit(step: Step, range?: { from: number; to: number; text: string }) {
@@ -316,11 +444,11 @@ export function createInkSession(
     if (undo.length >= 500) undo.shift();
     undo.push(step);
     redo.length = 0;
-    return publish(step.after.point, step.at);
+    return publish(step.after.point, step.at, step.after.items.length);
   }
   function compile(current: Entry, value: string, literal = false, gap = current.gap) {
     if (value.length > 16000) return null;
-    if (literal) return describe({ ...current.block, source: value }, gap);
+    if (literal) return describe({ ...current.block, source: value }, gap, context);
     const fragment = compileScientTeX(value, 0, doc.setup ?? value);
     const [block, extra] = fragment.blocks;
     if (
@@ -331,7 +459,7 @@ export function createInkSession(
         (block.node.type !== "paragraph" || block.source.trim() !== value.trim()))
     )
       return null;
-    const next = describe({ ...block, source: value }, gap);
+    const next = describe({ ...block, id: current.block.id, source: value }, gap, context);
     return next.view.tree ? next : null;
   }
   function actions(p: InkPoint): InkAction[] {
@@ -339,7 +467,8 @@ export function createInkSession(
     const f = item?.view.fields[p.field];
     if (!item || !f || !Number.isInteger(p.caret) || p.caret < 0 || p.caret > f.text.length)
       return [];
-    const a: InkAction[] = ["fraction", "root"];
+    const a: InkAction[] = ["fraction", "root", "power", "subscript"];
+    if (!f.math && !item.view.rich) a.push("bold", "italic", "underline");
     if (item.view.paragraph && !f.math) {
       a.push("split");
       const joinable = (j: number) =>
@@ -360,7 +489,7 @@ export function createInkSession(
       const { row, column } = cell;
       const rows = item.view.table.cells;
       if (latexTableStructureEditable(item.source, doc.setup?.tableColumnTypes)) {
-        a.push("addRow", "addColumn");
+        a.push("addRow", "addColumn", "alignLeft", "alignCenter", "alignRight");
         if (rows.length > 1 && !rows[row]!.some((c) => c.locked)) a.push("deleteRow");
         if (
           rows[row]!.length > 1 &&
@@ -431,7 +560,36 @@ export function createInkSession(
     }
     let next: Entry | null;
     let target = 0;
-    if (action === "fraction" || action === "root") {
+    if (
+      action === "bold" ||
+      action === "italic" ||
+      action === "underline" ||
+      action === "power" ||
+      action === "subscript"
+    ) {
+      const from = current.ranges[k]! + p.caret;
+      const selected = text.slice(p.caret, end);
+      const script = action === "power" || action === "subscript";
+      if (script && !selected) return false;
+      const start = script
+        ? field.math
+          ? "{"
+          : "${"
+        : "\\" +
+          (action === "bold" ? "textbf" : action === "italic" ? "textit" : "underline") +
+          "{";
+      const body =
+        start +
+        selected +
+        "}" +
+        (script ? (action === "power" ? "^{}" : "_{}") + (field.math ? "" : "$") : "");
+      next = compile(
+        current,
+        current.source.slice(0, from) + body + current.source.slice(current.ranges[k]! + end),
+      );
+      if (!next) return false;
+      target = next.ranges.indexOf(from + start.length + (script ? selected.length + 3 : 0));
+    } else if (action === "fraction" || action === "root") {
       const from = current.ranges[k]! + p.caret;
       const selected = text.slice(p.caret, end);
       const command = action === "fraction" ? "\\frac" : "\\sqrt";
@@ -458,14 +616,22 @@ export function createInkSession(
           firstColumn: column,
           lastColumn: column + (action === "mergeRight" ? 1 : 0),
         },
-        action === "unmerge"
-          ? { kind: "split" }
-          : action === "mergeRight"
-            ? { kind: "merge" }
-            : {
-                kind: action.endsWith("Row") ? "row" : "column-structure",
-                operation: action.startsWith("add") ? "insert-after" : "delete",
-              },
+        action === "alignLeft" || action === "alignRight" || action === "alignCenter"
+          ? {
+              kind: "column",
+              alignment:
+                action === "alignLeft" ? "left" : action === "alignRight" ? "right" : "center",
+              width: "",
+              wrapping: "natural",
+            }
+          : action === "unmerge"
+            ? { kind: "split" }
+            : action === "mergeRight"
+              ? { kind: "merge" }
+              : {
+                  kind: action.endsWith("Row") ? "row" : "column-structure",
+                  operation: action.startsWith("add") ? "insert-after" : "delete",
+                },
         {
           ...(doc.setup?.tableColumnTypes ? { types: doc.setup.tableColumnTypes } : {}),
           locked: (_, r, c) => !!current.view.table?.cells[r]?.find((x) => x.column === c)?.locked,
@@ -490,7 +656,115 @@ export function createInkSession(
       })
     );
   }
+
+  // Only contiguous literal paragraphs have a lossless plain-text selection.
+  // Comments, structure, synthetic spans and include boundaries stop the range.
+  function selection(version: number, from: InkPoint, to: InkPoint) {
+    if (
+      stale ||
+      version !== revision ||
+      from.block > to.block ||
+      from.field !== 0 ||
+      to.field !== 0
+    )
+      return null;
+    for (const p of [from, to]) {
+      if (
+        !Number.isInteger(p.block) ||
+        !Number.isInteger(p.caret) ||
+        p.caret < 0 ||
+        !blocks[p.block] ||
+        p.caret > blocks[p.block]!.source.length
+      )
+        return null;
+    }
+    if (from.block === to.block && from.caret > to.caret) return null;
+    const parts: string[] = [];
+    for (let i = from.block; i <= to.block; i++) {
+      const b = blocks[i]!;
+      if (!plain(b) || (i < to.block && !/^(?:\r?\n){2}$/u.test(b.gap))) return null;
+      parts.push(
+        b.source.slice(i === from.block ? from.caret : 0, i === to.block ? to.caret : undefined),
+      );
+    }
+    if (owner.read && from.block !== to.block) {
+      const project = owner.read();
+      if (
+        !project ||
+        project.editorSnapshot !== snapshot ||
+        !mapVisualProjectRange(project, {
+          snapshotId: snapshot.id,
+          assembled: {
+            from: start(from.block),
+            to: start(to.block) + blocks[to.block]!.source.length,
+          },
+        })
+      )
+        return null;
+    }
+    return parts.join("\n\n");
+  }
+  function replaceSelection(version: number, from: InkPoint, to: InkPoint, text: string) {
+    if (text.length > 1000000 || selection(version, from, to) === null) return false;
+    const lines = text.split(/\r\n|\r|\n/u);
+    if (lines.length > 4096 || lines.some((line) => unsafe.test(line))) return false;
+    const left = blocks[from.block]!,
+      right = blocks[to.block]!;
+    const prefix = left.source.slice(0, from.caret),
+      suffix = right.source.slice(to.caret);
+    // A clipboard paragraph separator is one break. Keep extra blank lines.
+    const values = text.replace(/\r\n?/gu, "\n").split(/\n\n?/u);
+    values[0] = prefix + values[0]!;
+    const last = values.length - 1,
+      caret = values[last]!.length;
+    values[last] += suffix;
+    const items: Entry[] = [];
+    for (const [i, value] of values.entries()) {
+      const item = compile(left, value, true, i === last ? right.gap : eol + eol);
+      if (!item?.view.tree) return false;
+      items.push(item);
+    }
+    return commit({
+      at: from.block,
+      before: { point: { ...from }, items: blocks.slice(from.block, to.block + 1) },
+      after: { items, point: { block: from.block + last, field: 0, caret } },
+    });
+  }
+  function changeField(current: Entry, k: number, text: string) {
+    const field = current.view.fields[k]!;
+    const from = current.ranges[k]!,
+      to = from + field.text.length;
+    const value = current.source.slice(0, from) + text + current.source.slice(to);
+    const cell = current.owners[k];
+    if (
+      cell &&
+      numericCellRefuses(
+        current.block.node.attrs?.sourceMeta?.columnKinds,
+        cell.column,
+        current.source,
+        cell.loc,
+        value.slice(cell.loc.from, cell.loc.to + text.length - field.text.length),
+      )
+    )
+      return null;
+    const next = compile(current, value, plain(current));
+    if (
+      !next ||
+      next.view.fields.length !== current.view.fields.length ||
+      next.view.fields.some(
+        (f, j) =>
+          f.math !== current.view.fields[j]!.math ||
+          f.text !== (j === k ? text : current.view.fields[j]!.text),
+      ) ||
+      next.ranges[k] !== from
+    )
+      return null;
+    return { from, to, next };
+  }
   const paper: InkDocument = {
+    ...(page ? { page } : {}),
+    selection,
+    replaceSelection,
     get length() {
       return blocks.length;
     },
@@ -518,33 +792,9 @@ export function createInkSession(
         field.text === text
       )
         return false;
-      const from = current.ranges[k]!,
-        to = from + field.text.length;
-      const value = current.source.slice(0, from) + text + current.source.slice(to);
-      const cell = current.owners[k];
-      if (
-        cell &&
-        numericCellRefuses(
-          current.block.node.attrs?.sourceMeta?.columnKinds,
-          cell.column,
-          current.source,
-          cell.loc,
-          value.slice(cell.loc.from, cell.loc.to + text.length - field.text.length),
-        )
-      )
-        return false;
-      const next = compile(current, value, plain(current));
-      if (
-        !next ||
-        next.view.fields.length !== current.view.fields.length ||
-        next.view.fields.some(
-          (f, j) =>
-            f.math !== current.view.fields[j]!.math ||
-            f.text !== (j === k ? text : current.view.fields[j]!.text),
-        ) ||
-        next.ranges[k] !== from
-      )
-        return false;
+      const changed = changeField(current, k, text);
+      if (!changed) return false;
+      const { from, to, next } = changed;
       const prior = Math.max(
         0,
         Math.min(field.text.length, caret + field.text.length - text.length),
@@ -567,7 +817,7 @@ export function createInkSession(
       if (!write(step.at, from, to)) return false;
       stack.pop();
       (forward ? undo : redo).push(step);
-      return publish(to.point, step.at);
+      return publish(to.point, step.at, to.items.length);
     },
     subscribe(listener) {
       observers.add(listener);
@@ -581,6 +831,118 @@ export function createInkSession(
   };
   return {
     paper,
+    retain(identity: SourceOwner | undefined) {
+      if (!owner.history || !identity || stale || !owner.history.ownsHistory) return;
+      retained.set(owner.history, {
+        owner: identity,
+        generation: owner.history.historyState().generation,
+        snapshot,
+        blocks,
+        undo,
+        redo,
+      });
+    },
+    // A verified Source receipt can extend the same history without writing
+    // the change a second time. Reproject only a uniquely owned field edit.
+    adopt(
+      next: LatexEditorSourceSnapshot,
+      previous: SourceOwner | undefined,
+      identity: SourceOwner | undefined,
+    ) {
+      const history = owner.history;
+      if (
+        !history?.ownsHistory ||
+        stale ||
+        writing ||
+        !previous ||
+        !identity ||
+        preamble !== next.setupSource.slice(0, latexPreambleEnd(next.setupSource))
+      )
+        return false;
+      const patch = latexOwnedSourcePatch(snapshot.source, 0, snapshot.source.length, next.source);
+      if (!patch || unsafe.test(patch.replacement)) return false;
+      const i = blocks.findIndex(
+        (b, j) => start(j) <= patch.start && start(j) + b.source.length >= patch.end,
+      );
+      if (i < 0) return false;
+      const project = owner.read?.(),
+        at = start(i);
+      const old = blocks[i]!,
+        from = patch.start - at;
+      const value =
+        old.source.slice(0, from) + patch.replacement + old.source.slice(patch.end - at);
+      if (
+        !project ||
+        project.editorSnapshot !== next ||
+        !value.trim() ||
+        !mapVisualProjectRange(project, {
+          snapshotId: next.id,
+          assembled: { from: at, to: at + value.length },
+        })
+      )
+        return false;
+      const matches = old.ranges.flatMap((offset, k) =>
+        offset <= from && patch.end - at <= offset + old.view.fields[k]!.text.length ? [k] : [],
+      );
+      if (matches.length !== 1) return false;
+      const field = matches[0]!,
+        offset = old.ranges[field]!;
+      const text = value.slice(
+        offset,
+        offset + old.view.fields[field]!.text.length + value.length - old.source.length,
+      );
+      const item = changeField(old, field, text)?.next;
+      if (
+        !item?.view.tree ||
+        !history.take(
+          previous,
+          identity,
+          snapshot.rootSource,
+          next.rootSource,
+          snapshot.source,
+          next.source,
+        )
+      )
+        return false;
+      retained.delete(history);
+      const point = { block: i, field, caret: from - offset + patch.replacement.length };
+      blocks[i] = item;
+      shift(i, item.source.length - old.source.length);
+      snapshot = next;
+      revision++;
+      if (undo.length >= 500) undo.shift();
+      undo.push({
+        at: i,
+        before: { items: [old], point: { ...point, caret: from - offset } },
+        after: { items: [item], point },
+      });
+      redo.length = 0;
+      return publish(point, i, 1);
+    },
+    graphicsPaths: latexGraphicsPaths(preamble),
+    hasFigures: blocks.some((b) => b.view.figure),
+    eligible:
+      supportedLayout &&
+      !stale &&
+      !doc.generated &&
+      blocks.some((b) => b.view.fields.length) &&
+      blocks.every(
+        (b) =>
+          b.view.pageBreak ||
+          (b.view.tree && !b.view.table?.cells.some((row) => row.some((c) => c.locked))),
+      ),
+    figure(i: number) {
+      const b = blocks[i],
+        attrs = b?.block.node.attrs;
+      return b?.view.figure && attrs
+        ? {
+            path: String(attrs.path),
+            alt: String(attrs.caption ?? ""),
+            options: String(attrs.figureOptions ?? ""),
+            width: String(attrs.figureWidth ?? ""),
+          }
+        : null;
+    },
     editable: blocks.some((b) => b.view.fields.length > 0),
     current: () => snapshot,
     valid: () => !stale,

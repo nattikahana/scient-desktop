@@ -4,6 +4,8 @@ import type { InkBlock, InkNode } from "@scientfactory/scientex/display";
 // index addresses a display run even inside a fraction in a merged cell.
 export function nativeLayout(b: InkBlock) {
   return (
+    !!b.statement ||
+    !!b.spacing ||
     !!b.table ||
     !!b.list ||
     !!b.title ||
@@ -21,6 +23,21 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     width +
     "px";
   el.style.fontSize = size + "px";
+  if (b.spacing) {
+    el.style.height = b.spacing + "em";
+    el.style.padding = "0";
+    el.setAttribute("aria-hidden", "true");
+    return el;
+  }
+  if (b.statement) {
+    if (b.statement.italic) el.style.fontStyle = "italic";
+    if (b.statement.label) {
+      const label = document.createElement("strong");
+      label.style.fontStyle = "normal";
+      label.textContent = b.statement.label + " ";
+      el.append(label);
+    }
+  }
   if (b.title) {
     el.style.textAlign = "center";
     el.style.cursor = "default";
@@ -42,7 +59,7 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     el.style.fontSize = Math.max(22, 33 - b.heading.level * 3) + "px";
     el.style.fontWeight = "bold";
     if (b.heading.number) el.append(b.heading.number + "  ");
-  } else if (b.display && !b.list) el.style.textAlign = "center";
+  } else if (b.display && !b.list && !b.statement) el.style.textAlign = "center";
   if (b.figure) {
     const frame = document.createElement("div");
     frame.dataset.inkFigure = "";
@@ -53,6 +70,35 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
   const indices = new Map(b.fields.map((f, i) => [f.from, i]));
   const math = (tag: string) => document.createElementNS("http://www.w3.org/1998/Math/MathML", tag);
   function draw(n: InkNode, inMath = false): Element {
+    if (n.kind === "symbol" && n.prose && !n.reference) {
+      const part = document.createElement("span");
+      part.textContent = n.text;
+      return part;
+    }
+    if (n.kind === "row" && n.presentation) {
+      const style = n.presentation;
+      if (style === "vector") {
+        const group = math("mrow");
+        group.setAttribute("style", "font-weight:bold");
+        for (const item of n.items) group.append(draw(item, true));
+        return group;
+      }
+      if (style === "math" || style === "display") {
+        const m = math("math");
+        m.setAttribute("dir", "ltr");
+        if (style === "display") m.setAttribute("display", "block");
+        for (const item of n.items) m.append(draw(item, true));
+        return m;
+      }
+      const part = document.createElement(
+        ({ bold: "strong", italic: "em", underline: "u", code: "code", note: "strong" } as const)[
+          style
+        ],
+      );
+      for (const item of n.items) part.append(draw(item));
+      if (style === "note") part.append(" ");
+      return part;
+    }
     if (n.kind === "symbol" && n.reference) {
       const link = document.createElement("span");
       link.style.color = "#185fb0";
@@ -67,7 +113,15 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     }
     if (n.kind === "symbol" || n.kind === "run") {
       const r = inMath
-        ? math(n.kind === "symbol" ? "mo" : /^\d+$/u.test(n.text) ? "mn" : "mi")
+        ? math(
+            n.kind === "run" && n.upright
+              ? "mtext"
+              : n.kind === "symbol"
+                ? "mo"
+                : /^\d+$/u.test(n.text)
+                  ? "mn"
+                  : "mi",
+          )
         : document.createElement(
             n.kind === "run" && n.style
               ? ({ bold: "strong", italic: "em", underline: "u", code: "code" } as const)[n.style]
@@ -87,14 +141,27 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     }
     if (n.kind === "grid") {
       const grid = math("mtable");
-      for (const row of n.rows) {
+      for (const [index, row] of n.rows.entries()) {
         const tr = math("mtr");
         for (const cell of row) {
           const td = math("mtd");
+          if (n.env === "cases") td.setAttribute("style", "text-align:left");
+          if (n.gaps?.[index])
+            td.setAttribute(
+              "style",
+              (td.getAttribute("style") ?? "") + ";padding-bottom:" + n.gaps[index] + "pt",
+            );
           td.append(draw(cell, true));
           tr.append(td);
         }
         grid.append(tr);
+      }
+      if (n.env === "cases") {
+        const group = math("mrow"),
+          brace = math("mo");
+        brace.textContent = "{";
+        group.append(brace, grid);
+        return group;
       }
       if (n.env !== "square" && n.env !== "round") return grid;
       const row = math("mrow"),
@@ -121,7 +188,25 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     if (n.sup) r.append(draw(n.sup, true));
     return r;
   }
-  if (b.tree?.kind === "grid" && b.table) {
+  if (b.listing && b.tree?.kind === "row") {
+    el.dir = "ltr";
+    el.style.textAlign = "left";
+    el.style.fontFamily = "monospace";
+    el.style.fontSize = size * 0.8 + "px";
+    el.style.tabSize = String(b.listing.tabSize);
+    if (b.listing.framed) el.style.border = "1px solid currentColor";
+    for (const [j, line] of b.tree.items.entries()) {
+      const row = document.createElement("div");
+      if (b.listing.first !== undefined) {
+        const marker = document.createElement("span");
+        marker.style.cssText = "display:inline-block;width:3em;opacity:.65;user-select:none";
+        if (j % b.listing.step === 0) marker.textContent = String(j + b.listing.first);
+        row.append(marker);
+      }
+      row.append(draw(line));
+      el.append(row);
+    }
+  } else if (b.tree?.kind === "grid" && b.table) {
     const table = document.createElement("table");
     table.style.cssText =
       "border-collapse:collapse;margin:auto;max-width:100%;color:inherit;font:inherit";
@@ -161,6 +246,7 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     }
     el.append(list);
   } else if (b.tree) el.append(draw(b.tree));
+  if (b.statement?.end) el.append(" \u25a1");
   return el;
 }
 

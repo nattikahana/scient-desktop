@@ -2,7 +2,7 @@ import { latexGraphicsPaths } from "../latexGraphics";
 import { latexPreambleEnd } from "../latexSourceSyntax";
 import { latexVisualLayoutProfile } from "../latexVisualLayout";
 import { latexHeadingSource } from "../latexHeadingSource";
-import { inkContext, inkProse, type InkContext } from "./inkProse";
+import { inkContext, inkProse, statementBody, type InkContext } from "./inkProse";
 import { editLatexTable, latexTableStructureEditable } from "../latexTableAuthoring";
 import type { InkAction, InkCell } from "../display";
 import type { LatexTableCellLayout } from "./tables";
@@ -27,46 +27,32 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
   const { node, source } = block;
   const fields: InkBlock["fields"][number][] = [];
   const ranges: number[] = [];
+  let scriptBases: Set<number> | undefined;
   const owners: ({ row: number; column: number; loc: { from: number; to: number } } | undefined)[] =
     [];
   let table: InkBlock["table"], heading: InkBlock["heading"], list: InkBlock["list"];
+  let listing: InkBlock["listing"];
+  let statement: InkBlock["statement"], spacing: number | undefined;
   let rich = false,
     figure = false;
   let offset = 0;
   let invalid = false;
-  function cell(value: string, base: number) {
-    const tree = parseLine(value);
-    // A soft break is a fixed space between two runs. Editing either side
-    // leaves every original LF/CRLF intact, including within a mixed paragraph.
-    if (tree.kind === "row")
-      tree.items = tree.items.flatMap((part): InkNode[] => {
-        if (part.kind !== "run" || part.math || !part.text.includes("\n")) return [part];
-        const lines: InkNode[] = [];
-        let from = part.from;
-        for (const match of part.text.matchAll(/\r?\n/gu)) {
-          const at = part.from + match.index;
-          if (at > from)
-            lines.push({ kind: "run", text: value.slice(from, at), from, to: at, math: false });
-          from = at + match[0].length;
-          lines.push({ kind: "symbol", text: " ", from: at, to: from });
-        }
-        if (from < part.to)
-          lines.push({
-            kind: "run",
-            text: value.slice(from, part.to),
-            from,
-            to: part.to,
-            math: false,
-          });
-        return lines;
-      });
-    if (tree.kind === "row") {
-      tree.items = tree.items.flatMap((n) => {
-        if (n.kind !== "run" || n.math) return [n];
-        const parts = inkProse(n, context);
-        if (parts.length !== 1 || parts[0] !== n) rich = true;
-        return parts;
-      });
+  function cell(value: string, base: number, flow = false, proof = false): InkNode {
+    const semanticMath =
+      /\\(?:left|right|text|mathrm|operatorname)\b/u.test(value) &&
+      !value.trimStart().startsWith("\\begin{");
+    let tree = flow || semanticMath ? null : parseLine(value);
+    if (
+      !tree ||
+      (tree.kind === "row" &&
+        tree.items.some((n) => n.kind === "run" && !n.math && /[\\$~\t\r\n]/u.test(n.text)))
+    ) {
+      tree = inkProse(value, context, 0, value.length, 0, proof);
+      if (!tree) {
+        invalid = true;
+        return { kind: "row", items: [] };
+      }
+      rich = true;
     }
     function visit(n: InkNode, part?: "numerator" | "denominator"): void {
       switch (n.kind) {
@@ -98,6 +84,8 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
           visit(n.body, part);
           break;
         case "script":
+          if (n.base.kind === "run" && /[_^]/u.test(value[n.base.to] ?? ""))
+            (scriptBases ??= new Set<number>()).add(base + n.base.from);
           visit(n.base, part);
           if (n.sub) visit(n.sub, part);
           if (n.sup) visit(n.sup, part);
@@ -119,6 +107,91 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
     if (!block.editable || node.attrs?.lockedSource || source.length > 16000) return null;
     if (node.type === "paragraph" || node.type === "latexDisplayMath") return cell(source, 0);
     const attrs = node.attrs;
+    if (node.type === "latexScientific" && attrs) {
+      const description = context.statements.get(block.id);
+      const body = statementBody(source, attrs.environment);
+      if (!description || !body || body.from >= body.to) return null;
+      const qed = description.end && /\\qedhere\s*\\\]\s*$/u.test(source.slice(body.from, body.to));
+      statement = qed ? { ...description, end: false } : description;
+      const items: InkNode[] = [];
+      if (body.title) {
+        const arg = body.title;
+        if (attrs.environment === "proof") statement = { ...statement, label: "" };
+        items.push({ kind: "row", presentation: "note", items: [cell(arg.value, arg.from, true)] });
+      }
+      items.push(cell(source.slice(body.from, body.to), body.from, true, qed));
+      return { kind: "row", items };
+    }
+    if (
+      attrs?.kind === "simple" &&
+      attrs.editable &&
+      attrs.sourceMeta?.literal &&
+      ["lstlisting", "verbatim"].includes(attrs.environment) &&
+      !attrs.caption &&
+      !attrs.title &&
+      typeof attrs.body === "string"
+    ) {
+      const open = /^\\begin\{(?:lstlisting|verbatim)\}(?:\[[^\]\r\n]*\])?[ \t]*\r?\n/u.exec(
+        source,
+      );
+      if (!open) return null;
+      const from = open[0].length,
+        to = from + attrs.body.length;
+      if (
+        source.slice(from, to) !== attrs.body ||
+        source.slice(to).trim() !== "\\end{" + attrs.environment + "}"
+      )
+        return null;
+      const style = attrs.sourceMeta.listingPresentation;
+      if (style?.numbers === "right" || !attrs.body) return null;
+      listing = {
+        ...(style?.numbers === "left" ? { first: style.firstNumber ?? 1 } : {}),
+        step: style?.step ?? 1,
+        tabSize: style?.tabSize ?? 8,
+        framed: style?.frame === "single",
+      };
+      rich = true;
+      const items: InkNode[] = [];
+      let at = from;
+      while (at <= to) {
+        const next = source.indexOf("\n", at);
+        const end = next < 0 || next >= to ? to : source[next - 1] === "\r" ? next - 1 : next;
+        const text = source.slice(at, end);
+        fields.push({ text, from: offset, math: false });
+        ranges.push(at);
+        items.push({ kind: "run", math: false, text, from: offset, to: offset + text.length });
+        offset += text.length + 1;
+        if (next < 0 || next >= to) break;
+        at = next + 1;
+      }
+      return { kind: "row", items };
+    }
+    if (attrs?.kind === "spacing" && /^\\(?:small|med|big)skip\s*$/u.test(source)) {
+      spacing =
+        attrs.environment === "smallskip" ? 0.4 : attrs.environment === "bigskip" ? 1.2 : 0.8;
+      return { kind: "row", items: [] };
+    }
+    if (attrs?.kind === "bibliography" && attrs.sourceMeta?.bibliographySource) {
+      const meta = attrs.sourceMeta;
+      if (!Array.isArray(meta.entries) || !meta.entries.length || !source.startsWith(meta.header))
+        return null;
+      let pos = meta.header.length;
+      const items: InkNode[] = [];
+      for (const entry of meta.entries) {
+        if (
+          !entry.editable ||
+          entry.displayLabel !== null ||
+          !source.startsWith(entry.source, pos) ||
+          entry.source.slice(entry.bodyFrom, entry.bodyTo) !== entry.body
+        )
+          return null;
+        items.push(cell(entry.body, pos + entry.bodyFrom, true));
+        pos += entry.source.length;
+      }
+      if (source.slice(pos).trim() !== "\\end{thebibliography}") return null;
+      list = "ordered";
+      return { kind: "row", items };
+    }
     if (attrs?.kind === "title" && source.trim() === "\\maketitle" && context.title)
       return { kind: "row", items: [] };
     if (node.type === "heading") {
@@ -237,6 +310,9 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
           fields,
           paragraph: node.type === "paragraph" && !rich,
           ...(node.attrs?.kind === "title" && context.title ? { title: context.title } : {}),
+          ...(listing ? { listing } : {}),
+          ...(statement ? { statement } : {}),
+          ...(spacing ? { spacing } : {}),
           ...(heading ? { heading } : {}),
           ...(rich ? { rich } : {}),
           ...(list ? { list } : {}),
@@ -253,7 +329,7 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
         };
   for (const field of view.fields) Object.freeze(field);
   Object.freeze(view.fields);
-  return { view: Object.freeze(view), ranges, source, owners, block, gap };
+  return { view: Object.freeze(view), ranges, scriptBases, source, owners, block, gap };
 }
 
 interface SourceOwner {
@@ -343,7 +419,7 @@ export function createInkSession(
   owner: Owner,
 ) {
   const preamble = initial.setupSource.slice(0, latexPreambleEnd(initial.setupSource));
-  const context = inkContext(doc.blocks, preamble);
+  const context = inkContext(doc.blocks, preamble, doc.setup);
   const profile = latexVisualLayoutProfile(initial.setupSource);
   const custom =
     /\\geometry\b|\bgeometry\b|(?:a[345]|letter|legal|executive)paper|landscape|1[12]pt/u.test(
@@ -509,6 +585,7 @@ export function createInkSession(
     const f = item?.view.fields[p.field];
     if (!item || !f || !Number.isInteger(p.caret) || p.caret < 0 || p.caret > f.text.length)
       return [];
+    if (item.view.listing) return [];
     const a: InkAction[] = ["fraction", "root", "power", "subscript"];
     if (!f.math && !item.view.rich) a.push("bold", "italic", "underline");
     if (item.view.paragraph && !f.math) {
@@ -772,11 +849,15 @@ export function createInkSession(
       after: { items, point: { block: from.block + last, field: 0, caret } },
     });
   }
-  function changeField(current: Entry, k: number, text: string) {
+  function changeField(current: Entry, k: number, text: string, editing = false) {
     const field = current.view.fields[k]!;
     const from = current.ranges[k]!,
       to = from + field.text.length;
-    const value = current.source.slice(0, from) + text + current.source.slice(to);
+    // Typing a second character in the base of T_n must keep both
+    // characters under the same script. Never regroup an external source edit.
+    const group = editing && !!current.scriptBases?.has(from) && Array.from(text).length > 1;
+    const replacement = group ? "{" + text + "}" : text;
+    const value = current.source.slice(0, from) + replacement + current.source.slice(to);
     const cell = current.owners[k];
     if (
       cell &&
@@ -785,7 +866,7 @@ export function createInkSession(
         cell.column,
         current.source,
         cell.loc,
-        value.slice(cell.loc.from, cell.loc.to + text.length - field.text.length),
+        value.slice(cell.loc.from, cell.loc.to + replacement.length - field.text.length),
       )
     )
       return null;
@@ -798,10 +879,10 @@ export function createInkSession(
           f.math !== current.view.fields[j]!.math ||
           f.text !== (j === k ? text : current.view.fields[j]!.text),
       ) ||
-      next.ranges[k] !== from
+      next.ranges[k] !== from + Number(group)
     )
       return null;
-    return { from, to, next };
+    return { from, to, next, replacement };
   }
   const paper: InkDocument = {
     ...(page ? { page } : {}),
@@ -826,7 +907,7 @@ export function createInkSession(
         version !== revision ||
         !current ||
         !field ||
-        unsafe.test(text) ||
+        (current.view.listing ? /[\r\n]|\\end\s*\{/u.test(text) : unsafe.test(text)) ||
         text.length > 16000 ||
         !Number.isInteger(caret) ||
         caret < 0 ||
@@ -834,7 +915,7 @@ export function createInkSession(
         field.text === text
       )
         return false;
-      const changed = changeField(current, k, text);
+      const changed = changeField(current, k, text, true);
       if (!changed) return false;
       const { from, to, next } = changed;
       const prior = Math.max(
@@ -847,7 +928,7 @@ export function createInkSession(
           before: { point: { ...point, caret: prior }, items: [current] },
           after: { point: { ...point }, items: [next] },
         },
-        { from, to, text },
+        { from, to, text: changed.replacement },
       );
     },
     history(forward) {

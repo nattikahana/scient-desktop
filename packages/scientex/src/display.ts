@@ -2,15 +2,33 @@
 export type InkNode =
   | {
       kind: "run";
+      upright?: boolean;
       style?: "bold" | "italic" | "underline" | "code";
       text: string;
       from: number;
       to: number;
       math: boolean;
     }
-  | { kind: "symbol"; reference?: boolean; text: string; from: number; to: number }
-  | { kind: "row"; items: InkNode[] }
-  | { kind: "grid"; env: "round" | "square" | "aligned" | "plain" | "table"; rows: InkNode[][] }
+  | { kind: "symbol"; prose?: boolean; reference?: boolean; text: string; from: number; to: number }
+  | {
+      kind: "row";
+      presentation?:
+        | "math"
+        | "display"
+        | "bold"
+        | "italic"
+        | "underline"
+        | "code"
+        | "note"
+        | "vector";
+      items: InkNode[];
+    }
+  | {
+      kind: "grid";
+      env: "round" | "square" | "aligned" | "plain" | "table" | "cases";
+      gaps?: number[];
+      rows: InkNode[][];
+    }
   | { kind: "frac"; top: InkNode; bottom: InkNode }
   | { kind: "root"; body: InkNode }
   | { kind: "script"; base: InkNode; sup?: InkNode; sub?: InkNode };
@@ -43,6 +61,9 @@ export interface InkCell {
   readonly locked: boolean;
 }
 export interface InkBlock {
+  readonly listing?: { first?: number; step: number; tabSize: number; framed: boolean };
+  readonly spacing?: number;
+  readonly statement?: { label: string; italic: boolean; end: boolean };
   readonly title?: readonly string[];
   readonly heading?: { level: number; number: string };
   readonly list?: "ordered" | "bullet";

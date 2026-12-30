@@ -1,3 +1,4 @@
+import { createScientexSession } from "@scientfactory/scientex";
 // oxlint-disable effecttsgo/node-builtin-import -- verify the saved bytes on a disposable chapter
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -471,4 +472,104 @@ it("publishes literal title lines without granting write access to declarations 
   ]) {
     expect(title(pre).eligible, pre).toBe(false);
   }
+});
+
+it("renders shared theorem counters, macro arguments and numbered citations without exposing definitions", () => {
+  const source = [
+    "\\documentclass{article}",
+    "\\usepackage{amsmath,amsthm}",
+    "\\newtheorem{theorem}{Theorem}",
+    "\\newtheorem{lemma}[theorem]{Lemma}",
+    "\\newcommand{\\amin}{\\alpha_{\\min}}",
+    "\\newcommand{\\ceil}[1]{\\left\\lceil #1 \\right\\rceil}",
+    "\\title{Results}\\author{Name\\thanks{Contact}}\\date{}",
+    "\\begin{document}",
+    "\\maketitle",
+    "",
+    "\\begin{lemma}\\label{lem:first}We have \\(\\amin(x)\\).\\end{lemma}",
+    "",
+    "\\begin{theorem}[Main]By Lemma~\\ref{lem:first}, see \\cite{two,one}.",
+    "\\[\\ceil{\\frac{n}{2}}\\quad\\text{and}\\quad\\ceil{\\frac{n}{2}}\\]",
+    "\\end{theorem}",
+    "",
+    "\\begin{proof}By \\emph{case \\(x\\)}.\\end{proof}",
+    "",
+    "\\begin{thebibliography}{9}",
+    "\\bibitem{one} First.",
+    "\\bibitem{two} Second.",
+    "\\end{thebibliography}",
+    "\\end{document}",
+  ].join("\r\n");
+  const f = createScientexSession(source);
+  expect(f.eligible).toBe(true);
+  const p = f.paper;
+  expect(p.block(0).title).toEqual(["Results", "Name*", "* Contact"]);
+  expect(p.block(1).statement?.label).toBe("Lemma 1");
+  expect(p.block(2).statement?.label).toBe("Theorem 2");
+  expect(p.block(3).statement?.end).toBe(true);
+  expect(p.block(4).list).toBe("ordered");
+  const display = JSON.stringify(Array.from({ length: p.length }, (_, j) => p.block(j)));
+  expect(display).toContain("[2, 1]");
+  expect(display).not.toMatch(/lem:first|bibitem|newtheorem|amin|ceil|thanks|emph/u);
+  const field = p.block(2).fields.findLastIndex((v) => v.text === "2");
+  expect(p.replace(0, { block: 2, field, caret: 2 }, "25")).toBe(true);
+  const changed = source.replace("{2}}\\]", "{25}}\\]");
+  expect(f.source()).toBe(changed);
+  expect(p.block(2)).toEqual(createScientexSession(changed).paper.block(2));
+  const second = p.block(4).fields.findIndex((v) => v.text === "Second.");
+  expect(p.replace(1, { block: 4, field: second, caret: 6 }, "Later.")).toBe(true);
+  expect(f.source()).toBe(changed.replace("Second.", "Later."));
+  expect(p.history(false) && p.history(false)).toBe(true);
+  expect(f.source()).toBe(source);
+  expect(p.history(true)).toBe(true);
+  expect(f.source()).toBe(changed);
+});
+
+it("keeps unresolved or ambiguous reference and macro syntax out of Ink", () => {
+  for (const body of [
+    "See \\cite{none}.",
+    "Lemma~\\ref{nothing}.",
+    "\\Hello",
+    "$\\left(x$",
+    "$\\right)x$",
+    "\\begin{abstract}A \\unknown{word}.\\end{abstract}",
+  ]) {
+    expect(open("First.\r\n\r\n" + body).eligible, body).toBe(false);
+  }
+});
+
+it("preserves literal code and prevents an edit from ending the listing", () => {
+  const f = open(
+    "\\begin{lstlisting}[language={Python}]\r\nx = 1\r\nprint(x)\r\n\\end{lstlisting}",
+  );
+  const p = f.paper;
+  expect(f.eligible).toBe(true);
+  expect(p.actions!({ block: 0, field: 0, caret: 0 })).toEqual([]);
+  expect(p.replace(0, { block: 0, field: 1, caret: 1 }, "\\end{lstlisting}")).toBe(false);
+  expect(p.replace(0, { block: 0, field: 1, caret: 3 }, "y_1 = {x} # copy")).toBe(true);
+  expect(f.current().source).toBe(f.initial.replace("print(x)", "y_1 = {x} # copy"));
+  expect(p.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+});
+
+it("keeps the space editable while deleting a prefix after reopening a statement", () => {
+  const f = open("\\begin{abstract}\r\nTest For a graph \\(G\\).\r\n\\end{abstract}");
+  const p = f.paper;
+  for (const prefix of ["est ", "st ", "t ", " ", ""]) {
+    expect(p.replace(p.revision, { block: 0, field: 0, caret: 0 }, prefix + "For a graph ")).toBe(
+      true,
+    );
+    expect(f.current().source).toBe(f.initial.replace("Test ", prefix));
+  }
+});
+
+it("keeps the subscript attached when a displayed base grows", () => {
+  const f = open("\\[\r\n  T_n = \\frac{n(n+1)}{2}.\r\n\\]");
+  const p = f.paper;
+  expect(p.replace(0, { block: 0, field: 0, caret: 2 }, "Tx")).toBe(true);
+  expect(f.current().source).toBe(f.initial.replace("T_n", "{Tx}_n"));
+  expect(p.replace(1, { block: 0, field: 0, caret: 3 }, "Txy")).toBe(true);
+  expect(f.current().source).toBe(f.initial.replace("T_n", "{Txy}_n"));
+  expect(p.history(false) && p.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
 });

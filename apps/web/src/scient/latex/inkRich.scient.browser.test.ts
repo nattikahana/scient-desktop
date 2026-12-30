@@ -280,3 +280,30 @@ it("keeps the active RTL paragraph visible across measurement batches and reflow
   await userEvent.keyboard("{Control>}z{/Control}");
   expect(f.source()).toBe(f.initial);
 });
+
+it("edits a nested formula in an abstract and preserves the surrounding styles", async () => {
+  using f = mounted("\\begin{abstract}See \\emph{part $\\frac{x}{2}$}.\\end{abstract}");
+  const el = f.host.querySelector<HTMLElement>('[data-block="0"]')!;
+  expect(el.querySelector("strong")?.textContent).toBe("Abstract ");
+  expect(el.querySelector("em mfrac")?.textContent).toBe("x2");
+  f.input.focus();
+  await userEvent.keyboard("{Tab}{Tab}{Tab}");
+  expect(f.input.value).toBe("2");
+  await userEvent.keyboard("{End}7");
+  expect(f.source()).toBe(f.initial.replace("{2}", "{27}"));
+  expect(f.host.querySelector("em mfrac")?.textContent).toBe("x27");
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(f.source()).toBe(f.initial);
+});
+
+it("draws cases with a fraction, row gap and upright condition using only the display tree", async () => {
+  using f = mounted("\\[\\begin{cases}\\dfrac14&x\\ge1\\\\[3pt]0&\\text{otherwise}\\end{cases}\\]");
+  const rows = f.host.querySelectorAll("math mtable mtr");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]!.querySelector("mfrac")?.textContent).toBe("14");
+  expect(rows[0]!.querySelector("mtd")?.getAttribute("style")).toContain("padding-bottom:3pt");
+  expect(rows[1]!.querySelector("mtext")?.textContent).toBe("otherwise");
+  f.input.focus();
+  await userEvent.keyboard("{Tab}{Home}{Shift>}{End}{/Shift}5");
+  expect(f.source()).toBe(f.initial.replace("14", "15"));
+});

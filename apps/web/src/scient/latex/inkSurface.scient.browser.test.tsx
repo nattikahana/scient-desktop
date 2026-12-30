@@ -183,16 +183,22 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
 });
 
 it.each([
-  "Plain\r\n\r\n$\\unknown{x}$",
-  "Plain\r\n\r\n\\begin{figure}\\includegraphics{missing.png}\\caption{Figure}\\end{figure}",
-])(
-  "switches an ineligible document to standard Visual without publishing an edit for %s",
-  async (body) => {
+  [null, "Plain"],
+  ["off", "Plain"],
+  ["on", "Plain\r\n\r\n$\\unknown{x}$"],
+  [
+    "on",
+    "Plain\r\n\r\n\\begin{figure}\\includegraphics{missing.png}\\caption{Figure}\\end{figure}",
+  ],
+] as const)(
+  "uses standard Visual without publishing an edit with preference %s for %s",
+  async (preference, body) => {
     const previous = localStorage.getItem("scient.ink");
     const container = document.createElement("div");
     container.style.cssText = "height:520px;width:820px";
     document.body.append(container);
-    localStorage.setItem("scient.ink", "on");
+    if (preference === null) localStorage.removeItem("scient.ink");
+    else localStorage.setItem("scient.ink", preference);
     try {
       const f = rangeFixture(body);
       await using screen = await render(

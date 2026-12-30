@@ -243,3 +243,14 @@ it("highlights native bidirectional selections across paragraphs and clears high
   expect(highlights()).toHaveLength(0);
   expect(f.source()).toBe(f.initial);
 });
+
+it("distinguishes identical fractions by keyboard and accessible name", async () => {
+  using f = mounted("Twin $\\frac{1}{2}$ and $\\frac{1}{2}$.");
+  f.input.focus();
+  await userEvent.keyboard("{Tab}{Tab}");
+  expect(f.input.getAttribute("aria-label")).toBe("Formula, Denominator 1 / 2");
+  await userEvent.keyboard("{Tab}{Tab}{Tab}");
+  expect(f.input.getAttribute("aria-label")).toBe("Formula, Denominator 2 / 2");
+  await userEvent.keyboard("{Alt>}{F10}{/Alt}{Escape}{End}7");
+  expect(f.source()).toBe(f.initial.replace("{2}$.", "{27}$."));
+});

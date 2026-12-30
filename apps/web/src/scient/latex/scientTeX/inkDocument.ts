@@ -121,6 +121,8 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
     if (!block.editable || node.attrs?.lockedSource || source.length > 16000) return null;
     if (node.type === "paragraph" || node.type === "latexDisplayMath") return cell(source, 0);
     const attrs = node.attrs;
+    if (attrs?.kind === "title" && source.trim() === "\\maketitle" && context.title)
+      return { kind: "row", items: [] };
     if (node.type === "heading") {
       const h = latexHeadingSource(source);
       if (
@@ -236,6 +238,7 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
           tree,
           fields,
           paragraph: node.type === "paragraph" && !rich,
+          ...(node.attrs?.kind === "title" && context.title ? { title: context.title } : {}),
           ...(heading ? { heading } : {}),
           ...(rich ? { rich } : {}),
           ...(list ? { list } : {}),
@@ -309,8 +312,8 @@ export function createInkSession(
   initial: LatexEditorSourceSnapshot,
   owner: Owner,
 ) {
-  const context = inkContext(doc.blocks);
   const preamble = initial.setupSource.slice(0, latexPreambleEnd(initial.setupSource));
+  const context = inkContext(doc.blocks, preamble);
   const profile = latexVisualLayoutProfile(initial.setupSource);
   const custom =
     /\\geometry\b|\bgeometry\b|(?:a[345]|letter|legal|executive)paper|landscape|1[12]pt/u.test(

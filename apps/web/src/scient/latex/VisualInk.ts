@@ -5,7 +5,7 @@ import type { InkAction, InkDocument, InkPoint } from "./scientTeX/view";
 export interface InkControls {
   readonly figures?: (targets: Map<number, HTMLElement>) => void;
   readonly labels?: Readonly<
-    Partial<Record<InkAction, string>> &
+    Partial<Record<InkAction | "commands", string>> &
       Record<"failed" | "numerator" | "denominator" | "row" | "column", string>
   >;
   readonly writing: string;
@@ -52,6 +52,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
   toolbar.style.cssText =
     "height:38px;display:flex;align-items:center;gap:8px;white-space:nowrap;overflow:auto";
   toolbar.setAttribute("role", "group");
+  if (controls.labels?.commands) toolbar.setAttribute("aria-label", controls.labels.commands);
   const status = document.createElement("span");
   status.setAttribute("role", "status");
   if (controls.labels && paper.transform) {
@@ -309,7 +310,8 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       input.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   function choose(p: InkPoint, reveal = true) {
-    const field = paper.block(p.block).fields[p.field];
+    const fields = paper.block(p.block).fields;
+    const field = fields[p.field];
     if (!field || composing || refused) return;
     const previous = active;
     const hadSelection = !!selection;
@@ -323,7 +325,18 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     }
     const labels = controls.labels;
     const description = [field.math ? controls.formula : controls.writing];
-    if (labels && field.part) description.push(labels[field.part]);
+    if (labels && field.part) {
+      const parts = fields.filter(
+        (f) =>
+          f.part === field.part &&
+          f.cell?.row === field.cell?.row &&
+          f.cell?.column === field.cell?.column,
+      );
+      description.push(
+        labels[field.part] +
+          (parts.length > 1 ? " " + (parts.indexOf(field) + 1) + " / " + parts.length : ""),
+      );
+    }
     if (labels && field.cell)
       description.push(
         labels.row + " " + (field.cell.row + 1),

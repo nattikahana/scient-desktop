@@ -1,12 +1,40 @@
+import { latexTitleDeclarationList } from "../latexDocumentStructure";
 import { latexHeadingSource } from "../latexHeadingSource";
 import { latexSourceArgument } from "../latexSourceSyntax";
 import type { LatexVisualSourceBlock } from "../latexVisualDocument";
 import type { InkNode } from "./view";
 
-export type InkContext = { numbers: Map<string, string>; headings: Map<string, string> };
+// A title lives outside the body. Only expose literal declarations with a
+// determinate date. Never address them as offsets into the title command.
+function plainTitle(preamble: string) {
+  const { all } = latexTitleDeclarationList(preamble);
+  const values = new Map<string, string>();
+  for (const entry of all) {
+    if (
+      "locked" in entry ||
+      entry.option !== null ||
+      !["title", "author", "date"].includes(entry.name) ||
+      values.has(entry.name) ||
+      /[\\{}^_$%&#~\r\n\t]/u.test(entry.value)
+    )
+      return;
+    values.set(entry.name, entry.value.trim());
+  }
+  const title = values.get("title");
+  if (!title || !values.has("date")) return;
+  return [title, values.get("author") ?? "", values.get("date")!].filter(Boolean);
+}
+export type InkContext = {
+  title: string[] | undefined;
+  numbers: Map<string, string>;
+  headings: Map<string, string>;
+};
 // Resolve only counters whose value follows from the visible section sequence.
 // Other kinds of reference need the standard document's reference service.
-export function inkContext(blocks: readonly LatexVisualSourceBlock[]): InkContext {
+export function inkContext(
+  blocks: readonly LatexVisualSourceBlock[],
+  preamble: string,
+): InkContext {
   const numbers = new Map<string, string>(),
     headings = new Map<string, string>();
   const counters = [0, 0, 0];
@@ -23,7 +51,11 @@ export function inkContext(blocks: readonly LatexVisualSourceBlock[]): InkContex
     const key = info.label?.value;
     if (key) numbers.set(key, numbers.has(key) ? "" : number);
   }
-  return { numbers, headings };
+  return {
+    numbers,
+    headings,
+    title: blocks.some((b) => b.node.attrs?.kind === "title") ? plainTitle(preamble) : undefined,
+  };
 }
 const marks = new Map([
   ["textbf", "bold"],

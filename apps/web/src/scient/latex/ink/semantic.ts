@@ -6,6 +6,7 @@ export function nativeLayout(b: InkBlock) {
   return (
     !!b.table ||
     !!b.list ||
+    !!b.title ||
     !!b.heading ||
     !!b.rich ||
     !!b.figure ||
@@ -20,6 +21,21 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     width +
     "px";
   el.style.fontSize = size + "px";
+  if (b.title) {
+    el.style.textAlign = "center";
+    el.style.cursor = "default";
+    for (const [i, line] of b.title.entries()) {
+      const part = document.createElement("div");
+      part.textContent = line;
+      if (i === 0) {
+        part.setAttribute("role", "heading");
+        part.setAttribute("aria-level", "1");
+        part.style.fontSize = "1.45em";
+      }
+      el.append(part);
+    }
+    return el;
+  }
   if (b.heading) {
     el.setAttribute("role", "heading");
     el.setAttribute("aria-level", String(b.heading.level));

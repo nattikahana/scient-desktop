@@ -438,3 +438,37 @@ it("passes custom geometry and size through display values and declines multi-co
   expect(custom.paper.page?.height).toBeGreaterThan(900);
   expect(setup("12pt,twocolumn").eligible).toBe(false);
 });
+
+it("publishes literal title lines without granting write access to declarations outside the body", () => {
+  function title(preamble: string) {
+    const source =
+      "\\documentclass{article}\n" +
+      preamble +
+      "\n\\begin{document}\n\\maketitle\n\nWrite here.\n\\end{document}";
+    return createInkSession(
+      compileScientTeX(source),
+      createLatexEditorSourceSnapshot(source, source, source),
+      {
+        reveal() {},
+        write() {
+          throw Error("unexpected write");
+        },
+      },
+    );
+  }
+  const t = title("\\title{A result}\\author{One}\\date{}");
+  expect(t.eligible).toBe(true);
+  expect(t.paper.block(0).title).toEqual(["A result", "One"]);
+  expect(t.paper.block(0).fields).toHaveLength(0);
+  expect(t.paper.replace(0, { block: 0, field: 0, caret: 0 }, "bad")).toBe(false);
+  expect(t.paper.block(1).fields[0]?.text).toBe("Write here.");
+  for (const pre of [
+    "\\title{Untimed}",
+    "\\title{A $x$}\\date{}",
+    "\\title{First}\\title{Second}\\date{}",
+    "\\title{A}\\author{A\\and B}\\date{}",
+    "\\title{A}\\date{\\today}",
+  ]) {
+    expect(title(pre).eligible, pre).toBe(false);
+  }
+});

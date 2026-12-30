@@ -4344,7 +4344,7 @@ function DocumentOpening(
         </button>
       </div>
     );
-  if (import.meta.env.DEV && ink && !recoveryPrepared.offer)
+  if (ink && !recoveryPrepared.offer)
     return (
       <InkEditor
         key={identity}

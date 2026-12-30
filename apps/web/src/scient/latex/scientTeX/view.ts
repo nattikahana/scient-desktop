@@ -347,6 +347,7 @@ export interface InkCell {
   readonly locked: boolean;
 }
 export interface InkBlock {
+  readonly title?: readonly string[];
   readonly heading?: { level: number; number: string };
   readonly list?: "ordered" | "bullet";
   readonly rich?: boolean;

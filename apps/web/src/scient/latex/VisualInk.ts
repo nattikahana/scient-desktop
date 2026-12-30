@@ -27,6 +27,8 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     "position:sticky;top:0;z-index:3;background:#fff3ca;color:#412c04;padding:8px";
   notice.hidden = true;
   input.rows = 1;
+  // Wrapping belongs to the canvas. A two-pixel input would make End stop after one letter.
+  input.wrap = "off";
   input.spellcheck = false;
   input.autocapitalize = "off";
   input.setAttribute("aria-label", controls.writing);

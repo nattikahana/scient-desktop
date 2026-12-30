@@ -59,7 +59,8 @@ it("draws and edits from display values alone, including navigation and reflow",
     input.focus();
     const top = () => host.querySelectorAll("canvas");
     const y = top()[1]!.getBoundingClientRect().top;
-    input.setSelectionRange(4, 4);
+    await userEvent.keyboard("{End}");
+    expect(input.selectionStart).toBe(4);
     const pasted = " words".repeat(30);
     input.setRangeText(pasted, 4, 4, "end");
     input.dispatchEvent(new InputEvent("input", { inputType: "insertFromPaste" }));

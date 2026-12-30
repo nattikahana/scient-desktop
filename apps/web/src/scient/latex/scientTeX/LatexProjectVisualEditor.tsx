@@ -7,7 +7,6 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { warmVisualProcessing } from "./visualProcessing";
-import { warmMathReadingPreview } from "./mathReadingPreview";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { isLatexPreviewFile } from "~/components/files/filePreviewMode";
 import { useProjectFileQuery } from "~/components/files/projectFilesQueryState";
@@ -20,7 +19,7 @@ import {
   type LatexVisualEditorProps,
   type LatexVisualOpenResult,
 } from "./LatexVisualEditor";
-import type { LatexBuildPageAnchors } from "../latexPageMarkers";
+import type { LatexBuildPageAnchors } from "../latexPageAnchors";
 import { ProjectOpening } from "../ProjectOpening";
 import { projectSelectionRange } from "../latexProjectRanges";
 import {
@@ -50,7 +49,7 @@ import {
   type LatexEditorSourceSnapshot,
   type LatexVisualEditOutcome,
 } from "../latexSourceEditPlan";
-import type { ResolveLatexSourceOwner } from "../latexVisualSelection";
+import type { ResolveLatexSourceOwner } from "../latexSourceSelection";
 import { projectVisualNavigation, type LatexSourceNavigation } from "../latexSourceNavigation";
 import { toastManager } from "~/components/ui/toast";
 import { beginScientUiOperation } from "~/scient/analytics/client";
@@ -129,7 +128,6 @@ function hasBibliographyCommandIn(source: string): boolean {
   cachedBibliographyProbe = { source, present };
   return present;
 }
-let equationsWarmedOnce = false;
 const refuseEdit = (): DocumentSourceEditOutcome => ({ accepted: false, reason: "unavailable" });
 function applyOwnedEdit(
   lease: MarkdownPersistenceLease | null,
@@ -474,22 +472,12 @@ export function LatexProjectVisualEditor(props: Props) {
     };
   }, [environmentId]);
   // Start module loading while the root and local declarations resolve.
-  // No manuscript bytes or editing authority pass to either worker here.
+  // No manuscript bytes or editing authority pass to the worker here.
   const warmProjection = props.stableOpening && !props.fileTruncated && props.source.length >= 4096;
-  // Even short files can open directly into a fraction. Start the converter
-  // while the assembled source and its checked owners are being resolved.
-  const warmEquations =
-    props.stableOpening &&
-    !props.fileTruncated &&
-    (equationsWarmedOnce || /\$|\\[[(]/u.test(props.source));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- start local worker resources for the opening document
   useEffect(() => {
     if (warmProjection) warmVisualProcessing();
-    if (warmEquations) {
-      equationsWarmedOnce = true;
-      warmMathReadingPreview();
-    }
-  }, [warmProjection, warmEquations]);
+  }, [warmProjection]);
   const [states, setStates] = useState(new Map<string, FileState>());
   const [pendingPaths, setPendingPaths] = useState(new Set<string>());
   // Files an insertion is about to include. Read first, so the edit that adds

@@ -1,6 +1,6 @@
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
-import type { LatexBuildPageAnchors, LatexSourcePageAnchors } from "./latexPageMarkers";
+import type { LatexBuildPageAnchors, LatexSourcePageAnchors } from "./latexPageAnchors";
 import {
   validateDocumentSourcePatches,
   DocumentSourcePatchError,

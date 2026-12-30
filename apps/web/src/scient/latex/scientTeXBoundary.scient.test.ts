@@ -37,8 +37,8 @@ function isolated(name: string, text: string) {
   return (
     staticImports.every(
       ({ moduleRequest, entries }) =>
-        ((name === "scientTeXInput.ts" && moduleRequest.value === "./scientTeX/view") ||
-          (name === "scientTeX/view.ts" && moduleRequest.value === "react")) &&
+        name === "scientTeX/view.ts" &&
+        moduleRequest.value === "react" &&
         entries.length > 0 &&
         entries.every((entry) => entry.isType),
     ) &&
@@ -80,77 +80,68 @@ it("keeps the compiler independent of the application, Ink and editor plugins", 
   }
 });
 
-it("keeps the paragraph renderer dependent only on the public display types", () => {
-  for (const name of ["scientTeXInput.ts", "scientTeX/view.ts"]) {
-    expect(isolated(name, read(name)), name).toBe(true);
+it("keeps Ink strictly LaTeX-free and dependent only on @scientfactory/scientex/display types", () => {
+  const dir = new URL("ink/src/", packages);
+  for (const entry of NodeFS.readdirSync(dir, { recursive: true })) {
+    const name = entry.toString().replaceAll("\\", "/");
+    if (!name.endsWith(".ts")) continue;
+    const url = new URL(name, dir);
+    const text = NodeFS.readFileSync(url, "utf8");
+    const { staticImports, staticExports, dynamicImports } = inspect(name, text);
+    expect(dynamicImports, name).toHaveLength(0);
+    for (const { moduleRequest, entries } of staticImports) {
+      const spec = moduleRequest.value;
+      if (spec === "@scientfactory/scientex/display") {
+        expect(
+          entries.every((e) => e.isType),
+          name,
+        ).toBe(true);
+        continue;
+      }
+      expect(spec.startsWith("."), name + " imports " + spec).toBe(true);
+      expect(new URL(spec, url).href.startsWith(dir.href), name).toBe(true);
+    }
+    for (const exp of staticExports) {
+      for (const item of exp.entries) {
+        const spec = item.moduleRequest?.value;
+        if (!spec) continue;
+        if (spec === "@scientfactory/scientex/display") expect(item.isType, name).toBe(true);
+        else expect(spec.startsWith("."), name + " exports " + spec).toBe(true);
+      }
+    }
+    expect(text, name).not.toMatch(
+      /\b(?:fetch|XMLHttpRequest|WebSocket|Worker|FileReader|showOpenFilePicker|indexedDB|localStorage|sessionStorage|desktopBridge|nativeApi|require)\b/u,
+    );
   }
+});
+
+it("keeps the public display types free of source and LaTeX dependencies", () => {
+  expect(isolated("scientTeX/view.ts", read("scientTeX/view.ts"))).toBe(true);
   for (const name of ["display.ts", "objects.ts"]) {
     expect(
       isolated(name, NodeFS.readFileSync(new URL("scientex/src/" + name, packages), "utf8")),
       name,
     ).toBe(true);
   }
-  for (const example of [
-    'import type { Doc } from "./latexVisualDocument";',
-    'export * from "./helper";',
-    'const load = () => import("./helper");',
-    "const text = block.attrs.raw;",
-  ])
-    expect(isolated("scientTeXInput.ts", example), example).toBe(false);
 });
 
-it("limits formula and table presentation to the public view, DOM and UI controls", () => {
-  const allowed = new Set([
-    "./scientTeX/view",
-    "gt-react",
-    "~/scient/bidi/englishInterfaceMessages",
-    "./mathReadingAdmission.css",
-    "react",
-    "react-dom",
-    "./VisualBlock",
-    "~/components/ui/switch",
-    "./LatexReferenceLabelControl",
-    "../writing/dockChrome",
-    "~/scient/presentation/ScientTooltip",
-  ]);
-  const tableControls = new Set([
-    ...allowed,
-    "./LatexLongTableBand",
-    "./LatexTableProperties",
-    "./LatexFooterSubmenu",
-    "./LatexSelect",
-    "./LatexLengthField",
-    "./LatexLengthField",
-    "./LatexSelect",
-    "./LatexContextMenuForm",
-    "~/components/ui/menu",
-    "~/components/ui/input",
-  ]);
-  for (const name of [
-    "FormulaSurface.tsx",
-    "mathReadingNodeView.ts",
-    "TableSurface.tsx",
-    "LatexLongTableBand.tsx",
-    "LatexTableToolbar.tsx",
-    "LatexTableProperties.tsx",
-  ]) {
-    const permitted = name.includes("Table") ? tableControls : allowed;
+it("has zero Tiptap or ProseMirror imports anywhere in Scient LaTeX", () => {
+  const violations: string[] = [];
+  for (const entry of NodeFS.readdirSync(root, { recursive: true })) {
+    const name = entry.toString().replaceAll("\\", "/");
+    if (!/\.(?:ts|tsx)$/u.test(name) || /\.(?:test|bench|testkit)\./u.test(name)) continue;
     const text = read(name);
-    const { staticImports, dynamicImports, staticExports } = inspect(name, text);
-    expect(dynamicImports, name).toHaveLength(0);
-    expect(
-      staticExports.flatMap((e) => e.entries).some((e) => e.moduleRequest),
-      name,
-    ).toBe(false);
-    for (const { moduleRequest, entries } of staticImports) {
-      expect(permitted.has(moduleRequest.value), moduleRequest.value).toBe(true);
-      if (moduleRequest.value === "./scientTeX/view")
-        expect(entries.every((e) => e.isType)).toBe(true);
+    const { staticImports, staticExports } = inspect(name, text);
+    for (const spec of [
+      ...staticImports.map((i) => i.moduleRequest.value),
+      ...staticExports.flatMap((e) => e.entries.map((i) => i.moduleRequest?.value)),
+    ]) {
+      if (spec && /^(?:@tiptap\/|prosemirror-)/u.test(spec)) {
+        violations.push(`${name}: ${spec}`);
+      }
     }
-    expect(text, name).not.toMatch(
-      /\\\\[A-Za-z]+|\b(?:attrs|source|tex|raw|numberingSource|lockedSource|getSource|getValue|postMessage|require|NodeViewProps|NodeViewRendererProps)\b/u,
-    );
   }
+  expect(violations).toEqual([]);
 });
 
 // Follow local helpers too. A text field importing the document parser just to
@@ -212,200 +203,6 @@ function checkLocalDependencies(name: string, seen: Set<string>, via: string[] =
   }
 }
 
-it("runs the substitute workspace with only display components, browser controls and test tooling", () => {
-  const seen = new Set<string>();
-  checkLocalDependencies("scientTeXWorkspaceFake.scient.browser.test.ts", seen);
-  const external = new Set([
-    "gt-react",
-    "react",
-    "react-dom",
-    "react-dom/client",
-    "mathlive/static.css?inline",
-    "mathlive/fonts.css",
-    "vite-plus/test",
-    "vitest/browser",
-    "~/scient/bidi/englishInterfaceMessages",
-  ]);
-  expect(seen).toEqual(
-    new Set([
-      "scientTeXWorkspaceFake.scient.browser.test.ts",
-      "scientTeXWorkspace.testkit.tsx",
-      "scientTeXInput.ts",
-      "scientTeX/view.ts",
-      "VisualRenderer.tsx",
-      "VisualInk.ts",
-      "ink/layout.ts",
-      "ink/semantic.ts",
-      "VisualWorkspace.tsx",
-      "VisualPaper.tsx",
-      "VisualDocument.tsx",
-      "latexOpeningPresentation.tsx",
-      "TableSurface.tsx",
-      "LatexLongTableBand.tsx",
-      "LatexProsePreview.tsx",
-      "mathReadingNodeView.ts",
-      "mathReadingPreview.ts",
-      "mathLanguageStyles.ts",
-    ]),
-  );
-  // The message helper is outside this directory. Check its imports as well.
-  seen.add("../bidi/englishInterfaceMessages.ts");
-  for (const file of seen) {
-    const text = read(file);
-    expect(text, file).not.toMatch(
-      /\b(?:fetch|XMLHttpRequest|WebSocket|Worker|FileReader|showOpenFilePicker|indexedDB|localStorage|sessionStorage|desktopBridge|nativeApi)\b/u,
-    );
-    const { staticImports, staticExports, dynamicImports } = inspect(file, text);
-    expect(dynamicImports, file).toHaveLength(0);
-    expect(
-      staticExports.some((e) => e.entries.some((item) => !allowedExport(file, item))),
-      file,
-    ).toBe(false);
-    for (const { moduleRequest, entries } of staticImports) {
-      const path = moduleRequest.value;
-      if (
-        (file === "VisualInk.ts" || file === "ink/layout.ts" || file === "ink/semantic.ts") &&
-        path === "@scientfactory/scientex/display"
-      ) {
-        expect(entries.every((e) => e.isType)).toBe(true);
-        continue;
-      }
-      if (
-        path.startsWith("./") &&
-        !path.includes("..") &&
-        file !== "../bidi/englishInterfaceMessages.ts"
-      ) {
-        if (path === "./scientTeX/view")
-          expect(
-            entries.every((e) => e.isType),
-            file,
-          ).toBe(true);
-        continue;
-      }
-      expect(external.has(path), file + " imports " + path).toBe(true);
-    }
-  }
-});
-
-it("keeps object controls and previews independent of editor nodes and document services", () => {
-  const ui = new Set([
-    "gt-react",
-    "react",
-    "~/components/ui/input",
-    "~/components/ui/menu",
-    "../writing/dockChrome",
-    "./LatexLengthField",
-    "./LatexSelect",
-    "./LatexContextMenuForm",
-    "./LatexFooterSubmenu",
-    "./LatexFooterLabel",
-    "./LatexReferenceLabelControl",
-    "~/scient/presentation/ScientTooltip",
-    "./VisualBlock",
-    "./LatexTextField",
-    "./latexProseCaret",
-    "~/lib/observeResize",
-    "./mathReadingNodeView",
-    "./mathReadingPreview",
-    "./latexSlides.css",
-    "./latexEnvironmentContainer.css",
-  ]);
-  const seen = new Set<string>();
-  for (const name of [
-    "LatexLayoutControls.tsx",
-    "LatexLengthField.tsx",
-    "LatexFigureToolbar.tsx",
-    "LatexColorBoxView.tsx",
-    "LatexListControls.tsx",
-    "LatexCodeControls.tsx",
-    "LatexHeadingToolbar.tsx",
-    "LatexCrossReferenceControl.tsx",
-    "LatexStatementTitle.tsx",
-    "LatexProsePreview.tsx",
-    "LatexSourcePiece.tsx",
-    "LatexSlideView.tsx",
-    "LatexEnvironmentContainerView.tsx",
-    "LatexFigureArtwork.tsx",
-    "FigureImage.tsx",
-  ]) {
-    checkLocalDependencies(name, seen);
-    const text = read(name);
-    const { staticImports, staticExports, dynamicImports } = inspect(name, text);
-    expect(dynamicImports, name).toHaveLength(0);
-    expect(
-      staticExports.flatMap((e) => e.entries).some((e) => e.moduleRequest),
-      name,
-    ).toBe(false);
-    for (const { moduleRequest, entries } of staticImports) {
-      const path = moduleRequest.value;
-      if (path === "./scientTeX/view")
-        expect(
-          entries.every((entry) => entry.isType),
-          name,
-        ).toBe(true);
-      else expect(ui.has(path), name + " imports " + path).toBe(true);
-    }
-    // Preserve existing selectors without treating a CSS class as a data read.
-    expect(
-      text.replaceAll(
-        /scient-latex-(?:visual-raw|source-piece|beamer-source)|data-source-piece-chip/gu,
-        "selector",
-      ),
-      name,
-    ).not.toMatch(
-      /\\\\[A-Za-z]+|\b(?:editor|attrs|raw|source|tex|setupSource|rootSource|preamble|require|postMessage|NodeViewProps)\b/u,
-    );
-  }
-});
-
-it("keeps pagination, insertion, settings, recovery and search controls free of document reads, including through helpers", () => {
-  const seen = new Set<string>();
-  for (const name of [
-    "scientTeX/latexPagedPresentation.ts",
-    "LatexBibliographyDialog.tsx",
-    "LatexFigureInsertDialog.tsx",
-    "LatexCitationControls.tsx",
-    "LatexCitationActions.tsx",
-    "LatexMathPalette.tsx",
-    "LatexGraphSketch.tsx",
-    "LatexPanelSketch.tsx",
-    "LatexCompilerControl.tsx",
-    "LatexMathMenuItems.tsx",
-    "LatexMatrixDialog.tsx",
-    "LatexVisualRecovery.tsx",
-    "LatexDocumentSettings.tsx",
-    "useLatexVisualSearch.ts",
-  ]) {
-    checkLocalDependencies(name, seen);
-    const text = read(name);
-    expect(text, name).not.toMatch(
-      /\b(?:attrs|setupSource|rootSource|currentSource|preamble|onSource|readLiveProject|getSource|postMessage)\b|\bsource\s*:\s*string/u,
-    );
-  }
-});
-
-it("isolates title, bibliography, drawing and selection views from document adapters", () => {
-  const seen = new Set<string>();
-  for (const name of [
-    "LatexTitleView.tsx",
-    "LatexFieldPiecesView.tsx",
-    "LatexReferencesPanel.tsx",
-    "LatexReferenceDialog.tsx",
-    "LatexTikzView.tsx",
-    "LatexDrawingPreview.tsx",
-    "LatexLocalSourcePanel.tsx",
-    "ArtworkTools.tsx",
-    "VisualPaper.tsx",
-    "LatexAlgorithmView.tsx",
-    "LatexAlgorithmControls.tsx",
-  ]) {
-    checkLocalDependencies(name, seen);
-    expect(read(name), name).not.toMatch(
-      /\b(?:attrs|raw|setupSource|rootSource|currentSource|preamble(?=\s*[:.}])|readLiveProject|editorSnapshot|getSource|postMessage|NodeViewProps|NodeViewRendererProps)\b|\bsource\s*:\s*string/u,
-    );
-  }
-});
-
 // The session mounts VisualWorkspace and ProjectOpening. No public component
 // may go back through a local helper to acquire the session or an editor.
 it("checks every presentation component and its local dependencies", () => {
@@ -439,7 +236,7 @@ const privateModule =
 const reads =
   /\\\\[A-Za-z]+|\.(?:attrs|source|raw|tex|setupSource|rootSource|lockedSource|sourceNode|preamble|editorSnapshot|readLiveProject)\b/gu;
 
-it("allows no source dependencies in Visual", () => {
+it("allows no source dependencies in Visual presentation files", () => {
   const exceptions: string[] = [];
   for (const name of NodeFS.readdirSync(root).sort()) {
     if (!presentation.test(name) || /\.(?:test|bench|fixture|testkit)\./u.test(name)) continue;
@@ -469,19 +266,6 @@ it("allows no source dependencies in Visual", () => {
     if (evidence.length) exceptions.push(name + " " + evidence.join(" "));
   }
   expect(exceptions).toEqual([]);
-});
-
-it("keeps document source, revision checks and history inside the ScientTeX session", () => {
-  const editor = read("scientTeX/LatexVisualEditor.tsx");
-  const start = editor.indexOf("function LatexVisualEditorReady(");
-  expect(start).toBeGreaterThan(0);
-  const host = editor.slice(start);
-  expect(host).not.toMatch(
-    /\b(?:lastCutRef|carryItemsRef|currentSourceRef|currentSnapshotRef|currentSetupSourceRef|sourceHistoryRef|queuedSourceHistoryRef|projectionRef|readProjection|readSetupSource|pendingSourceEditRef|sourceRevisionRef|acceptSourceEdit|checkpointSource|projectLatexVisualDocument|applyLatexVisualDocumentChange)\b/u,
-  );
-  expect(host).not.toMatch(
-    /\bprops\.(?:source|sourceSnapshot|initialProjection|resolveSourceOwner|readLiveProject|onEdit|onDocumentChange|sourceOwner|sourceSession|confirmedReferenceSource)\b/u,
-  );
 });
 
 // The view's own import graph cannot see props passed by an adapter.

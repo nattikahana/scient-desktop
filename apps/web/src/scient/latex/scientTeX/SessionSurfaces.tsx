@@ -1,5 +1,3 @@
-import { NodeViewWrapper, NodeViewContent } from "@tiptap/react";
-import { BlockBindings } from "../VisualBlock";
 import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { SurfaceConnection, WorkspaceSurfaces } from "./view";
@@ -19,6 +17,7 @@ function destination(name: keyof WorkspaceSurfaces) {
   };
   return { element, connect };
 }
+
 export function useWorkspaceSurfaces() {
   return useState(() => {
     const paper = destination("document");
@@ -42,7 +41,6 @@ export function useWorkspaceSurfaces() {
   })[0];
 }
 
-const editingBlocks = { frame: NodeViewWrapper, body: NodeViewContent<"div" | "span"> };
 export function SessionSurfaces({
   connections: { hosts },
   content,
@@ -52,11 +50,7 @@ export function SessionSurfaces({
 }) {
   return (
     <>
-      {createPortal(
-        <BlockBindings value={editingBlocks}>{content.document}</BlockBindings>,
-        hosts.document,
-        "document",
-      )}
+      {createPortal(content.document, hosts.document, "document")}
       {createPortal(content.tools, hosts.tools, "tools")}
       {createPortal(content.references, hosts.references, "references")}
       {createPortal(content.status, hosts.status, "status")}

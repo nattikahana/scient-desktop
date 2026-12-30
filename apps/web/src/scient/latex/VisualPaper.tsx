@@ -1,4 +1,3 @@
-import { VisualDocument } from "./VisualDocument";
 import { useLayoutEffect, useRef, useCallback, type CSSProperties } from "react";
 import type { OutlineItem, PaperView, WorkspaceSurfaces } from "./scientTeX/view";
 import { T, useGT } from "gt-react";
@@ -70,7 +69,7 @@ export function VisualPaper({
     (element: HTMLDivElement | null) => {
       if (!element) return;
       paper.current = element;
-      if (typeof connect === "function") return connect(element);
+      return connect(element);
     },
     [connect],
   );
@@ -128,9 +127,7 @@ export function VisualPaper({
             data-document-class={documentClass}
             data-title-page={titlePage || undefined}
             ref={attach}
-          >
-            {typeof connect === "function" ? null : <VisualDocument document={connect} />}
-          </div>
+          />
         </div>
         {/* Keep the stage stable when the selection moves into an equation. */}
         <div className="scient-latex-selection-host" aria-hidden="true" />

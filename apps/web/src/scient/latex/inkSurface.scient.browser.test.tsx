@@ -18,7 +18,7 @@ import { planVisualProjectEdit } from "./latexProjectVisual";
 import { createLatexEditorSourceSnapshot, invertLatexSourcePatches } from "./latexSourceEditPlan";
 import { rangeFixture } from "./scientTeXRangeFixture";
 import { createInkSession } from "./scientTeX/inkDocument";
-import { createLayout } from "./ink/layout";
+import { createLayout } from "@scientfactory/ink/ink/layout";
 import { readStoredRecovery, removeRecovery } from "./scientTeX/visualRecovery";
 import {
   clearVisualDraft,
@@ -577,15 +577,13 @@ it("wires Document menu controls (Title & authors, Document settings, References
   }
 });
 
-it("keeps both engines behind the same Visual workspace chrome for comparison", async () => {
-  const previous = localStorage.getItem("scient.ink");
+it("renders Ink inside the unified Visual workspace chrome with no standalone Ink UI or ProseMirror", async () => {
   const previousRow = getClientSettings().formattingRowVisible;
   await updateClientSettings({ formattingRowVisible: true });
   const container = document.createElement("div");
   container.style.cssText = "width:960px;height:600px";
   document.body.append(container);
-  async function inspect(preference: "off" | "on") {
-    localStorage.setItem("scient.ink", preference);
+  try {
     const f = rangeFixture("\\section{One}\r\n\r\nHello world");
     await using screen = await render(
       <div style={{ height: 560 }}>
@@ -606,39 +604,17 @@ it("keeps both engines behind the same Visual workspace chrome for comparison", 
     );
     const root = screen.container;
     await expect
-      .poll(
-        () =>
-          preference === "on"
-            ? root.querySelector("[data-scient-ink]")
-            : root.querySelector(".ProseMirror"),
-        { timeout: 20000 },
-      )
+      .poll(() => root.querySelector("[data-scient-ink]"), { timeout: 20000 })
       .toBeTruthy();
     const toolbar = root.querySelector('[role="toolbar"][aria-label="Writing tools"]');
     expect(toolbar).toBeTruthy();
-    const labels = Array.from(toolbar!.querySelectorAll<HTMLButtonElement>("button")).map(
-      (btn) => btn.getAttribute("aria-label") ?? btn.textContent?.trim() ?? "",
-    );
-    return {
-      hasWorkspace: Boolean(root.querySelector(".scient-latex-visual-workspace")),
-      hasPaper: Boolean(root.querySelector(".scient-latex-visual-paper")),
-      hasFooter: Boolean(root.querySelector(".scient-latex-reader-footer")),
-      hasStandaloneInkUi: Boolean(root.querySelector("[data-ink-action]")),
-      labels,
-    };
-  }
-  try {
-    const standard = await inspect("off");
-    const ink = await inspect("on");
-    expect(ink.hasWorkspace).toBe(standard.hasWorkspace);
-    expect(ink.hasPaper).toBe(standard.hasPaper);
-    expect(ink.hasFooter).toBe(standard.hasFooter);
-    expect(ink.hasStandaloneInkUi).toBe(false);
-    expect(ink.labels).toEqual(standard.labels);
+    expect(Boolean(root.querySelector(".scient-latex-visual-workspace"))).toBe(true);
+    expect(Boolean(root.querySelector(".scient-latex-visual-paper"))).toBe(true);
+    expect(Boolean(root.querySelector(".scient-latex-reader-footer"))).toBe(true);
+    expect(Boolean(root.querySelector("[data-ink-action]"))).toBe(false);
+    expect(Boolean(root.querySelector(".ProseMirror"))).toBe(false);
   } finally {
     await updateClientSettings({ formattingRowVisible: previousRow });
-    if (previous === null) localStorage.removeItem("scient.ink");
-    else localStorage.setItem("scient.ink", previous);
     container.remove();
   }
 });
@@ -971,7 +947,7 @@ it("displays recovery offers directly inside Ink without falling back to standar
   }
 });
 
-it("uses standard Visual without publishing an edit when scient.ink is explicitly off", async () => {
+it("always renders with Ink and never mounts ProseMirror even if legacy scient.ink=off is present", async () => {
   const previous = localStorage.getItem("scient.ink");
   const container = document.createElement("div");
   container.style.cssText = "height:520px;width:820px";
@@ -994,9 +970,9 @@ it("uses standard Visual without publishing an edit when scient.ink is explicitl
       { container, router: false },
     );
     await expect
-      .poll(() => screen.container.querySelector(".ProseMirror")?.textContent, { timeout: 20000 })
-      .toContain("Plain");
-    expect(screen.container.querySelector("[data-scient-ink]")).toBeNull();
+      .poll(() => screen.container.querySelector("[data-scient-ink]"), { timeout: 20000 })
+      .toBeTruthy();
+    expect(screen.container.querySelector(".ProseMirror")).toBeNull();
     expect(f.writes).toEqual([]);
     expect(f.read().document.source).toBe(f.initial);
   } finally {

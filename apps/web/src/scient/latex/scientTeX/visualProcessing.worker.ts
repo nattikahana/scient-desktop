@@ -1,58 +1,27 @@
-import { applyLatexVisualDocumentChange, compileScientTeX } from "../latexVisualDocument";
+import { compileScientTeX } from "../latexVisualDocument";
 import { bibliographyChoices, documentReferenceChoices } from "../latexAuthoringModel";
-import {
-  visualChangeReply,
-  type VisualProcessingRequest,
-  type VisualProcessingReply,
-} from "./visualProcessingProtocol";
-import { createVisualProcessingState } from "./visualProcessingState";
-
-const state = createVisualProcessingState();
+import type { VisualProcessingRequest, VisualProcessingReply } from "./visualProcessingProtocol";
 
 self.addEventListener("message", (event: MessageEvent<VisualProcessingRequest>) => {
-  const { id } = event.data;
-  const input =
-    event.data.input.kind === "change-delta" ? state.expand(event.data.input) : event.data.input;
-  if (!input) {
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- This dedicated worker replies to its owner; its API has no target origin.
-    self.postMessage({ id, output: null, needsFull: true } satisfies VisualProcessingReply);
-    return;
-  }
+  const { id, input } = event.data;
   const reply: VisualProcessingReply = { id, output: null };
   try {
     if (input.kind === "project") {
       const projection = compileScientTeX(input.source, 0, input.setupSource);
-      const projectionBytes = state.sizeOf(projection);
-      reply.output = { kind: "project", projection, projectionBytes };
-      // Nearby fragments are cached by the window. Retaining them here
-      // would evict the full-document bases used for incremental edits.
-      if (!input.fragment) reply.retained = state.retain(id, projection, projectionBytes);
-    } else if (input.kind === "references")
+      reply.output = { kind: "project", projection };
+    } else if (input.kind === "references") {
       reply.output = { kind: "references", choices: documentReferenceChoices(input.source) };
-    else if (input.kind === "bibliography")
+    } else if (input.kind === "bibliography") {
       reply.output = {
         kind: "bibliography",
         choices: bibliographyChoices(input.source, input.path),
       };
-    else {
-      const notices: string[] = [];
-      const change = applyLatexVisualDocumentChange(input.source, input.projection, input.content, {
-        rootSource: input.rootSource,
-        setupSource: input.setupSource,
-        allowRootUpdates: input.allowRootUpdates,
-        incremental: input.incremental === true,
-        origins: input.origins ?? null,
-        onMissingRequirement: (notice) => notices.push(notice),
-      });
-      reply.output = visualChangeReply(input, change, notices);
-      if (change) reply.retained = state.retain(id, change.projection);
     }
   } catch {
-    // Model failure leaves the draft with the renderer. Cache failure alone
-    // still delivers the result, with no base for subsequent deltas.
+    // Worker failure falls back safely on the caller.
   }
-  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- This dedicated worker replies to its owner; its API has no target origin.
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Dedicated worker replies to its owner.
   self.postMessage(reply);
 });
-// oxlint-disable-next-line unicorn/require-post-message-target-origin -- This dedicated worker replies to its owner; its API has no target origin.
+// oxlint-disable-next-line unicorn/require-post-message-target-origin -- Dedicated worker readiness signal.
 self.postMessage({ ready: true });

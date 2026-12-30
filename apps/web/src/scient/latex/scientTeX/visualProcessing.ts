@@ -3,14 +3,11 @@ import type {
   VisualProcessingOutput,
   VisualProcessingReply,
 } from "./visualProcessingProtocol";
-import type { LatexVisualDocument } from "../latexVisualDocument";
-import { visualChangeDelta } from "./visualProcessingState";
 
 type Job = {
   id: number;
   input: VisualProcessingInput;
   complete: ((output: VisualProcessingOutput | null) => void) | undefined;
-  delta: boolean;
 };
 const pending = new Map<number, Job>();
 let worker: Worker | undefined;
@@ -19,7 +16,6 @@ let sequence = 0;
 let active: Job | undefined;
 let timeout: ReturnType<typeof setTimeout> | undefined;
 let idle: ReturnType<typeof setTimeout> | undefined;
-let bases = new WeakMap<LatexVisualDocument, number>();
 
 function deliver(job: Job | undefined, output: VisualProcessingOutput | null) {
   try {
@@ -35,7 +31,6 @@ function stop() {
   worker?.terminate();
   worker = undefined;
   ready = false;
-  bases = new WeakMap();
 }
 
 function finish(output: VisualProcessingOutput | null) {
@@ -49,10 +44,8 @@ function finish(output: VisualProcessingOutput | null) {
   }
 }
 
-function send(owner: Worker, job: Job, retry = false) {
+function send(owner: Worker, job: Job) {
   clearTimeout(timeout);
-  // Only a full open may take a manuscript-sized budget. Keep interactive
-  // changes bounded, and keep cancellation immediate when switching files.
   const budget =
     job.input.kind === "project"
       ? Math.min(
@@ -65,43 +58,15 @@ function send(owner: Worker, job: Job, retry = false) {
     finish(null);
   }, budget);
   try {
-    const { input } = job;
-    const delta =
-      !retry && input.kind === "change"
-        ? visualChangeDelta(input, bases.get(input.projection))
-        : null;
-    job.delta = delta !== null;
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Dedicated Worker.postMessage accepts transfers, not a window target origin.
-    owner.postMessage({ id: job.id, input: delta ?? input });
+    owner.postMessage({ id: job.id, input: job.input });
   } catch {
     finish(null);
   }
 }
 
-function receive(owner: Worker, { id, output, needsFull, retained }: VisualProcessingReply) {
+function receive({ id, output }: VisualProcessingReply) {
   if (!active || active.id !== id) return;
-  if (needsFull && active.delta) return send(owner, active, true);
-  const { input } = active;
-  if (output?.kind === "accepted" || output?.kind === "change") {
-    if (input.kind !== "change" || input.snapshotId !== output.snapshotId) return finish(null);
-    if (output.kind === "accepted") {
-      const { content } = input;
-      const blocks = output.blocks.map((block, i) => ({
-        ...block,
-        node: block.node ?? content.content![i]!,
-      }));
-      output = {
-        kind: "change",
-        snapshotId: output.snapshotId,
-        notices: output.notices,
-        change: { ...output.edit, projection: { ...output.metadata, content, blocks } },
-      };
-    }
-  }
-  if (retained) {
-    if (output?.kind === "project") bases.set(output.projection, id);
-    if (output?.kind === "change" && output.change) bases.set(output.change.projection, id);
-  }
   finish(output);
 }
 
@@ -140,7 +105,7 @@ function pump(warm = false) {
             clearTimeout(timeout);
             ready = true;
             pump();
-          } else receive(owner, event.data);
+          } else receive(event.data);
         },
       );
       const failed = (event: Event) => {
@@ -161,7 +126,6 @@ function pump(warm = false) {
   }
   if (!ready) return;
   const priority = ({ input }: Job) => {
-    if (input.kind === "change") return 0;
     if (input.kind !== "project") return 2;
     if (input.fragment === "preview") return 3;
     return input.fragment === "edit" ? 0 : 1;
@@ -179,15 +143,13 @@ export function processVisualDocument(
   complete: (output: VisualProcessingOutput | null) => void,
   options: { readonly keepWorkerOnCancel?: boolean } = {},
 ) {
-  const job: Job = { id: ++sequence, input, complete, delta: false };
+  const job: Job = { id: ++sequence, input, complete };
   pending.set(job.id, job);
   pump();
   return () => {
     job.complete = undefined;
     pending.delete(job.id);
     if (active === job && !options.keepWorkerOnCancel) {
-      // Superseded work cannot publish an edit. Release its CPU and deadline
-      // rather than holding the next document behind an abandoned parse.
       stop();
       finish(null);
     }

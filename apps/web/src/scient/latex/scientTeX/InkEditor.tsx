@@ -114,7 +114,7 @@ import { LatexLinkDialog } from "../LatexLinkDialog";
 import { LatexFigureInsertDialog } from "../LatexFigureInsertDialog";
 import { LatexBibliographyDialog } from "../LatexBibliographyDialog";
 import type { LatexDocumentSettingsSection } from "../LatexDocumentSettings";
-import { LatexDocumentAuthoring } from "../latexObjectAuthoring";
+import { LatexDocumentAuthoring } from "../latexAuthoringContext";
 import { LatexTikzArtwork } from "./Artwork";
 import { DocumentReferenceDialog, DocumentReferencesPanel } from "./documentTools";
 import { DocumentSettings } from "./DocumentSettings";
@@ -147,8 +147,8 @@ import {
 import { latexDocumentLanguage, latexLanguageFont } from "../latexLanguage";
 import { latexDocumentColors } from "../latexColorBoxes";
 import { latexDocumentLinkColors } from "../latexDocumentLinks";
-import { latexDocumentHeadingStyles } from "../latexTypingShortcuts";
-import { latexFontAvailable, latexFontEngine } from "../latexFontCommands";
+import { latexDocumentHeadingStyles } from "../latexHeadingStyles";
+import { latexFontAvailable, latexFontEngine } from "../latexFontInfo";
 import {
   latexOwnedSourcePatch,
   type LatexSourceEdit,
@@ -287,21 +287,6 @@ function InkDocumentFooter({
   return <DocumentFooter {...props} words={current} />;
 }
 
-export function inkEnabled(_settings: LatexVisualEditorProps) {
-  try {
-    if (localStorage.getItem("scient.ink") === "off") return false;
-    if (
-      (localStorage.getItem("scient.live") === "on" ||
-        localStorage.getItem("scient.live.range") === "on") &&
-      localStorage.getItem("scient.ink") !== "on"
-    )
-      return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function InkVisualNotice(props: { message: ReactNode; children: ReactNode }) {
   return (
     <div className="scient-latex-visual-notice" role="status" aria-live="polite">
@@ -377,7 +362,7 @@ export function InkEditor({
   projection,
   journalOffer,
   onJournalResolved,
-  standard,
+  onUnavailable,
   renderFigure,
 }: {
   renderFigure: (
@@ -388,7 +373,7 @@ export function InkEditor({
   projection: LatexVisualDocument;
   journalOffer?: JournalOffer | undefined;
   onJournalResolved?: () => void;
-  standard: () => void;
+  onUnavailable: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -523,7 +508,7 @@ export function InkEditor({
     if (nextSession.canOpen) {
       setActiveView({ projection: nextProjection, session: nextSession });
     } else {
-      standard();
+      onUnavailable();
     }
     return true;
   });
@@ -942,7 +927,7 @@ export function InkEditor({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- adopt compatible Source edits in place, or reproject cleanly into a fresh Ink session
   useLayoutEffect(() => {
     if (!canOpen) {
-      standard();
+      onUnavailable();
       return;
     }
     if (settings.sourceSnapshot.id !== session.current().id) {
@@ -975,7 +960,7 @@ export function InkEditor({
           setActiveView({ projection: nextProjection, session: nextSession });
           setStoredRecovery(readStoredRecovery(settings.draftKey, settings.projectRecovery));
         } else {
-          standard();
+          onUnavailable();
         }
       });
       return () => {
@@ -983,7 +968,7 @@ export function InkEditor({
       };
     }
     if (!session.valid()) {
-      standard();
+      onUnavailable();
       return;
     }
     identity.current = settings.sourceOwner;
@@ -1000,7 +985,7 @@ export function InkEditor({
     write,
     read,
     reveal,
-    standard,
+    onUnavailable,
   ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- surface storage errors and detached held input in Ink's recovery bar
@@ -2734,12 +2719,7 @@ export function InkEditor({
                 />
               )}
               <DocumentReferenceDialog
-                owner={{
-                  ...settings,
-                  initialProjection: activeProjection,
-                  journalOffer: undefined,
-                  onJournalResolved: () => {},
-                }}
+                owner={settings}
                 open={referenceOpen && !readOnly}
                 onOpenChange={setReferenceOpen}
                 mode={referenceMode}
@@ -2825,12 +2805,7 @@ export function InkEditor({
           references:
             referencesOpen || referencesRequest > 0 ? (
               <DocumentReferencesPanel
-                owner={{
-                  ...settings,
-                  initialProjection: activeProjection,
-                  journalOffer: undefined,
-                  onJournalResolved: () => {},
-                }}
+                owner={settings}
                 open={referencesOpen}
                 request={{ sequence: referencesRequest }}
                 onClose={() => {

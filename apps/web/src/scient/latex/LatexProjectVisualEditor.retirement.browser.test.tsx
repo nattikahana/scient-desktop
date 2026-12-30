@@ -129,8 +129,12 @@ import { assembleVisualProject } from "./latexProjectVisual";
 import { bibliographyChangePublished } from "./latexBibliographyModel";
 import { LatexProjectVisualEditor } from "./scientTeX/LatexProjectVisualEditor";
 import { applyVisualFileEdit } from "./latexVisualFileEdit";
-import { latexBlockReplacement } from "./latexBlockConversion";
 import type { LatexVisualEditorProps } from "./scientTeX/LatexVisualEditor";
+
+const latexBlockReplacement = (source: string, from: number, to: number, replacement: string) => ({
+  source,
+  patches: [latexOwnedSourcePatch(source, from, to, replacement)!],
+});
 import { chapterEdges, tex, addPackage } from "./latexOwnership.testkit";
 import { project, walk } from "./latexVisualDocument.testkit";
 import { applyLatexVisualDocumentChange } from "./latexVisualDocument";

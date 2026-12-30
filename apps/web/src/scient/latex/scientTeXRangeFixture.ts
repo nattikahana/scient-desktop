@@ -8,8 +8,6 @@ import {
   type LatexVisualEditOutcome,
 } from "./latexSourceEditPlan";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
-import { LiveIndex } from "./scientTeXLive";
-import { createScientTeXRangeEditor } from "./scientTeXRange";
 
 const root = "paper.tex";
 export function rangeFixture(body: string) {
@@ -31,8 +29,6 @@ export function rangeFixture(body: string) {
   }
   let current = assemble(initial);
   const doc = projectLatexVisualDocument(current.document.source);
-  const index = new LiveIndex();
-  index.install(doc, current);
   function write({
     snapshot,
     edit,
@@ -53,6 +49,5 @@ export function rangeFixture(body: string) {
     };
   }
   const read = () => current;
-  const editor = createScientTeXRangeEditor(index, doc, read, write)!;
-  return { initial, doc, index, read, write, writes, ...editor };
+  return { initial, doc, read, write, writes };
 }

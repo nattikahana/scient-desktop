@@ -7,7 +7,7 @@ import { MATH_SYMBOLS, mathSymbolCommand, type MathSymbol } from "../mathSymbols
 import { mathPaletteGroup, mathPaletteSymbols, searchMathPalette } from "../mathSymbolPalette";
 import { mathSymbolPreview } from "../mathSymbolPresentation";
 import { mathSymbolShortcuts } from "../mathSymbolShortcuts";
-import { LatexAuthoringContext } from "../latexObjectAuthoring";
+import { LatexAuthoringContext } from "../latexAuthoringContext";
 import { latexDocumentMathSetup } from "../latexDocumentMacros";
 import { latexPackageInventory } from "../latexPackages";
 function paletteShortcuts(preferences: ReturnType<typeof getKeyboardPreferences>["preferences"]) {

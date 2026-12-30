@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { parseLine } from "./inkParse";
+import { parseLine } from "@scientfactory/scientex/compiler/inkParse";
 import type { InkNode } from "./view";
 
 function row(...items: InkNode[]): InkNode {

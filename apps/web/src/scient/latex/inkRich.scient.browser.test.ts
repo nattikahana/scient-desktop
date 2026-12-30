@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
-import { mountInk } from "./VisualInk";
+import { mountInk } from "@scientfactory/ink";
 import { createInkSession } from "./scientTeX/inkDocument";
 import { rangeFixture } from "./scientTeXRangeFixture";
 

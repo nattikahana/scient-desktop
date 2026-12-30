@@ -1,6 +1,15 @@
 import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
-import type { LatexSourceHistory } from "./LatexSourceStep";
-import { invertLatexSourcePatches, latexOwnedSourcePatch } from "./latexSourceEditPlan";
+import {
+  invertLatexSourcePatches,
+  latexOwnedSourcePatch,
+  type LatexSourceEdit,
+} from "./latexSourceEditPlan";
+
+/** Session-only source facts attached to the editor's existing document history. */
+export interface LatexSourceHistory {
+  edit: LatexSourceEdit | null;
+  inverse: LatexSourceEdit | null;
+}
 
 interface PhysicalFile {
   documentId: string;

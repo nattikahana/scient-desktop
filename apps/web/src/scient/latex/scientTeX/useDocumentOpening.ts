@@ -1,6 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { processVisualDocument } from "./visualProcessing";
-import { warmMathReadingPreview } from "./mathReadingPreview";
 import { retainEquationDatabase } from "../equationCheckpoint";
 import { restoreHeldKeys } from "./visualRecovery";
 import { prepareVisualTypingRecovery, type JournalOffer } from "./visualTypingJournal";
@@ -163,14 +162,13 @@ export function useDocumentOpening(props: LatexVisualEditorProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prepares the projection for a new editor, cancelling obsolete reads
   useEffect(() => {
     if (ready || failure || typeof Worker === "undefined") return;
-    if (props.stableOpening && /\$|\\[[(]/u.test(source)) warmMathReadingPreview();
     return processVisualDocument({ kind: "project", source, setupSource }, (result) => {
       const projection = result?.kind === "project" ? result.projection : null;
       if (result?.kind === "project")
         visualProjectionCache.put(source, setupSource, result.projection, result.projectionBytes);
       accept(identity, source, setupSource, projection);
     });
-  }, [ready, failure, identity, source, setupSource, props.stableOpening]);
+  }, [ready, failure, identity, source, setupSource]);
   const reportOpenFailure = useEffectEvent((reason: "recovery" | "projection") => {
     props.onOpenResult?.({ outcome: "open-error", reason });
   });

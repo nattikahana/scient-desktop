@@ -1,4 +1,3 @@
-import type { JSONContent } from "@tiptap/core";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { expect } from "vite-plus/test";
 import { invertLatexSourcePatches } from "./latexSourceEditPlan";
@@ -7,6 +6,8 @@ import {
   projectLatexVisualDocument,
   type LatexVisualDocument,
 } from "./latexVisualDocument";
+
+type JSONContent = LatexVisualDocument["content"];
 
 export const article = (body: string, preamble = "") =>
   `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;

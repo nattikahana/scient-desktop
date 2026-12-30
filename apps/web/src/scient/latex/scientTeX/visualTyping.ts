@@ -1,14 +1,7 @@
 import { diffArrays } from "diff";
 import { sha256 } from "@noble/hashes/sha2";
 import { deflateSync, inflateSync, strFromU8, strToU8 } from "fflate";
-import type { JSONContent } from "@tiptap/core";
-import type { Node as DocumentNode } from "@tiptap/pm/model";
-import type { Transaction } from "@tiptap/pm/state";
-import { ReplaceStep, type Step } from "@tiptap/pm/transform";
-import { LatexSourceStep } from "../LatexSourceStep";
-import { serializedVisualDocument } from "./visualDocumentJson";
-import { LATEX_WRAPPER_COMPOSITION, LATEX_WRAPPER_EDIT } from "../latexWrapperTyping";
-import type { LatexBlockOrigins } from "../latexBlockOrigins";
+import type { LatexBlockOrigins } from "@scientfactory/scientex/latexBlockOrigins";
 import {
   applyLatexVisualDocumentChange,
   latexVisualNodeSignature,
@@ -17,71 +10,7 @@ import {
   type LatexVisualDocument,
 } from "../latexVisualDocument";
 
-/** Source history annotations have no content or positional effect. */
-export function isSourceHistoryAnnotation(step: Step): boolean {
-  return step instanceof LatexSourceStep && step.from === step.to && step.slice.size === 0;
-}
-
-/** Classify editor operations only. No source parsing, serialization or TeX checks. */
-export function isOrdinaryTyping(transaction: Transaction): boolean {
-  // An edit across a wrapper's edge is checked before it shows: it may be refused. The deletion
-  // a composition starts with waits for the composed text, which is typing.
-  if (transaction.getMeta(LATEX_WRAPPER_COMPOSITION)) return true;
-  if (transaction.getMeta(LATEX_WRAPPER_EDIT)) return false;
-  let textChanged = false;
-  const ordinary = transaction.steps.every((step, index) => {
-    if (isSourceHistoryAnnotation(step)) return true;
-    if (!(step instanceof ReplaceStep)) return false;
-    textChanged = true;
-    const doc = transaction.docs[index]!;
-    const from = doc.resolve(step.from);
-    const to = doc.resolve(step.to);
-    if (
-      !from.sameParent(to) ||
-      !["paragraph", "heading"].includes(from.parent.type.name) ||
-      step.slice.openStart !== 0 ||
-      step.slice.openEnd !== 0
-    )
-      return false;
-    let textOnly = true;
-    from.parent.nodesBetween(from.parentOffset, to.parentOffset, (node: DocumentNode) => {
-      if (!node.isText) textOnly = false;
-      return textOnly;
-    });
-    step.slice.content.forEach((node) => {
-      if (!node.isText) textOnly = false;
-    });
-    return textOnly;
-  });
-  return ordinary && textChanged;
-}
-
-/** Reuse the projection's editing capabilities; inspect only the changed text slot. */
-export function isSourceOwnedTyping(
-  transaction: Transaction,
-  editableBlock: (index: number) => boolean,
-): boolean {
-  if (!isOrdinaryTyping(transaction)) return false;
-  return transaction.steps.every((step, index) => {
-    if (isSourceHistoryAnnotation(step)) return true;
-    if (!(step instanceof ReplaceStep)) return false;
-    const from = transaction.docs[index]!.resolve(step.from);
-    if (!editableBlock(from.index(0))) return false;
-    for (let depth = 1; depth <= from.depth; depth++)
-      if (from.node(depth).attrs.editable === false) return false;
-    // New formatting needs its own capability/package check. Continuing an
-    // existing style needs only escaping and patching its text argument.
-    const marks = from.marks();
-    let existingStyle = true;
-    // The piece a composition's deletion leaves carries the wrappers that stood there.
-    if (transaction.getMeta(LATEX_WRAPPER_COMPOSITION)) return true;
-    step.slice.content.forEach((node) => {
-      if (node.marks.some((mark) => !marks.some((existing) => existing.eq(mark))))
-        existingStyle = false;
-    });
-    return existingStyle;
-  });
-}
+type JSONContent = LatexVisualDocument["content"];
 
 /** A list or a quote, whose children carry ids of their own level, or another block. */
 const blockLevel = (type: string | undefined) =>
@@ -723,44 +652,6 @@ export function parseTypingDraft(stored: string): TypingDraft | null {
       return null;
     return { baseSource: value.baseSource, content: value.content as JSONContent };
   } catch {
-    return null;
-  }
-}
-
-export function typingSnapshot(
-  baseSource: string,
-  doc: DocumentNode,
-  purpose: "live" | "parked" = "live",
-): string {
-  return storedTypingSnapshot(
-    `{"baseSource":${JSON.stringify(baseSource)},"content":${serializedVisualDocument(doc)}}`,
-    purpose,
-  );
-}
-
-/**
- * Used after paint or on exit, never on the ordinary input path. Returns the
- * identity of the snapshot it stored, so the writer can later remove exactly
- * that version; null when nothing was stored.
- */
-export function retainTypingDraft(
-  key: string,
-  baseSource: string,
-  doc: DocumentNode,
-  previousIdentity: string | null = null,
-): string | null {
-  try {
-    const stored = typingSnapshot(baseSource, doc);
-    const occupant = localStorage.getItem(keyFor(key));
-    if (occupant !== null && occupant !== previousIdentity && occupant !== stored) {
-      // Another window may own the only durable copy of this writing.
-      window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
-      return null;
-    }
-    localStorage.setItem(keyFor(key), stored);
-    return stored;
-  } catch {
-    window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
     return null;
   }
 }

@@ -1,10 +1,5 @@
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
-import { Decoration, DecorationSet } from "@tiptap/pm/view";
-
 import { GUIDED_ENVIRONMENT, guidanceText } from "./latexGuidanceText";
 import type { LatexVisualDocument } from "./latexVisualDocument";
-import "./latexGuidance.css";
 
 export { guidanceText } from "./latexGuidanceText";
 
@@ -35,65 +30,4 @@ export function latexGuidance(
     if (found) guidance.set(index, found);
   });
   return guidance;
-}
-
-/** The empty paragraph a block offers for writing: itself, or an environment's only paragraph. */
-function emptyParagraph(
-  node: ProseMirrorNode,
-  position: number,
-): { readonly node: ProseMirrorNode; readonly position: number } | null {
-  if (node.type.name === "paragraph") return node.childCount === 0 ? { node, position } : null;
-  const only = node.childCount === 1 ? node.firstChild : null;
-  return only?.type.name === "paragraph" && only.childCount === 0
-    ? { node: only, position: position + 1 }
-    : null;
-}
-
-const latexGuidanceKey = new PluginKey("scientLatexGuidance");
-
-/** Whether an editor already runs this version of the guidance plugin. */
-export function hasLatexGuidance(state: EditorState): boolean {
-  return state.plugins.some((plugin) => plugin.spec.key === latexGuidanceKey);
-}
-
-/**
- * Match guidance by block position, not persistent node identity, which survives edits. Draw
- * nothing while structural source/projection blocks disagree; guidance must never mutate content.
- */
-export function latexGuidancePlaceholders(projection: () => LatexVisualDocument | null) {
-  let drawn: {
-    readonly doc: ProseMirrorNode;
-    readonly projection: LatexVisualDocument;
-    readonly guidance: ReadonlyMap<number, string>;
-    readonly decorations: DecorationSet | null;
-  } | null = null;
-  return new Plugin({
-    key: latexGuidanceKey,
-    props: {
-      decorations(state) {
-        const current = projection();
-        if (!current) return null;
-        if (drawn?.doc === state.doc && drawn.projection === current) return drawn.decorations;
-        // Reuse the source scan while typing or installing another slice of the same projection.
-        const guidance = drawn?.projection === current ? drawn.guidance : latexGuidance(current);
-        const decorations: Decoration[] = [];
-        if (guidance.size > 0 && state.doc.childCount === current.blocks.length)
-          state.doc.forEach((node, offset, index) => {
-            const text = guidance.get(index);
-            if (text === undefined || node.type.name !== current.blocks[index]!.node.type) return;
-            const place = emptyParagraph(node, offset);
-            if (place)
-              decorations.push(
-                Decoration.node(place.position, place.position + place.node.nodeSize, {
-                  class: "scient-latex-guidance",
-                  "data-guidance": text,
-                }),
-              );
-          });
-        const set = decorations.length > 0 ? DecorationSet.create(state.doc, decorations) : null;
-        drawn = { doc: state.doc, projection: current, guidance, decorations: set };
-        return set;
-      },
-    },
-  });
 }

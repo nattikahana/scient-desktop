@@ -11,7 +11,7 @@ import {
   scientAnalyticsProductContext,
   useScientAnalyticsView,
 } from "~/scient/analytics/client";
-import type { LatexSourceOwner } from "../latexVisualSelection";
+import type { LatexSourceOwner } from "../latexSourceSelection";
 import type { LatexVisualOpenResult } from "../scientTeX/LatexVisualEditor";
 import type { FilePostRender } from "~/scient/fileSurfaces/StaticTextFileSurface";
 import { SourceCitationActions } from "~/scient/fileSurfaces/SourceCitationActions";
@@ -125,7 +125,7 @@ import {
   requestLatexInverseSync,
   requestLatexPageAnchors,
 } from "../client";
-import type { LatexBuildPageAnchors } from "../latexPageMarkers";
+import type { LatexBuildPageAnchors } from "../latexPageAnchors";
 import { useLatexDocumentResolution } from "../useLatexDocumentResolution";
 import { LatexDocumentPreparation } from "../latexOpeningPresentation";
 import {

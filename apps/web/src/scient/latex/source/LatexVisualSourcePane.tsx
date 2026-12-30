@@ -11,7 +11,7 @@ import { latexSourceRevealRange } from "../latexSourceRevealRange";
 import type { MarkdownPersistenceLease } from "../../markdownEditor/persistence/markdownPersistenceRegistry";
 import { ScientMarkdownPersistenceNotice } from "../../markdownEditor/ui/ScientMarkdownPersistenceNotice";
 import { useMarkdownPersistenceLease } from "../../markdownEditor/persistence/useMarkdownPersistenceLease";
-import { resolveLatexCitationSource } from "../latexVisualSelection";
+import { resolveLatexCitationSource } from "../latexSourceSelection";
 import { sourcePositionFromPointerEvent } from "../latexSourceNavigation";
 import { useLatexSourceCitationOpen, type LatexCitationOpener } from "./useLatexCitationOpener";
 import { msg, T, useGT } from "gt-react";

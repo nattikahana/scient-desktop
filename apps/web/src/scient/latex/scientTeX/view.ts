@@ -217,9 +217,7 @@ export interface FieldDocument {
  * Native editing, history and all file operations belong to the session. */
 export type SurfaceConnection = (host: HTMLDivElement | null) => (() => void) | undefined;
 export type WorkspaceSurfaces = Readonly<
-  Record<"tools" | "references" | "status", SurfaceConnection> & {
-    document: SurfaceConnection | FieldDocument;
-  }
+  Record<"document" | "tools" | "references" | "status", SurfaceConnection>
 >;
 
 export interface ScientTeXWorkspace {

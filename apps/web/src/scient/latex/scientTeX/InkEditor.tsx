@@ -279,7 +279,13 @@ function InkDocumentFooter({
 export function inkEnabled(settings: LatexVisualEditorProps) {
   try {
     const key = settings.draftKey;
-    if (localStorage.getItem("scient.ink") !== "on") return false;
+    if (localStorage.getItem("scient.ink") === "off") return false;
+    if (
+      (localStorage.getItem("scient.live") === "on" ||
+        localStorage.getItem("scient.live.range") === "on") &&
+      localStorage.getItem("scient.ink") !== "on"
+    )
+      return false;
     const draft = readPersistedVisualDraft(key);
     return (
       !typingDraftIdentity(key) &&

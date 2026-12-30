@@ -198,10 +198,9 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
   let width = measureWidth();
   if (!embedded) layer.style.width = width + marginLeft + marginRight + "px";
 
-  function currentScale() {
+  function currentScale(rect = layer.getBoundingClientRect()) {
     if (!embedded) return 1;
-    const rect = layer.getBoundingClientRect();
-    const w = layer.offsetWidth;
+    const w = metrics?.paperWidth ?? layer.offsetWidth;
     return rect.width > 0 && w > 0 ? rect.width / w : 1;
   }
 
@@ -741,8 +740,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     if (embedded) {
       const sRect = scroll.getBoundingClientRect();
       const lRect = layer.getBoundingClientRect();
-      const w = layer.offsetWidth;
-      const scale = lRect.width > 0 && w > 0 ? lRect.width / w : 1;
+      const scale = currentScale(lRect);
       viewport = {
         top: (sRect.top - lRect.top) / scale,
         left: (sRect.left - lRect.left) / scale,
@@ -873,9 +871,50 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
   layer.onpointerdown = (e) => {
     if (e.button !== 0 || composing || refused || e.target === input) return;
     if (e.type === "pointerdown") drag = undefined;
+    const directEl =
+      e.target instanceof Element ? e.target.closest<HTMLElement>("[data-block]") : null;
+    const directIndex = directEl ? Number(directEl.dataset.block) : -1;
     render();
     const rect = layer.getBoundingClientRect();
-    const scale = currentScale();
+    const scale = currentScale(rect);
+    const directRow = directIndex >= 0 ? painted.get(directIndex) : undefined;
+    if (directRow && directRow.element === directEl) {
+      if (!directRow.plan) {
+        if (e.target instanceof HTMLButtonElement) return;
+        const target = nativeHit(directRow.element, e.clientX, e.clientY);
+        if (target) {
+          e.preventDefault();
+          const point = {
+            block: directIndex,
+            field: target.field,
+            caret: Math.min(
+              target.caret,
+              paper.block(directIndex).fields[target.field]!.text.length,
+            ),
+          };
+          if (!e.shiftKey || !active || !select(anchor(), point)) choose(point);
+          drag = anchor();
+          if (e.isTrusted && e.buttons) layer.setPointerCapture(e.pointerId);
+        }
+        return;
+      }
+      e.preventDefault();
+      const elRect = directRow.element.getBoundingClientRect();
+      hit(
+        directIndex,
+        closestStop(
+          directRow.plan,
+          (e.clientX - elRect.left) / scale,
+          (e.clientY - elRect.top) / scale,
+        ),
+        e.shiftKey,
+      );
+      if (active?.block === directIndex) {
+        drag = anchor();
+        if (e.isTrusted && e.buttons) layer.setPointerCapture(e.pointerId);
+      }
+      return;
+    }
     const y = (e.clientY - rect.top) / scale;
     const x = (e.clientX - rect.left) / scale;
     for (const [i, row] of painted) {

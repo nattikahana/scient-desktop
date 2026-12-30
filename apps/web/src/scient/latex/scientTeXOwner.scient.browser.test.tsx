@@ -43,6 +43,14 @@ function holdReplies(delayed: Array<() => void>) {
 }
 
 it("ignores a late worker reply and retains the draft over an external source revision", async () => {
+  const previousInk = localStorage.getItem("scient.ink");
+  localStorage.setItem("scient.ink", "off");
+  using _restoreInk = {
+    [Symbol.dispose]() {
+      if (previousInk === null) localStorage.removeItem("scient.ink");
+      else localStorage.setItem("scient.ink", previousInk);
+    },
+  };
   using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
   const delayed: Array<() => void> = [];
   using _delay = holdReplies(delayed);

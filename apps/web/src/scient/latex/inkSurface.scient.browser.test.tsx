@@ -740,9 +740,44 @@ it("renders and edits complex manuscripts (equations, multicols, nested lists, c
   }
 });
 
+it("opens eligible documents in Ink by default when no preference is stored", async () => {
+  const previous = localStorage.getItem("scient.ink");
+  localStorage.removeItem("scient.ink");
+  const container = document.createElement("div");
+  container.style.cssText = "height:520px;width:820px";
+  document.body.append(container);
+  try {
+    const f = rangeFixture("Plain");
+    await using screen = await render(
+      <LatexVisualEditor
+        draftKey={randomUUID()}
+        fileRevision="r"
+        disabled={false}
+        source={f.initial}
+        sourceSnapshot={f.read().editorSnapshot}
+        readLiveProject={f.read}
+        onEditingChange={() => {}}
+        onOpenSource={() => {}}
+        onEdit={f.write}
+      />,
+      { container, router: false },
+    );
+    await expect
+      .poll(() => screen.container.querySelector("[data-scient-ink]"), { timeout: 20000 })
+      .toBeTruthy();
+    expect(screen.container.querySelector(".ProseMirror")).toBeNull();
+    expect(f.writes).toEqual([]);
+    expect(f.read().document.source).toBe(f.initial);
+  } finally {
+    if (previous === null) localStorage.removeItem("scient.ink");
+    else localStorage.setItem("scient.ink", previous);
+    container.remove();
+  }
+});
+
 it.each([
-  [null, "Plain"],
   ["off", "Plain"],
+  [null, "Plain\r\n\r\n$\\unknown{x}$"],
   ["on", "Plain\r\n\r\n$\\unknown{x}$"],
   [
     "on",

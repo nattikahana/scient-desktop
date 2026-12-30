@@ -12,6 +12,14 @@ import { createPageWindow } from "./latexPageWindow";
 import { rangeFixture } from "./scientTeXRangeFixture";
 
 it("mounts only the destination paragraph and types, undoes and redoes there", async () => {
+  const previousInk = localStorage.getItem("scient.ink");
+  localStorage.setItem("scient.ink", "off");
+  using _restoreInk = {
+    [Symbol.dispose]() {
+      if (previousInk === null) localStorage.removeItem("scient.ink");
+      else localStorage.setItem("scient.ink", previousInk);
+    },
+  };
   const f = rangeFixture("Twin.\r\n\r\n".repeat(971) + "Twin.");
   const keys = new Set<string>();
   const events: string[] = [];

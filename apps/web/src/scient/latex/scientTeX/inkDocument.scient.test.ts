@@ -790,3 +790,61 @@ it("supports strikethrough, quote, alignment, links, footnotes, references and f
   while (p.canUndo) expect(p.history(false)).toBe(true);
   expect(f.current().source).toBe(f.initial);
 });
+
+it("supports table of contents, external and manual bibliographies, and empty title initialization", () => {
+  const f = open("\\section{Background}\r\n\r\nBody text");
+  const p = f.paper;
+
+  // Insert Table of contents
+  expect(
+    p.command!(p.revision, { block: 1, field: 0, caret: 0 }, 0, {
+      kind: "insertBlock",
+      block: "contents",
+    }),
+  ).toBe(true);
+  expect(f.current().source).toContain("\\tableofcontents");
+  const tocBlock = Array.from({ length: p.length }, (_, i) => p.block(i)).find((b) => b.contents);
+  expect(tocBlock?.contents?.heading).toBe("Contents");
+  expect(tocBlock?.contents?.items).toEqual([{ level: 1, number: "1", label: "Background" }]);
+
+  // Insert BibTeX bibliography
+  expect(
+    p.command!(p.revision, { block: 1, field: 0, caret: 0 }, 0, {
+      kind: "insertBibliography",
+      mode: "bib",
+      style: "plain",
+      fileKey: "refs",
+    }),
+  ).toBe(true);
+  expect(f.current().source).toContain("\\bibliographystyle{plain}");
+  expect(f.current().source).toContain("\\bibliography{refs}");
+  const bibBlock = Array.from({ length: p.length }, (_, i) => p.block(i)).find(
+    (b) => b.referenceList,
+  );
+  expect(bibBlock?.referenceList?.heading).toBe("References");
+  expect(bibBlock?.referenceList?.detail).toContain("refs");
+
+  // Insert manual thebibliography and verify editable entry
+  expect(
+    p.command!(p.revision, { block: 1, field: 0, caret: 0 }, 0, {
+      kind: "insertBibliography",
+      mode: "manual",
+    }),
+  ).toBe(true);
+  expect(f.current().source).toContain("\\begin{thebibliography}{99}");
+
+  while (p.canUndo) expect(p.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+
+  // Empty title declarations (as created by prepareLatexDocumentTitle) remain Ink-eligible.
+  const source =
+    "\\documentclass{article}\n\\title{}\n\\author{}\n\\date{}\n\\begin{document}\n\\maketitle\n\nBody.\n\\end{document}";
+  const doc = compileScientTeX(source, 0, source);
+  const snap = createLatexEditorSourceSnapshot(source, source, source);
+  const session = createInkSession(doc, snap, {
+    write: () => ({ accepted: false, reason: "ro" }),
+    reveal: () => {},
+  });
+  expect(session.eligible).toBe(true);
+  expect(session.paper.block(0).title).toEqual(["Untitled"]);
+});

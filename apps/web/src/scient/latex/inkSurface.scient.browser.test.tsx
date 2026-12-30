@@ -12,6 +12,10 @@ import {
 } from "~/components/ComposerPromptEditorTiptap";
 import { render } from "../../../test/render";
 import { LatexVisualEditor, type FinishLatexEditing } from "./scientTeX/LatexVisualEditor";
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { assembleLatexProject } from "./latexProjectContext";
+import { planVisualProjectEdit } from "./latexProjectVisual";
+import { createLatexEditorSourceSnapshot, invertLatexSourcePatches } from "./latexSourceEditPlan";
 import { rangeFixture } from "./scientTeXRangeFixture";
 import { createInkSession } from "./scientTeX/inkDocument";
 import { createLayout } from "./ink/layout";
@@ -333,6 +337,236 @@ it("connects Visual toolbar, shortcuts, outline, search, zoom and table tools to
     // Open Find & Replace (Ctrl+F / Document menu) and verify Find bar works.
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => root.querySelector(".scient-reader-search-count")).toBeNull();
+  } finally {
+    await updateClientSettings({ formattingRowVisible: previousRow });
+    clearVisualDraft(key);
+    if (previous === null) localStorage.removeItem("scient.ink");
+    else localStorage.setItem("scient.ink", previous);
+    container.remove();
+  }
+});
+
+it("wires Document menu controls (Title & authors, Document settings, References, TOC, Bibliography) and preserves accessibility metadata inside Ink", async () => {
+  const previous = localStorage.getItem("scient.ink");
+  const previousRow = getClientSettings().formattingRowVisible;
+  localStorage.setItem("scient.ink", "on");
+  await updateClientSettings({ formattingRowVisible: true });
+  const key = randomUUID();
+  const container = document.createElement("div");
+  container.style.cssText = "width:960px;height:660px";
+  document.body.append(container);
+  try {
+    const initialSource =
+      "\\documentclass{article}\r\n\\begin{document}\r\n\\section{Introduction}\r\n\r\nSee $\\frac{1}{2}$ and $\\frac{1}{2}$.\r\n\r\n\\begin{tabular}{ll}Col 1 & Col 2\\\\Val 1 & Val 2\\\\\\end{tabular}\r\n\\end{document}";
+    let editVersion = 0;
+    const assemble = (contents: string) => {
+      const files = new Map([
+        [
+          "paper.tex",
+          {
+            contents,
+            revision: "r",
+            owner: { documentId: "paper.tex", editVersion },
+            truncated: false,
+          },
+        ],
+      ]);
+      const { document: doc, context } = assembleLatexProject("paper.tex", files, {
+        absent: { has: (p) => !files.has(p) },
+      });
+      return {
+        document: doc,
+        files,
+        editorSnapshot: createLatexEditorSourceSnapshot(doc.source, contents, context.setupSource),
+      };
+    };
+    let live = assemble(initialSource);
+    function Harness() {
+      const [current, setCurrent] = useState(live);
+      return (
+        <div style={{ height: 620 }}>
+          <LatexVisualEditor
+            draftKey={key}
+            fileRevision="r"
+            disabled={false}
+            relativePath="paper.tex"
+            rootRelativePath="paper.tex"
+            canEditRoot
+            source={current.document.source}
+            sourceSnapshot={current.editorSnapshot}
+            readLiveProject={() => live}
+            onEditingChange={() => {}}
+            onOpenSource={() => {}}
+            onEdit={(request) => {
+              const plan = planVisualProjectEdit(
+                live.document,
+                request.edit,
+                live.files,
+                "paper.tex",
+                request.expectedTarget,
+              );
+              if (plan.error) return { accepted: false, reason: plan.error };
+              const patches = plan.edits.get("paper.tex")?.patches ?? [];
+              const nextSource = applyDocumentSourcePatches(live.document.source, patches);
+              editVersion++;
+              live = assemble(nextSource);
+              setCurrent(live);
+              return {
+                accepted: true,
+                snapshot: live.editorSnapshot,
+                inverseEdit: {
+                  source: nextSource,
+                  patches: invertLatexSourcePatches(request.snapshot.source, patches),
+                },
+              };
+            }}
+          />
+        </div>
+      );
+    }
+    await using screen = await render(<Harness />, { container, router: false });
+    const root = screen.container;
+    await expect
+      .poll(() => root.querySelector("[data-scient-ink]"), { timeout: 20000 })
+      .toBeTruthy();
+
+    // Accessibility metadata on headings, tables, and repeated fractions inside VisualPaper
+    expect(root.querySelector('[role="heading"][aria-level="1"]')?.textContent).toContain(
+      "Introduction",
+    );
+    expect(root.querySelector("table")).toBeTruthy();
+    const input = root.querySelector<HTMLTextAreaElement>("[data-scient-ink] textarea")!;
+    input.focus();
+    // Tab to the second denominator (Intro -> "See " -> 1 -> 2 -> " and " -> 1 -> 2)
+    for (let step = 0; step < 6; step++) await userEvent.keyboard("{Tab}");
+    expect(input.getAttribute("aria-label")).toBe("Formula, Denominator 2 / 2");
+
+    // Open Document menu -> Title & authors -> Add a title
+    const docBtn = root.querySelector<HTMLButtonElement>('button[aria-label="Document"]')!;
+    expect(docBtn).toBeTruthy();
+    await userEvent.click(docBtn);
+    const titleTrigger = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ).find((el) => el.textContent?.includes("Title & authors"));
+    expect(titleTrigger).toBeTruthy();
+    await userEvent.hover(titleTrigger!);
+    await expect
+      .poll(() =>
+        Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) =>
+          el.textContent?.includes("Add a title"),
+        ),
+      )
+      .toBeTruthy();
+    const addTitleItem = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ).find((el) => el.textContent?.includes("Add a title"))!;
+    await userEvent.click(addTitleItem);
+
+    // Title dialog opens, stays inside Ink (no ProseMirror fallback), and saves title
+    await expect
+      .poll(() => document.querySelector<HTMLInputElement>('input[aria-label="Document title"]'))
+      .toBeTruthy();
+    const titleInput = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Document title"]',
+    )!;
+    await userEvent.fill(titleInput, "Stage Three Paper");
+    const applyBtn = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+      (el) => el.textContent?.trim() === "Apply",
+    )!;
+    await userEvent.click(applyBtn);
+    await expect.poll(() => live.document.source).toContain("\\title{Stage Three Paper}");
+    expect(live.document.source).toContain("\\maketitle");
+    expect(root.querySelector("[data-scient-ink]")).toBeTruthy();
+    expect(root.querySelector(".ProseMirror")).toBeNull();
+
+    // Open Document menu -> Document settings -> opens settings popover inside Ink
+    await userEvent.click(docBtn);
+    const settingsTrigger = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ).find((el) => el.textContent?.includes("Document settings"));
+    expect(settingsTrigger).toBeTruthy();
+    await userEvent.hover(settingsTrigger!);
+    await expect
+      .poll(() => document.querySelector('[aria-label="Document settings"]'))
+      .toBeTruthy();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => document.querySelector('[aria-label="Document settings"]')).toBeNull();
+
+    // Click References in the open Document menu (or reopen Document menu if closed)
+    if (
+      !Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).some(
+        (el) => el.textContent?.trim() === "References",
+      )
+    ) {
+      await userEvent.click(docBtn);
+    }
+    await expect
+      .poll(() =>
+        Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+          (el) => el.textContent?.trim() === "References",
+        ),
+      )
+      .toBeTruthy();
+    const refsItem = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      (el) => el.textContent?.trim() === "References",
+    )!;
+    await userEvent.click(refsItem);
+    await expect.poll(() => root.querySelector('[aria-label="References"]')).toBeTruthy();
+
+    // Insert -> Document blocks -> Table of contents inserts \tableofcontents and stays in Ink
+    const insertBtn = root.querySelector<HTMLButtonElement>('button[aria-label="Insert"]')!;
+    await userEvent.click(insertBtn);
+    const docBlocksTrigger = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ).find((el) => el.textContent?.includes("Document blocks"))!;
+    expect(docBlocksTrigger).toBeTruthy();
+    await userEvent.hover(docBlocksTrigger);
+    await expect
+      .poll(() =>
+        Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) =>
+          el.textContent?.includes("Table of contents"),
+        ),
+      )
+      .toBeTruthy();
+    const tocItem = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      (el) => el.textContent?.includes("Table of contents"),
+    )!;
+    await userEvent.click(tocItem);
+    await expect.poll(() => live.document.source).toContain("\\tableofcontents");
+    expect(root.querySelector("[data-scient-ink]")).toBeTruthy();
+    expect(root.querySelector(".ProseMirror")).toBeNull();
+
+    // Insert -> Document blocks -> Bibliography opens LatexBibliographyDialog inside Ink
+    await userEvent.click(insertBtn);
+    const docBlocksTrigger2 = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ).find((el) => el.textContent?.includes("Document blocks"))!;
+    await userEvent.hover(docBlocksTrigger2);
+    await expect
+      .poll(() =>
+        Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) =>
+          el.textContent?.includes("Bibliography"),
+        ),
+      )
+      .toBeTruthy();
+    const bibItem = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      (el) => el.textContent?.includes("Bibliography"),
+    )!;
+    await userEvent.click(bibItem);
+    await expect
+      .poll(() => document.querySelector<HTMLInputElement>('input[placeholder="references.bib"]'))
+      .toBeTruthy();
+    const bibInput = document.querySelector<HTMLInputElement>(
+      'input[placeholder="references.bib"]',
+    )!;
+    await userEvent.fill(bibInput, "refs.bib");
+    const insertBibBtn = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+      (el) => el.textContent?.trim() === "Insert bibliography",
+    )!;
+    await userEvent.click(insertBibBtn);
+    await expect.poll(() => live.document.source).toContain("\\bibliography{refs}");
+    expect(root.querySelector("[data-scient-ink]")).toBeTruthy();
+    expect(root.querySelector(".ProseMirror")).toBeNull();
   } finally {
     await updateClientSettings({ formattingRowVisible: previousRow });
     clearVisualDraft(key);

@@ -192,7 +192,14 @@ export type InkCommand =
         | "huge"
         | "Huge";
     }
-  | { readonly kind: "setFontFamily"; readonly family: "serif" | "sans" | "mono" };
+  | { readonly kind: "setFontFamily"; readonly family: "serif" | "sans" | "mono" }
+  | {
+      readonly kind: "insertBibliography";
+      readonly mode: "bib" | "manual" | "biblatex";
+      readonly style?: string;
+      readonly fileKey?: string;
+      readonly styled?: boolean;
+    };
 
 export interface InkCell {
   readonly column: number;
@@ -233,6 +240,15 @@ export interface InkBlock {
     readonly parts: readonly InkNode[];
   };
   readonly protectedBlock?: { readonly label: string };
+  readonly contents?: {
+    readonly heading: string;
+    readonly items: readonly {
+      readonly level: number;
+      readonly number: string;
+      readonly label: string;
+    }[];
+  };
+  readonly referenceList?: { readonly heading: string; readonly detail: string };
   readonly table?: {
     readonly cells: InkCell[][];
     readonly caption?: InkNode;

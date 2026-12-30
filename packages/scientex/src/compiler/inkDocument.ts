@@ -46,6 +46,8 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
   let alignment: InkBlock["alignment"];
   let callout: InkBlock["callout"];
   let columns: InkBlock["columns"];
+  let contents: InkBlock["contents"];
+  let referenceList: InkBlock["referenceList"];
   let figureLayout: InkBlock["figureLayout"];
   let panelArtworks:
     | Map<
@@ -444,6 +446,39 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
               : 0.8;
       return { kind: "row", items: [] };
     }
+    if (
+      attrs?.kind === "toc" &&
+      /^\\(?:tableofcontents|listoffigures|listoftables)\*?$/u.test(source.trim())
+    ) {
+      const env = String(attrs.environment ?? "tableofcontents");
+      const headingText =
+        env === "listoffigures"
+          ? "List of Figures"
+          : env === "listoftables"
+            ? "List of Tables"
+            : "Contents";
+      const items = env === "tableofcontents" ? context.headingsList : [];
+      contents = { heading: headingText, items };
+      rich = true;
+      return { kind: "row", items: [] };
+    }
+    if (attrs?.kind === "documentCommand" && attrs.environment === "bibliographystyle") {
+      spacing = 0.05;
+      return { kind: "row", items: [] };
+    }
+    if (attrs?.kind === "bibliography" && attrs.sourceMeta?.externalBibliography) {
+      const bibMatch = /\\bibliography\s*\{([^{}]+)\}/u.exec(source);
+      referenceList = {
+        heading: "References",
+        detail: attrs.sourceMeta.biblatex
+          ? "Bibliography (biblatex)"
+          : bibMatch
+            ? `Bibliography (${bibMatch[1]!.trim()})`
+            : "Bibliography",
+      };
+      rich = true;
+      return { kind: "row", items: [] };
+    }
     if (attrs?.kind === "bibliography" && attrs.sourceMeta?.bibliographySource) {
       const meta = attrs.sourceMeta;
       if (!Array.isArray(meta.entries) || !meta.entries.length || !source.startsWith(meta.header))
@@ -653,6 +688,8 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
           ...(alignment ? { alignment } : {}),
           ...(callout ? { callout } : {}),
           ...(columns ? { columns } : {}),
+          ...(contents ? { contents } : {}),
+          ...(referenceList ? { referenceList } : {}),
           ...(table ? { table } : {}),
           display: node.type !== "paragraph",
           pageBreak: false,
@@ -754,6 +791,20 @@ function joined(items: Entry[]) {
 function plain(item: Entry) {
   const f = item.view.fields;
   return item.view.paragraph && f.length === 1 && !f[0]!.math && item.source === f[0]!.text;
+}
+function samePatchedSource(
+  next: string,
+  old: string,
+  at: number,
+  removed: number,
+  inserted: string,
+): boolean {
+  if (next.length !== old.length - removed + inserted.length) return false;
+  if (next.slice(at, at + inserted.length) !== inserted) return false;
+  if (at > 0 && next.slice(0, at) !== old.slice(0, at)) return false;
+  const oldTail = at + removed;
+  const nextTail = at + inserted.length;
+  return oldTail === old.length || next.slice(nextTail) === old.slice(oldTail);
 }
 
 // Ordinary writes update a prefix-sum index. A change in the number of
@@ -884,7 +935,7 @@ export function createInkSession(
       if (!result.accepted) return false;
       if (owner.history) retained.delete(owner.history);
       snapshot = result.snapshot;
-      stale = snapshot.source !== old.slice(0, at) + value + old.slice(at + original.length);
+      stale = !samePatchedSource(snapshot.source, old, at, original.length, value);
       if (before.items.length === 1 && after.items.length === 1) {
         blocks[i] = after.items[0]!;
         shift(i, value.length - original.length);
@@ -985,6 +1036,8 @@ export function createInkSession(
     fieldLen: number,
     only?: InkStyle,
   ): { value: string; focus: number } | null {
+    if (fieldFrom < 6 || source[fieldFrom - 1] !== "{" || source[fieldFrom + fieldLen] !== "}")
+      return null;
     const names = only
       ? only === "italic"
         ? ["textit", "emph"]
@@ -1621,7 +1674,20 @@ export function createInkSession(
       }
       if (cmd.block === "contents") {
         const block = compileFresh("\\tableofcontents", current.gap, "toc");
-        return !!block && insertBlocksAt(i, p, [block], 0, 0);
+        if (!block) return false;
+        const replaceEmpty = plain(current) && !current.source.trim();
+        const kept: Entry = { ...current, gap: eol + eol };
+        const items = replaceEmpty
+          ? [{ ...block, gap: current.gap }]
+          : [kept, { ...block, gap: current.gap }];
+        return commit({
+          at: i,
+          before,
+          after: {
+            items,
+            point: replaceEmpty ? { block: Math.max(0, i - 1), field: 0, caret: 0 } : { ...p },
+          },
+        });
       }
       const env =
         cmd.block === "code" ? "lstlisting" : cmd.block === "verbatim" ? "verbatim" : cmd.block;
@@ -1629,6 +1695,51 @@ export function createInkSession(
       const block = compileFresh(source, current.gap, env);
       if (!block || !block.view.fields.length) return false;
       return insertBlocksAt(i, p, [block], 0, 0);
+    }
+    if (cmd.kind === "insertBibliography") {
+      const inserted: Entry[] = [];
+      if (cmd.mode === "biblatex") {
+        const block = compileFresh("\\printbibliography", current.gap, "bib");
+        if (!block) return false;
+        inserted.push(block);
+      } else if (cmd.mode === "manual") {
+        const block = compileFresh(
+          `\\begin{thebibliography}{99}${eol}\\bibitem{reference1} ${eol}\\end{thebibliography}`,
+          current.gap,
+          "bib",
+        );
+        if (!block) return false;
+        inserted.push(block);
+      } else {
+        if (!cmd.styled) {
+          const styleBlock = compileFresh(
+            `\\bibliographystyle{${cmd.style || "plain"}}`,
+            eol,
+            "bibstyle",
+          );
+          if (!styleBlock) return false;
+          inserted.push(styleBlock);
+        }
+        const bibBlock = compileFresh(
+          `\\bibliography{${cmd.fileKey || "references"}}`,
+          current.gap,
+          "bib",
+        );
+        if (!bibBlock) return false;
+        inserted.push(bibBlock);
+      }
+      if (inserted[0]!.view.fields.length) return insertBlocksAt(i, p, inserted, 0, 0);
+      const replaceEmpty = plain(current) && !current.source.trim();
+      const kept: Entry = { ...current, gap: eol + eol };
+      const items = replaceEmpty ? inserted : [kept, ...inserted];
+      return commit({
+        at: i,
+        before,
+        after: {
+          items,
+          point: replaceEmpty ? { block: Math.max(0, i - 1), field: 0, caret: 0 } : { ...p },
+        },
+      });
     }
     if (cmd.kind === "insertLink") {
       if (field.math || !cmd.url || /[{}%\\\r\n]/u.test(cmd.url)) return false;

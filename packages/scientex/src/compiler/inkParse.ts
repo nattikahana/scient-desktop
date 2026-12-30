@@ -390,11 +390,39 @@ export function parseMath(
 
   function textArg(upright = true): InkNode | undefined {
     if (source[pos] !== "{") return;
-    const first = ++pos;
-    while (pos < end && !special.test(source[pos]!)) pos++;
+    pos++;
+    const items: InkNode[] = [];
+    while (pos < end && source[pos] !== "}") {
+      if (
+        macros &&
+        source[pos] === "\\" &&
+        pos + 1 < end &&
+        " ,;:!&#%$".includes(source[pos + 1]!)
+      ) {
+        const from = pos;
+        const ch = source[pos + 1]!;
+        pos += 2;
+        items.push({ kind: "symbol", text: ch === "!" ? "" : ch, from, to: pos });
+        continue;
+      }
+      const first = pos;
+      while (pos < end && !special.test(source[pos]!)) pos++;
+      if (pos === first) return;
+      items.push({
+        kind: "run",
+        math: true,
+        upright,
+        text: source.slice(first, pos),
+        from: first,
+        to: pos,
+      });
+    }
     if (pos >= end || source[pos] !== "}") return;
-    const text = source.slice(first, pos++);
-    return { kind: "run", math: true, upright, text, from: first, to: pos - 1 };
+    pos++;
+    if (items.length === 1) return items[0]!;
+    if (!items.length)
+      return { kind: "run", math: true, upright, text: "", from: pos - 1, to: pos - 1 };
+    return { kind: "row", items };
   }
 
   function expandMacro0(
@@ -443,7 +471,11 @@ export function parseMath(
         to: pos,
         ...(chip ? { chip: true } : {}),
       });
-      if (!name && pos < end && "{},;: !".includes(source[pos]!)) {
+      if (
+        !name &&
+        pos < end &&
+        ("{},;: !".includes(source[pos]!) || (macros && "&%$#".includes(source[pos]!)))
+      ) {
         const ch = source[pos++]!;
         return glyph(
           ch === "!"

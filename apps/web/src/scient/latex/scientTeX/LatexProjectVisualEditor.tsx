@@ -122,6 +122,14 @@ function projectRevision(paths: readonly string[], files: ReadonlyMap<string, Vi
 
 const notLive = () => null;
 const nothingUnsaved = () => false;
+let cachedBibliographyProbe: { source: string; present: boolean } | null = null;
+function hasBibliographyCommandIn(source: string): boolean {
+  if (cachedBibliographyProbe?.source === source) return cachedBibliographyProbe.present;
+  const present = /\\bibliography\b/u.test(source);
+  cachedBibliographyProbe = { source, present };
+  return present;
+}
+let equationsWarmedOnce = false;
 const refuseEdit = (): DocumentSourceEditOutcome => ({ accepted: false, reason: "unavailable" });
 function applyOwnedEdit(
   lease: MarkdownPersistenceLease | null,
@@ -471,11 +479,16 @@ export function LatexProjectVisualEditor(props: Props) {
   // Even short files can open directly into a fraction. Start the converter
   // while the assembled source and its checked owners are being resolved.
   const warmEquations =
-    props.stableOpening && !props.fileTruncated && /\$|\\[[(]/u.test(props.source);
+    props.stableOpening &&
+    !props.fileTruncated &&
+    (equationsWarmedOnce || /\$|\\[[(]/u.test(props.source));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- start local worker resources for the opening document
   useEffect(() => {
     if (warmProjection) warmVisualProcessing();
-    if (warmEquations) warmMathReadingPreview();
+    if (warmEquations) {
+      equationsWarmedOnce = true;
+      warmMathReadingPreview();
+    }
   }, [warmProjection, warmEquations]);
   const [states, setStates] = useState(new Map<string, FileState>());
   const [pendingPaths, setPendingPaths] = useState(new Set<string>());
@@ -592,13 +605,13 @@ export function LatexProjectVisualEditor(props: Props) {
   const declarationsPending = context !== null && context.missing.length > 0;
   // A document compiled outside this environment still has its last printed
   // bibliography. Read that generated file as presentation, never as a session.
+  const bibSource = document?.source ?? props.source;
+  const hasBibliographyCommand = hasBibliographyCommandIn(bibSource);
   const bibliography = useProjectFileQuery(
     props.environmentId,
     props.cwd,
     latexBibliographyPath(root ?? props.relativePath),
-    root !== null &&
-      props.compiledBibliography == null &&
-      /\\bibliography\b/u.test(document?.source ?? props.source),
+    root !== null && props.compiledBibliography == null && hasBibliographyCommand,
   );
   const compiledBibliography =
     props.compiledBibliography ??
@@ -1052,6 +1065,12 @@ export function LatexProjectVisualEditor(props: Props) {
         fragment,
       });
     const { document: nextDocument, context: nextContext } = next;
+    if (local && cachedBibliographyProbe?.source === current.document.source) {
+      cachedBibliographyProbe = {
+        source: nextDocument.source,
+        present: cachedBibliographyProbe.present,
+      };
+    }
     if (request.expectedTarget) traceLive("range-assembled", [!!local]);
     const nextSnapshot = createLatexEditorSourceSnapshot(
       nextDocument.source,

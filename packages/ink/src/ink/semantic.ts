@@ -17,6 +17,8 @@ export function nativeLayout(b: InkBlock) {
     !!b.alignment ||
     !!b.callout ||
     !!b.columns ||
+    !!b.contents ||
+    !!b.referenceList ||
     !!b.protectedBlock ||
     b.fields.some((f) => /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u.test(f.text))
   );
@@ -33,6 +35,55 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     el.style.height = b.spacing + "em";
     el.style.padding = "0";
     el.setAttribute("aria-hidden", "true");
+    return el;
+  }
+  if (b.contents) {
+    el.style.cursor = "default";
+    el.style.border = "1px solid #e2e8f0";
+    el.style.borderRadius = "6px";
+    el.style.padding = "10px 14px";
+    el.style.marginBlock = "8px";
+    const heading = document.createElement("div");
+    heading.setAttribute("role", "heading");
+    heading.setAttribute("aria-level", "2");
+    heading.style.cssText = "font-weight:bold;font-size:1.15em;margin-bottom:6px";
+    heading.textContent = b.contents.heading;
+    el.append(heading);
+    if (!b.contents.items.length) {
+      const empty = document.createElement("div");
+      empty.style.cssText =
+        "font-family:system-ui,-apple-system,sans-serif;font-size:12px;color:#64748b";
+      empty.textContent = "Generated from document headings";
+      el.append(empty);
+    } else {
+      for (const item of b.contents.items) {
+        const line = document.createElement("div");
+        line.style.cssText =
+          "padding-inline-start:" +
+          Math.max(0, item.level - 1) * 18 +
+          "px;font-size:0.92em;line-height:1.45";
+        line.textContent = [item.number, item.label].filter(Boolean).join("  ");
+        el.append(line);
+      }
+    }
+    return el;
+  }
+  if (b.referenceList) {
+    el.style.cursor = "default";
+    el.style.border = "1px solid #e2e8f0";
+    el.style.borderRadius = "6px";
+    el.style.padding = "10px 14px";
+    el.style.marginBlock = "8px";
+    const heading = document.createElement("div");
+    heading.setAttribute("role", "heading");
+    heading.setAttribute("aria-level", "2");
+    heading.style.cssText = "font-weight:bold;font-size:1.15em;margin-bottom:4px";
+    heading.textContent = b.referenceList.heading;
+    const detail = document.createElement("div");
+    detail.style.cssText =
+      "font-family:system-ui,-apple-system,sans-serif;font-size:12px;color:#64748b";
+    detail.textContent = b.referenceList.detail;
+    el.append(heading, detail);
     return el;
   }
   if (b.protectedBlock) {

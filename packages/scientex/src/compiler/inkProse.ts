@@ -32,8 +32,9 @@ function plainTitle(preamble: string) {
     values.set(entry.name, value.trim());
   }
   const title = values.get("title");
-  if (!title || !values.has("date")) return;
-  return [title, values.get("author") ?? "", values.get("date")!, ...notes].filter(Boolean);
+  if (title === undefined || !values.has("date")) return;
+  const lines = [title, values.get("author") ?? "", values.get("date")!, ...notes].filter(Boolean);
+  return lines.length ? lines : ["Untitled"];
 }
 
 export interface CustomEnvironmentStyle {
@@ -54,6 +55,11 @@ export type InkContext = {
   subfigures: Map<string, string>;
   equationNumbers: Map<string, string>;
   headings: Map<string, string>;
+  headingsList: readonly {
+    readonly level: number;
+    readonly number: string;
+    readonly label: string;
+  }[];
   labelsList: readonly { readonly key: string; readonly number: string; readonly kind: string }[];
   citationsList: readonly { readonly key: string; readonly number: string }[];
 };
@@ -123,6 +129,7 @@ export function inkContext(
     subfigures = new Map<string, string>(),
     equationNumbers = new Map<string, string>(),
     headings = new Map<string, string>();
+  const headingsList: { level: number; number: string; label: string }[] = [];
   const labelsList: { key: string; number: string; kind: string }[] = [];
   const citationsList: { key: string; number: string }[] = [];
   const counters = [0, 0, 0];
@@ -232,10 +239,14 @@ export function inkContext(
     if (b.node.type === "latexDisplayMath") {
       scanEquationLabels(b.source, b.id);
     }
-    if (attrs?.kind === "table") {
+    if (
+      attrs?.kind === "table" ||
+      ((b.node.type === "paragraph" || b.node.type === "latexScientific") &&
+        /\\begin\{(?:table|longtable)\b/u.test(b.source))
+    ) {
       tableCounter++;
-      const label = /\\label\{([^{}\\%\s]+)\}/u.exec(b.source);
-      if (label) record(label[1]!, String(tableCounter), "table");
+      const label = /\\label\{([^{}\\%]+)\}/u.exec(b.source);
+      if (label) record(label[1]!.trim(), String(tableCounter), "table");
     }
     if (attrs?.kind === "figure" || attrs?.kind === "figureLayout") {
       figureCounter++;
@@ -318,6 +329,11 @@ export function inkContext(
     counters.fill(0, level + 1);
     const number = counters.slice(0, level + 1).join(".");
     headings.set(b.id, number);
+    headingsList.push({
+      level: level + 1,
+      number,
+      label: b.source.slice(info.title.from, info.title.to).trim(),
+    });
     const key = info.label?.value;
     if (key) record(key, number, "heading");
   }
@@ -331,6 +347,7 @@ export function inkContext(
     statements,
     citations,
     headings,
+    headingsList,
     labelsList,
     citationsList,
     title: blocks.some((b) => b.node.attrs?.kind === "title") ? plainTitle(preamble) : undefined,
@@ -657,7 +674,7 @@ export function inkProse(
         if (!body) return null;
         items.push({ kind: "row", presentation: "footnote", items: [body] });
         at = arg.end;
-      } else if (name === "index") {
+      } else if (name === "index" || name === "label") {
         fixed("", arg.end);
       } else if (name === "hspace") {
         fixed("", arg.end);

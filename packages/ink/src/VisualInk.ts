@@ -86,7 +86,7 @@ export interface InkControls {
   /** Page geometry matching the host paper presentation. */
   readonly pageMetrics?: InkPageMetrics;
   readonly onPageChange?: (page: number, pageCount: number) => void;
-  readonly onLayoutChange?: () => void;
+  readonly onLayoutChange?: (totalHeight: number) => void;
   readonly writing: string;
   readonly formula: string;
   readonly protectedContent: string;
@@ -384,7 +384,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     layer.style.height = totalHeight + "px";
     if (embedded) {
       host.style.setProperty("--scient-paged-height", totalHeight + "px");
-      controls.onLayoutChange?.();
+      controls.onLayoutChange?.(totalHeight);
     }
     controls.onPageChange?.(Math.min(visiblePage, totalPages), totalPages);
   }
@@ -441,7 +441,14 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       canvas.replaceChildren(semanticRow(block, width, controls.protectedContent, size));
     } else {
       if (canvas.firstChild) canvas.replaceChildren();
-      canvas.setAttribute("aria-label", plan.glyphs.map((g) => g.text).join(""));
+      let label: string;
+      if (block.paragraph && block.fields.length === 1) {
+        label = block.fields[0]!.text;
+      } else {
+        label = "";
+        for (const g of plan.glyphs) label += g.text;
+      }
+      if (canvas.getAttribute("aria-label") !== label) canvas.setAttribute("aria-label", label);
     }
   }
   function paint(i: number, plan: Paragraph, canvas: HTMLCanvasElement) {
@@ -732,9 +739,10 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
   }
   function render() {
     if (embedded) {
-      const scale = currentScale();
       const sRect = scroll.getBoundingClientRect();
       const lRect = layer.getBoundingClientRect();
+      const w = layer.offsetWidth;
+      const scale = lRect.width > 0 && w > 0 ? lRect.width / w : 1;
       viewport = {
         top: (sRect.top - lRect.top) / scale,
         left: (sRect.left - lRect.left) / scale,
@@ -773,7 +781,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
           !matchesInBlock(i).length &&
           (active?.block !== i || document.activeElement !== input)
         ) {
-          if (recent.size === 8) recent.delete(recent.keys().next().value!);
+          if (recent.size === 48) recent.delete(recent.keys().next().value!);
           recent.set(i, { element, plan });
         }
       }

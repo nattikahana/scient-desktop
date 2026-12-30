@@ -38,6 +38,15 @@ import { randomUUID } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import {
+  Dialog,
+  DialogDescription,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import {
   MenuCheckboxItem,
@@ -103,9 +112,26 @@ import { LatexMathMenuItems } from "../LatexMathMenuItems";
 import { LatexMatrixDialog } from "../LatexMatrixDialog";
 import { LatexLinkDialog } from "../LatexLinkDialog";
 import { LatexFigureInsertDialog } from "../LatexFigureInsertDialog";
+import { LatexBibliographyDialog } from "../LatexBibliographyDialog";
+import type { LatexDocumentSettingsSection } from "../LatexDocumentSettings";
 import { LatexDocumentAuthoring } from "../latexObjectAuthoring";
 import { LatexTikzArtwork } from "./Artwork";
-import { DocumentReferenceDialog } from "./documentTools";
+import { DocumentReferenceDialog, DocumentReferencesPanel } from "./documentTools";
+import { DocumentSettings } from "./DocumentSettings";
+import { bibliographyOptions } from "./bibliography";
+import type { BibliographyDocument } from "./References";
+import {
+  bibliographyChangePublished,
+  mergeBibliographySourceEdit,
+} from "../latexBibliographyModel";
+import { updateLatexDocumentSettingsSource } from "../latexDocumentSettingsSource";
+import { latexTitleDeclarations } from "../latexDocumentStructure";
+import { latexPreambleEnd } from "../latexSourceSyntax";
+import {
+  compileScientex,
+  prepareLatexDocumentTitle,
+  type LatexVisualDocument,
+} from "../latexVisualDocument";
 import { observeLatexWidth } from "../observeLatexWidth";
 import { useLatexPinchZoom } from "../useLatexPinchZoom";
 import {
@@ -119,7 +145,11 @@ import { latexDocumentColors } from "../latexColorBoxes";
 import { latexDocumentLinkColors } from "../latexDocumentLinks";
 import { latexDocumentHeadingStyles } from "../latexTypingShortcuts";
 import { latexFontAvailable, latexFontEngine } from "../latexFontCommands";
-import type { LatexVisualEditRequest } from "../latexSourceEditPlan";
+import {
+  latexOwnedSourcePatch,
+  type LatexSourceEdit,
+  type LatexVisualEditRequest,
+} from "../latexSourceEditPlan";
 import { createInkSession } from "./inkDocument";
 import { SessionSurfaces, useWorkspaceSurfaces } from "./SessionSurfaces";
 import { SymbolPicker } from "./SymbolPicker";
@@ -132,7 +162,6 @@ import {
 import { typingDraftIdentity } from "./visualTyping";
 import { isRecoveryUnstored, parkUnappliedInput, readStoredRecovery } from "./visualRecovery";
 import type { LatexVisualEditorProps } from "./LatexVisualEditor";
-import type { LatexVisualDocument } from "./model";
 
 const EMPTY_INK_STATE: InkViewState = {
   active: null,
@@ -169,6 +198,83 @@ const EMPTY_SEARCH: InkSearchState = {
   activeIndex: 0,
   total: 0,
 };
+
+const EMPTY_WORDS = { total: 0, selected: null as number | null };
+
+let cachedPreamblePresentation: {
+  preamble: string;
+  layout: ReturnType<typeof latexVisualLayoutProfile>;
+  documentLanguage: ReturnType<typeof latexDocumentLanguage>;
+  documentLinks: ReturnType<typeof latexDocumentLinkColors>;
+  colors: ReturnType<typeof latexDocumentColors>;
+  fontEngine: ReturnType<typeof latexFontEngine>;
+  headingStyles: ReturnType<typeof latexDocumentHeadingStyles>;
+} | null = null;
+
+function readPreamblePresentation(setupSource: string) {
+  const preamble = setupSource.slice(0, latexPreambleEnd(setupSource));
+  if (cachedPreamblePresentation?.preamble === preamble) return cachedPreamblePresentation;
+  const layout = latexVisualLayoutProfile(setupSource);
+  const next = {
+    preamble,
+    layout,
+    documentLanguage: latexDocumentLanguage(setupSource),
+    documentLinks: latexDocumentLinkColors(setupSource),
+    colors: latexDocumentColors(setupSource),
+    fontEngine: latexFontEngine(setupSource),
+    headingStyles: latexDocumentHeadingStyles(layout.documentClass),
+  };
+  cachedPreamblePresentation = next;
+  return next;
+}
+
+function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function sameToolbarInkState(a: InkViewState, b: InkViewState): boolean {
+  return (
+    a.canUndo === b.canUndo &&
+    a.canRedo === b.canRedo &&
+    a.pageCount === b.pageCount &&
+    a.state === b.state &&
+    a.math === b.math &&
+    a.paragraph === b.paragraph &&
+    a.listing === b.listing &&
+    a.figure === b.figure &&
+    a.title === b.title &&
+    a.multiBlock === b.multiBlock &&
+    a.list === b.list &&
+    a.alignment === b.alignment &&
+    a.callout === b.callout &&
+    a.outline === b.outline &&
+    a.heading?.level === b.heading?.level &&
+    a.heading?.number === b.heading?.number &&
+    a.heading?.numbered === b.heading?.numbered &&
+    a.statement?.label === b.statement?.label &&
+    a.statement?.environment === b.statement?.environment &&
+    a.table?.row === b.table?.row &&
+    a.table?.column === b.table?.column &&
+    a.table?.rowCount === b.table?.rowCount &&
+    a.table?.columnCount === b.table?.columnCount &&
+    a.table?.alignment === b.table?.alignment &&
+    sameStringArray(a.styles, b.styles) &&
+    sameStringArray(a.actions, b.actions)
+  );
+}
+
+function InkDocumentFooter({
+  words,
+  ...props
+}: Omit<ComponentProps<typeof DocumentFooter>, "words"> & {
+  words: ReturnType<typeof readerValue<{ total: number; selected: number | null }>>;
+}) {
+  const current = useSyncExternalStore(words.subscribe, words.read, words.read);
+  return <DocumentFooter {...props} words={current} />;
+}
 
 export function inkEnabled(settings: LatexVisualEditorProps) {
   try {
@@ -308,6 +414,17 @@ export function InkEditor({
   const [linkDialog, setLinkDialog] = useState<{ open: boolean; text: string } | null>(null);
   const [referenceOpen, setReferenceOpen] = useState(false);
   const [referenceMode, setReferenceMode] = useState<"reference" | "citation">("reference");
+  const [referencesOpen, setReferencesOpen] = useState(false);
+  const [referencesRequest, setReferencesRequest] = useState(0);
+  const [bibliographyDialog, setBibliographyDialog] = useState<{ open: boolean } | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<LatexDocumentSettingsSection | null>(null);
+  const settingsSourceAfterCloseRef = useRef(false);
+  const [titleMenuOpen, setTitleMenuOpen] = useState(false);
+  const [titleDialog, setTitleDialog] = useState<{
+    field: "title" | "author" | "date";
+    value: string;
+  } | null>(null);
   const [figureOpen, setFigureOpen] = useState(false);
 
   // Search state
@@ -317,6 +434,7 @@ export function InkEditor({
   const [searchState, setSearchState] = useState<InkSearchState>(EMPTY_SEARCH);
 
   const [livePage] = useState(() => readerValue(1));
+  const [liveWords] = useState(() => readerValue(EMPTY_WORDS));
   const [drafts] = useState(() => readerValue(false));
   const [pageCount, setPageCount] = useState(1);
   const [inkState, setInkState] = useState<InkViewState>(EMPTY_INK_STATE);
@@ -347,16 +465,47 @@ export function InkEditor({
     else settings.onOpenSource();
   });
   const read = useStableCallback(() => settings.readLiveProject?.() ?? null);
-  const [session] = useState(() =>
-    createInkSession(projection, settings.sourceSnapshot, {
+  const [activeView, setActiveView] = useState(() => ({
+    projection,
+    session: createInkSession(projection, settings.sourceSnapshot, {
       write,
       history: settings.sourceSession,
       identity: settings.sourceOwner,
       read: settings.readLiveProject ? read : undefined,
       reveal,
     }),
-  );
+  }));
+  const { session, projection: activeProjection } = activeView;
   const identity = useRef(settings.sourceOwner);
+  const { draftKey, registerBackgroundCommit, registerFinishEditing, liveHistory } = settings;
+  const binding = useRef<ReturnType<typeof mountInk> | null>(null);
+  const readSelectedText = useStableCallback(() => binding.current?.snapshot().selectedText ?? "");
+  const commitHostEdit = useStableCallback((edit: LatexSourceEdit) => {
+    if (binding.current?.state() !== "clean") return false;
+    const outcome = write({ snapshot: session.current(), edit });
+    if (!outcome.accepted) {
+      setNotice(outcome.reason);
+      return false;
+    }
+    const nextProjection = compileScientex(
+      outcome.snapshot.source,
+      0,
+      outcome.snapshot.setupSource,
+    );
+    const nextSession = createInkSession(nextProjection, outcome.snapshot, {
+      write,
+      history: settings.sourceSession,
+      identity: settings.sourceOwner,
+      read: settings.readLiveProject ? read : undefined,
+      reveal,
+    });
+    if (nextSession.eligible) {
+      setActiveView({ projection: nextProjection, session: nextSession });
+    } else {
+      standard();
+    }
+    return true;
+  });
   const editing = useStableCallback((value: boolean) => settings.onEditingChange(value));
   const draft = useStableCallback((value: boolean) => {
     drafts.set(value);
@@ -365,8 +514,6 @@ export function InkEditor({
   const opened = useStableCallback(() =>
     settings.onOpenResult?.({ outcome: session.editable ? "editable" : "source-only-content" }),
   );
-  const { draftKey, registerBackgroundCommit, registerFinishEditing, liveHistory } = settings;
-  const binding = useRef<ReturnType<typeof mountInk> | null>(null);
 
   const [labels] = useState(() => ({
     commands: gt`Editing commands`,
@@ -415,14 +562,10 @@ export function InkEditor({
 
   const readOnly = Boolean(settings.disabled || settings.projectIncomplete);
 
-  // Compute exact Visual paper presentation geometry and styles.
+  // Compute exact Visual paper presentation geometry and styles (cached by preamble slice).
   const setupSource = settings.sourceSnapshot.setupSource;
-  const layout = latexVisualLayoutProfile(setupSource);
-  const documentLanguage = latexDocumentLanguage(setupSource);
-  const documentLinks = latexDocumentLinkColors(setupSource);
-  const colors = latexDocumentColors(setupSource);
-  const fontEngine = latexFontEngine(setupSource);
-  const headingStyles = latexDocumentHeadingStyles(layout.documentClass);
+  const { layout, documentLanguage, documentLinks, colors, fontEngine, headingStyles } =
+    readPreamblePresentation(setupSource);
   const pageHeight = layout.paperHeightIn * CSS_PIXELS_PER_INCH;
   const paperWidth = layout.paperWidthIn * CSS_PIXELS_PER_INCH;
   const canvasWidth = paperWidth;
@@ -537,11 +680,11 @@ export function InkEditor({
     });
   };
 
-  const syncZoomFrame = useStableCallback((scale: number = zoom) => {
+  const syncZoomFrame = useStableCallback((scale: number = zoom, knownHeight?: number) => {
     const frame = zoomFrame.current;
     const stage = paperStage.current;
     if (!frame || !stage) return;
-    const height = stage.offsetHeight;
+    const height = knownHeight ?? stage.offsetHeight;
     measuredStage.current = { element: stage, height };
     const nextHeight = `${height * scale}px`;
     if (frame.style.height !== nextHeight) frame.style.height = nextHeight;
@@ -574,8 +717,8 @@ export function InkEditor({
     setPageCount((current) => (current === count ? current : count));
   });
 
-  const handleLayoutChange = useStableCallback(() => {
-    syncZoomFrame();
+  const handleLayoutChange = useStableCallback((totalHeight?: number) => {
+    syncZoomFrame(zoom, totalHeight);
   });
 
   // oxlint-disable-next-line t3code/no-manual-memo -- keep one stable paper host connector so Ink stays mounted across rerenders
@@ -614,13 +757,25 @@ export function InkEditor({
       },
     });
     binding.current = view;
-    setInkState(view.snapshot());
+    const initialSnap = view.snapshot();
+    setInkState(initialSnap);
+    liveWords.set({
+      total: Math.max(initialSnap.totalWords, initialSnap.selectedWords ?? 0),
+      selected: initialSnap.selectedWords,
+    });
     setPageCount(view.pageCount());
     livePage.set(view.page());
     syncZoomFrame();
     const unsubscribe = view.subscribe(() => {
       const next = view.snapshot();
-      setInkState(next);
+      const words = {
+        total: Math.max(next.totalWords, next.selectedWords ?? 0),
+        selected: next.selectedWords,
+      };
+      const prevWords = liveWords.read();
+      if (prevWords.total !== words.total || prevWords.selected !== words.selected)
+        liveWords.set(words);
+      setInkState((prev) => (sameToolbarInkState(prev, next) ? prev : next));
       setPageCount((current) => (current === next.pageCount ? current : next.pageCount));
     });
     opened();
@@ -647,6 +802,7 @@ export function InkEditor({
     handleLayoutChange,
     syncZoomFrame,
     livePage,
+    liveWords,
   ]);
 
   const appliedMetricsKey = useRef(pageMetricsKey);
@@ -964,7 +1120,7 @@ export function InkEditor({
       description: gt`Link text to a web or email address`,
       group: "References",
       run: () => {
-        setLinkDialog({ open: true, text: inkState.selectedText });
+        setLinkDialog({ open: true, text: readSelectedText() });
       },
     },
     {
@@ -974,7 +1130,10 @@ export function InkEditor({
       description: gt`Add a note to this text`,
       group: "References",
       run: () => {
-        runInkCommand({ kind: "insertFootnote", text: inkState.selectedText });
+        runInkCommand({
+          kind: "insertFootnote",
+          text: readSelectedText(),
+        });
       },
     },
     {
@@ -997,12 +1156,10 @@ export function InkEditor({
     },
     {
       id: "bibliography",
-      disabled: true,
-      disabledReason: gt`Inserting a bibliography is not yet supported in this engine.`,
       label: gt`Bibliography`,
       description: gt`Insert a reference list`,
       group: "References",
-      run: () => {},
+      run: () => setBibliographyDialog({ open: true }),
     },
     {
       id: "abstract",
@@ -1015,12 +1172,12 @@ export function InkEditor({
     },
     {
       id: "contents",
-      disabled: true,
-      disabledReason: gt`Inserting a table of contents is not yet supported in this engine.`,
       label: gt`Table of contents`,
       description: gt`Use the document headings`,
       group: "References",
-      run: () => {},
+      run: () => {
+        runInkCommand({ kind: "insertBlock", block: "contents" });
+      },
     },
     {
       id: "verse",
@@ -1070,7 +1227,7 @@ export function InkEditor({
     if (id === "latex.clearFormatting") return runAction("clearFormatting");
     if (id === "latex.link") {
       if (mathActive) return false;
-      setLinkDialog({ open: true, text: inkState.selectedText });
+      setLinkDialog({ open: true, text: readSelectedText() });
       return true;
     }
     if (id === "latex.paragraph") return runAction("paragraph");
@@ -1128,6 +1285,36 @@ export function InkEditor({
       execute: (id) => shortcutAction(id),
     });
   }, [eligible, shortcutAction]);
+
+  const applyBibliographyDocument = useStableCallback(
+    async (id: string, expected: string, next: string) => {
+      if (readOnly || binding.current?.state() !== "clean") return false;
+      const current = session.current().source;
+      const confirm = async () => {
+        if ((await settings.flushReferenceEdits?.()) !== true) return false;
+        const path = id === "root" ? settings.rootRelativePath : settings.relativePath;
+        const published = settings.confirmedReferenceSource
+          ? settings.confirmedReferenceSource()
+          : settings.documentPersistence
+              ?.find((lease) => lease.target.relativePath === path)
+              ?.getSnapshot().baselineSource;
+        return (
+          published != null && bibliographyChangePublished(expected, next, published, "bibitem")
+        );
+      };
+      if (id === "root") {
+        const root = session.current().rootSource;
+        const merged = root && mergeBibliographySourceEdit(expected, next, root, "bibitem");
+        if (!settings.canEditRoot || !merged) return false;
+        return (
+          commitHostEdit({ source: current, patches: [], root: merged.edit }) && (await confirm())
+        );
+      }
+      const merged = mergeBibliographySourceEdit(expected, next, current, "bibitem");
+      if (merged === null || !commitHostEdit(merged.edit)) return false;
+      return confirm();
+    },
+  );
 
   if (!eligible) return null;
 
@@ -1557,31 +1744,177 @@ export function InkEditor({
     </>
   );
 
+  const bibliographyDocuments: BibliographyDocument[] = [
+    {
+      id: "document",
+      path: settings.relativePath ?? gt`Current document`,
+      source: settings.source,
+      kind: "bibitem",
+      readOnly,
+      apply: (expected, next) => applyBibliographyDocument("document", expected, next),
+    },
+  ];
+  if (
+    !settings.source.includes("\\begin{document}") &&
+    settings.sourceSnapshot.rootSource &&
+    settings.sourceSnapshot.rootSource !== settings.source
+  ) {
+    bibliographyDocuments.push({
+      id: "root",
+      path: settings.rootRelativePath ?? gt`Root document`,
+      source: settings.sourceSnapshot.rootSource,
+      kind: "bibitem",
+      readOnly: readOnly || !settings.canEditRoot,
+      apply: (expected, next) => applyBibliographyDocument("root", expected, next),
+    });
+  }
+
+  const displayedTitle = activeProjection.blocks.some((b) => b.node.attrs?.kind === "title");
+  const canAddTitle =
+    titleMenuOpen && !displayedTitle && prepareLatexDocumentTitle(settings.source) !== null;
+  const openTitleField = (field: "title" | "author" | "date") => {
+    if (readOnly) return;
+    const currentSource = session.current().source;
+    const decl = latexTitleDeclarations(currentSource).get(field);
+    setTitleDialog({ field, value: decl?.value ?? "" });
+  };
+  const addTitleBlock = () => {
+    if (readOnly) return;
+    const prepared = prepareLatexDocumentTitle(session.current().source);
+    if (!prepared) {
+      setNotice(
+        gt`This title uses a custom structure. Edit its LaTeX to preserve the existing layout.`,
+      );
+      return;
+    }
+    if (commitHostEdit(prepared.edit)) {
+      setTitleDialog({ field: "title", value: prepared.title });
+    }
+  };
+  const saveTitleField = (field: "title" | "author" | "date", value: string) => {
+    if (readOnly) return false;
+    const currentSource = session.current().source;
+    const clean = value.replace(/[\\{}^_$%&#~\r\n\t]/gu, "");
+    const decl = latexTitleDeclarations(currentSource).get(field);
+    let patch;
+    if (decl) {
+      patch = latexOwnedSourcePatch(currentSource, decl.from, decl.to, clean);
+    } else {
+      const end = latexPreambleEnd(currentSource);
+      const lead = end === 0 || currentSource[end - 1] === "\n" ? "" : "\n";
+      patch = latexOwnedSourcePatch(currentSource, end, end, `${lead}\\${field}{${clean}}\n`);
+    }
+    if (!patch) return false;
+    return commitHostEdit({ source: currentSource, patches: [patch] });
+  };
+
+  const documentSettings =
+    settingsSection !== null ? (
+      <DocumentSettings
+        onOpenChange={setSettingsOpen}
+        source={settings.sourceSnapshot.rootSource ?? settings.sourceSnapshot.source}
+        disabled={
+          readOnly ||
+          (settings.sourceSnapshot.rootSource != null &&
+            settings.sourceSnapshot.rootSource !== settings.sourceSnapshot.source &&
+            !settings.canEditRoot)
+        }
+        onOpenSource={() => {
+          settingsSourceAfterCloseRef.current = true;
+        }}
+        onApply={(draft, original) => {
+          const expected = session.current().source;
+          const root = session.current().rootSource;
+          const ownRoot = root == null || root === expected;
+          const settingsSource = ownRoot ? expected : root;
+          if (!settingsSource || settingsSource !== original || (!ownRoot && !settings.canEditRoot))
+            return false;
+          const next = updateLatexDocumentSettingsSource(settingsSource, draft);
+          if (next === null) return false;
+          const beforeEnd = latexPreambleEnd(settingsSource);
+          const afterEnd = latexPreambleEnd(next);
+          if (settingsSource.slice(beforeEnd) !== next.slice(afterEnd)) return false;
+          const patch = latexOwnedSourcePatch(
+            settingsSource,
+            0,
+            beforeEnd,
+            next.slice(0, afterEnd),
+          );
+          const edit = { source: settingsSource, patches: patch ? [patch] : [] };
+          return commitHostEdit(ownRoot ? edit : { source: expected, patches: [], root: edit });
+        }}
+      />
+    ) : null;
+
   const documentItems = (
     <>
-      <MenuSub>
-        <MenuSubTrigger disabled>
+      <MenuSub onOpenChange={setTitleMenuOpen}>
+        <MenuSubTrigger>
           <T>Title &amp; authors</T>
         </MenuSubTrigger>
         <MenuSubPopup className="w-max min-w-0" data-dock-command-scope="latex">
-          <DockCommandItem disabled>
-            <T>Edit title</T>
-          </DockCommandItem>
+          {displayedTitle ? (
+            <>
+              <DockCommandItem disabled={readOnly} onClick={() => openTitleField("title")}>
+                <T>Edit title</T>
+              </DockCommandItem>
+              <DockCommandItem disabled={readOnly} onClick={() => openTitleField("author")}>
+                <T>Edit authors</T>
+              </DockCommandItem>
+              <DockCommandItem disabled={readOnly} onClick={() => openTitleField("date")}>
+                <T>Edit date</T>
+              </DockCommandItem>
+            </>
+          ) : (
+            <DockCommandItem
+              disabled={readOnly || !canAddTitle}
+              title={canAddTitle ? undefined : gt`This title is controlled by its LaTeX source.`}
+              onClick={addTitleBlock}
+            >
+              <T>Add a title</T>
+            </DockCommandItem>
+          )}
         </MenuSubPopup>
       </MenuSub>
       <MenuSeparator />
-      <MenuSub>
-        <MenuSubTrigger disabled>
+      <MenuSub
+        open={settingsOpen}
+        onOpenChange={(open) => {
+          if (open) {
+            setSettingsSection("page");
+            setSettingsOpen(true);
+          } else {
+            setSettingsOpen(false);
+          }
+        }}
+        onOpenChangeComplete={(open) => {
+          if (open) return;
+          setSettingsSection(null);
+          if (settingsSourceAfterCloseRef.current) {
+            settingsSourceAfterCloseRef.current = false;
+            (settings.onOpenRoot ?? settings.onOpenSource)();
+          }
+        }}
+      >
+        <MenuSubTrigger disabled={readOnly}>
           <T>Document settings</T>
         </MenuSubTrigger>
         <MenuSubPopup
           className="w-96 max-w-[calc(100vw-2rem)]"
           aria-label={gt`Document settings`}
           data-dock-command-scope="latex"
-        />
+          finalFocus={false}
+        >
+          {documentSettings}
+        </MenuSubPopup>
       </MenuSub>
       <MenuSeparator />
-      <DockCommandItem disabled>
+      <DockCommandItem
+        onClick={() => {
+          setReferencesOpen(true);
+          setReferencesRequest((n) => n + 1);
+        }}
+      >
         <T>References</T>
       </DockCommandItem>
       {readOnly ? null : (
@@ -1782,11 +2115,6 @@ export function InkEditor({
     return messages(WRITING_COMMAND_LABELS.text);
   })();
 
-  const footerWords = {
-    total: Math.max(inkState.totalWords, inkState.selectedWords ?? 0),
-    selected: inkState.selectedWords,
-  };
-
   const searchBar = findOpen ? (
     <ScientFindBar controller={findController} snapshot={findSnapshot} />
   ) : null;
@@ -1967,7 +2295,7 @@ export function InkEditor({
             titlePage: false,
             onDrop: () => {},
           },
-          references: false,
+          references: referencesOpen,
           dock: dockRef,
           dockVisible: false,
           colors: paperColors as CSSProperties,
@@ -2078,6 +2406,100 @@ export function InkEditor({
                 />
               </div>
               {readerHost ? searchBar : null}
+              {bibliographyDialog && (
+                <LatexBibliographyDialog
+                  open={bibliographyDialog.open}
+                  options={bibliographyOptions(setupSource)}
+                  onClose={() => setBibliographyDialog({ open: false })}
+                  onCancel={returnToEditor}
+                  onInsert={(choice) => {
+                    const opts = bibliographyOptions(setupSource);
+                    runInkCommand({
+                      kind: "insertBibliography",
+                      mode: opts.biblatex
+                        ? "biblatex"
+                        : choice.mode === "manual"
+                          ? "manual"
+                          : "bib",
+                      style: choice.style,
+                      fileKey: choice.fileKey,
+                      styled: opts.styled,
+                    });
+                  }}
+                  onClosed={() => setBibliographyDialog(null)}
+                />
+              )}
+              {titleDialog && (
+                <Dialog
+                  open
+                  onOpenChange={(open) => {
+                    if (!open) {
+                      setTitleDialog(null);
+                      binding.current?.focus({ preventScroll: true });
+                    }
+                  }}
+                >
+                  <DialogPopup className="max-w-md">
+                    <DialogHeader>
+                      <DialogTitle>
+                        {titleDialog.field === "title"
+                          ? gt`Edit title`
+                          : titleDialog.field === "author"
+                            ? gt`Edit authors`
+                            : gt`Edit date`}
+                      </DialogTitle>
+                      <DialogDescription>
+                        <T>Update the document front matter declaration.</T>
+                      </DialogDescription>
+                    </DialogHeader>
+                    <DialogPanel>
+                      <form
+                        className="flex flex-col gap-3"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          if (saveTitleField(titleDialog.field, titleDialog.value)) {
+                            setTitleDialog(null);
+                            binding.current?.focus({ preventScroll: true });
+                          }
+                        }}
+                      >
+                        <Input
+                          aria-label={
+                            titleDialog.field === "title"
+                              ? gt`Document title`
+                              : titleDialog.field === "author"
+                                ? gt`Document author`
+                                : gt`Document date`
+                          }
+                          value={titleDialog.value}
+                          onChange={(event) =>
+                            setTitleDialog((current) =>
+                              current ? { ...current, value: event.target.value } : null,
+                            )
+                          }
+                          autoFocus
+                        />
+                        <div className="flex justify-end gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setTitleDialog(null);
+                              binding.current?.focus({ preventScroll: true });
+                            }}
+                          >
+                            <T>Cancel</T>
+                          </Button>
+                          <Button type="submit" size="sm">
+                            <T>Apply</T>
+                          </Button>
+                        </div>
+                      </form>
+                    </DialogPanel>
+                  </DialogPopup>
+                </Dialog>
+              )}
               {linkDialog && (
                 <LatexLinkDialog
                   anchor={linkAnchor}
@@ -2098,7 +2520,7 @@ export function InkEditor({
               <DocumentReferenceDialog
                 owner={{
                   ...settings,
-                  initialProjection: projection,
+                  initialProjection: activeProjection,
                   journalOffer: undefined,
                   onJournalResolved: () => {},
                 }}
@@ -2109,14 +2531,18 @@ export function InkEditor({
                 environmentId={settings.environmentId}
                 cwd={settings.cwd}
                 relativePath={settings.rootRelativePath ?? settings.relativePath}
-                targets={session.labels().map((entry) => ({
-                  key: entry.key,
-                  title: [entry.kind[0]!.toUpperCase() + entry.kind.slice(1), entry.number]
-                    .filter(Boolean)
-                    .join(" "),
-                  detail: entry.key,
-                  command: entry.kind === "equation" ? ("eqref" as const) : ("ref" as const),
-                }))}
+                targets={
+                  referenceOpen
+                    ? session.labels().map((entry) => ({
+                        key: entry.key,
+                        title: [entry.kind[0]!.toUpperCase() + entry.kind.slice(1), entry.number]
+                          .filter(Boolean)
+                          .join(" "),
+                        detail: entry.key,
+                        command: entry.kind === "equation" ? ("eqref" as const) : ("ref" as const),
+                      }))
+                    : undefined
+                }
                 onInsert={(cmd, key) => {
                   if (cmd === "cite") runInkCommand({ kind: "insertCitation", key });
                   else
@@ -2180,21 +2606,58 @@ export function InkEditor({
               />
             </>
           ),
-          references: null,
+          references:
+            referencesOpen || referencesRequest > 0 ? (
+              <DocumentReferencesPanel
+                owner={{
+                  ...settings,
+                  initialProjection: activeProjection,
+                  journalOffer: undefined,
+                  onJournalResolved: () => {},
+                }}
+                open={referencesOpen}
+                request={{ sequence: referencesRequest }}
+                onClose={() => {
+                  setReferencesOpen(false);
+                  binding.current?.focus({ preventScroll: true });
+                }}
+                documents={bibliographyDocuments}
+                documentPersistence={settings.documentPersistence}
+                rootRelativePath={settings.rootRelativePath ?? settings.relativePath ?? ""}
+                environmentId={settings.environmentId}
+                cwd={settings.cwd}
+                disabled={readOnly}
+                onSetup={() => setBibliographyDialog({ open: true })}
+                onDraftChange={() => {}}
+                onSaved={() => {}}
+                loadDetails={referencesOpen}
+                onCatalogChange={() => {}}
+                draftKey={settings.draftKey}
+                fileCallbacks={settings.referenceFiles}
+                canOpenFiles={!!settings.onOpenFileSource}
+                onOpenSource={(id, path, offset) => {
+                  if (id.startsWith("bib:")) settings.onOpenFileSource?.(path);
+                  else if (id === "root") (settings.onOpenRoot ?? settings.onOpenSource)();
+                  else if (offset !== undefined && settings.onOpenSourceAt)
+                    settings.onOpenSourceAt(offset);
+                  else settings.onOpenSource();
+                }}
+              />
+            ) : null,
           status: (
             <>
               {visualNotice}
               {readerHost ? null : searchBar}
               {readerHost ? (
-                <DocumentFooter
+                <InkDocumentFooter
                   label={gt`Document status`}
                   className="scient-latex-reader-footer"
                   position={footerPosition}
-                  words={footerWords}
+                  words={liveWords}
                   leading={readerControls}
                 >
                   {contextTools}
-                </DocumentFooter>
+                </InkDocumentFooter>
               ) : (
                 <footer className="scient-latex-reader-footer">{readerControls}</footer>
               )}

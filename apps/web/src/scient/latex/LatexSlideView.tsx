@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import "./latexSlides.css";
 import type { CSSProperties } from "react";
-import { NodeViewContent, NodeViewWrapper } from "@tiptap/react";
+import { VisualBody, VisualBlock } from "./VisualBlock";
 import { useGT } from "gt-react";
 /** Slides, their titles, columns, blocks, notes and overlay environments. */
 export function SlideLayout({
@@ -23,25 +23,25 @@ export function SlideLayout({
   const kind = String(layout.kind);
   if (kind === "slide")
     return (
-      <NodeViewWrapper
+      <VisualBlock
         className="scient-latex-slide"
         data-align={layout.align}
         data-plain={layout.plain || undefined}
         data-poster={layout.poster || undefined}
         style={{ "--scient-latex-slide-aspect": layout.aspect } as CSSProperties}
       >
-        <NodeViewContent className="scient-latex-slide-body" aria-label={gt`Slide`} />
-      </NodeViewWrapper>
+        <VisualBody className="scient-latex-slide-body" aria-label={gt`Slide`} />
+      </VisualBlock>
     );
   if (kind === "slideTitle") {
     const role = String(layout.role);
     return (
-      <NodeViewWrapper
+      <VisualBlock
         className="scient-latex-slide-title"
         data-role={role}
         data-empty={empty || undefined}
       >
-        <NodeViewContent
+        <VisualBody
           aria-label={
             role === "subtitle"
               ? gt`Slide subtitle`
@@ -50,16 +50,16 @@ export function SlideLayout({
                 : gt`Slide title`
           }
         />
-      </NodeViewWrapper>
+      </VisualBlock>
     );
   }
   const region = (name: string, label: string, attributes = {}) => (
-    <NodeViewWrapper className={`scient-latex-slide-${name}`} {...attributes}>
-      <NodeViewContent
+    <VisualBlock className={`scient-latex-slide-${name}`} {...attributes}>
+      <VisualBody
         className={`scient-latex-slide-${name === "note" ? "region" : name}-body`}
         aria-label={label}
       />
-    </NodeViewWrapper>
+    </VisualBlock>
   );
   switch (kind) {
     case "slideColumns":
@@ -120,7 +120,7 @@ export function SlidePiece({
 }) {
   const gt = useGT();
   return (
-    <NodeViewWrapper
+    <VisualBlock
       className="scient-latex-beamer-piece"
       data-role={role}
       data-selected={selected || undefined}
@@ -131,14 +131,14 @@ export function SlidePiece({
       ) : (
         children
       )}
-    </NodeViewWrapper>
+    </VisualBlock>
   );
 }
 
 export function SlideOverlay({ kind, parts }: { kind: string; parts: readonly ReactNode[] }) {
   const gt = useGT();
   return (
-    <NodeViewWrapper
+    <VisualBlock
       as="span"
       className="scient-latex-beamer-atom"
       data-kind={kind}
@@ -153,6 +153,6 @@ export function SlideOverlay({ kind, parts }: { kind: string; parts: readonly Re
       ) : (
         <span aria-label={kind === "pause" ? gt`Pause` : gt`Overlay`} />
       )}
-    </NodeViewWrapper>
+    </VisualBlock>
   );
 }

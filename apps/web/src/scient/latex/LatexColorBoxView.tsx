@@ -1,6 +1,6 @@
 import type { Ref, ReactNode } from "react";
 import { type CSSProperties } from "react";
-import { NodeViewContent, NodeViewWrapper } from "@tiptap/react";
+import { VisualBody, VisualBlock } from "./VisualBlock";
 import { useGT } from "gt-react";
 export function LatexColorBoxView({
   root,
@@ -21,7 +21,7 @@ export function LatexColorBoxView({
 }) {
   const gt = useGT();
   return (
-    <NodeViewWrapper
+    <VisualBlock
       ref={root}
       className="scient-latex-color-box"
       data-breakable={breakable || undefined}
@@ -37,8 +37,8 @@ export function LatexColorBoxView({
           {title}
         </div>
       )}
-      <NodeViewContent className="scient-latex-color-box-body" aria-label={gt`Box content`} />
+      <VisualBody className="scient-latex-color-box-body" aria-label={gt`Box content`} />
       {children}
-    </NodeViewWrapper>
+    </VisualBlock>
   );
 }

@@ -290,7 +290,8 @@ import { LatexSourcePieceContext, LatexSourcePieceView } from "./SourcePieceNode
 
 import { LatexProseCompletion } from "../latexProseCompletion";
 import { LatexCommandContext } from "../LatexCompletionContext";
-import { VisualWorkspace, type WorkspaceSlot } from "../VisualWorkspace";
+import { VisualWorkspace } from "../VisualWorkspace";
+import { useWorkspaceSurfaces, SessionSurfaces } from "./SessionSurfaces";
 import { appendLatexProsePreview, LatexProsePreview } from "./ProseField";
 
 import { uploadLatexImage } from "../imageUpload";
@@ -454,15 +455,6 @@ const LATEX_LETTER_LINES = new Set(["opening", "closing", "cc", "encl", "ps"]);
  * An object that knows where the caret is inside it (a table knows its cell)
  * tells the footer, which otherwise sees only that the object is selected.
  */
-// Keep the editable mount stable across zoom and selection changes.
-const WorkspaceContent = createContext<Record<WorkspaceSlot, ReactNode> | null>(null);
-function MountWorkspaceContent({ slot }: { slot: WorkspaceSlot }) {
-  return useContext(WorkspaceContent)?.[slot];
-}
-const PaperDocument = createContext<ReactNode>(null);
-function MountDocument() {
-  return useContext(PaperDocument);
-}
 
 const LatexFooterPositionContext = createContext<(position: string | null) => void>(() => {});
 
@@ -4890,6 +4882,7 @@ function LatexVisualEditorReady(props: SessionProps) {
   const [resultOpen, setResultOpen] = useState(false);
   const [navigationOpen, setNavigationOpen] = useState(false);
   const workspaceRef = useRef<HTMLDivElement>(null);
+  const surfaces = useWorkspaceSurfaces();
   const selectionActionOwnerId = useId();
   const [selectionViewport, setSelectionViewport] = useState<HTMLElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the workspace DOM node as the selection viewport after mount
@@ -7991,596 +7984,585 @@ function LatexVisualEditorReady(props: SessionProps) {
                       <LatexMathEditingContext value={activeMath}>
                         <LatexDraftContext value={fieldContext}>
                           {localPanel}
-                          <PaperDocument
-                            value={
-                              <LatexDocumentMathContext value={documentMathSetup.macros}>
-                                <LatexLanguageContext value={documentLanguage.main}>
-                                  <EditorContent editor={editor} />
-                                </LatexLanguageContext>
-                              </LatexDocumentMathContext>
-                            }
-                          >
-                            <WorkspaceContent
-                              value={{
-                                tools: (
-                                  <>
-                                    {props.citationSource && props.onCite ? (
-                                      <SelectionActions
-                                        viewport={selectionViewport}
-                                        ownerId={selectionActionOwnerId}
-                                        source={props.citationSource}
-                                        capture={captureSelection}
-                                        onCite={props.onCite}
-                                      />
-                                    ) : null}
-                                    {shortcutsOpen !== null && (
-                                      <WritingShortcutsDialog
-                                        open={shortcutsOpen}
-                                        onOpenChange={setShortcutsOpen}
-                                        onLeave={returnToEditor}
-                                        environmentId={props.environmentId}
-                                      />
-                                    )}
-                                    <Dialog
-                                      open={titleHelp !== null}
-                                      onOpenChange={(open) => {
-                                        if (!open) setTitleHelp(null);
-                                      }}
-                                      onOpenChangeComplete={(open) => {
-                                        if (!open) {
-                                          const action = titleHelpAction.current;
-                                          titleHelpAction.current = null;
-                                          action?.();
-                                        }
-                                      }}
+                          <VisualWorkspace
+                            service={{
+                              surfaces: surfaces.bind,
+                              stable: !!props.stableOpening,
+                              covered: opening.covered,
+                              loading: loading,
+                              onOpen: props.onOpenSource,
+                              retry: () => {
+                                if (editor && !editor.isDestroyed)
+                                  editor.view.dom.dispatchEvent(
+                                    new Event("scient-latex-layout-config"),
+                                  );
+                              },
+                              workspace: workspaceRef,
+                              ownerId: selectionActionOwnerId,
+                              reveal: (event) => {
+                                if (!props.onRevealSource) return;
+                                const target = event
+                                  .composedPath()
+                                  .find(
+                                    (candidate): candidate is HTMLElement =>
+                                      candidate instanceof HTMLElement &&
+                                      editorRef.current?.view.dom.contains(candidate) === true,
+                                  );
+                                if (
+                                  !(target instanceof HTMLElement) ||
+                                  target.closest(
+                                    "button,[role=button],.scient-latex-writing-toolbar,.scient-latex-reader-footer,.scient-latex-visual-raw,[data-local-drawing],.scient-latex-tikz",
+                                  )
+                                )
+                                  return;
+                                revealSourceAtPoint(target, {
+                                  left: event.clientX,
+                                  top: event.clientY,
+                                });
+                              },
+                              closeSearch: find.open ? find.close : undefined,
+                              editing: props.onEditingChange,
+                              outline: navigationOpen
+                                ? {
+                                    file: props.relativePath?.split(/[\\/]/u).at(-1),
+                                    items: outline.map((heading, id) => {
+                                      const text = heading.source;
+                                      return {
+                                        id,
+                                        level: heading.level,
+                                        label: text
+                                          ? ""
+                                          : heading.title ||
+                                            (heading.untitled ? gt`Untitled heading` : ""),
+                                        draw: text
+                                          ? (element: HTMLSpanElement) =>
+                                              appendLatexProsePreview(
+                                                element,
+                                                text,
+                                                undefined,
+                                                context.outlineContext.rootSource,
+                                              )
+                                          : undefined,
+                                      };
+                                    }),
+                                    navigate: (id) => {
+                                      if (
+                                        !editor ||
+                                        !commitTyping() ||
+                                        editor.state.doc !== outlineDoc
+                                      )
+                                        return;
+                                      const current = outline[id];
+                                      if (!current) return;
+                                      editor
+                                        .chain()
+                                        .focus()
+                                        .setTextSelection(current.position + 1)
+                                        .scrollIntoView()
+                                        .run();
+                                    },
+                                  }
+                                : null,
+                              paper: {
+                                visualNotice: !!visualNotice,
+                                visualScroll: visualScroll,
+                                zoomFrame: zoomFrame,
+                                paperStage: paperStage,
+                                zoom: zoom,
+                                fit: zoomMode === "fit",
+                                inset: PDF_FIT_WIDTH_PADDING / 2,
+                                shownWidth: shownWidth,
+                                paperStyle: paperStyle as CSSProperties,
+                                direction: documentLanguage.directionKnown
+                                  ? documentLanguage.direction
+                                  : "auto",
+                                language: !documentLanguage.resolved
+                                  ? undefined
+                                  : documentLanguage.main === "hebrew"
+                                    ? "he"
+                                    : documentLanguage.main === "english"
+                                      ? "en"
+                                      : undefined,
+                                indentAfterHeading: layout.indentAfterHeading,
+                                documentClass: layout.documentClass,
+                                titlePage: !!titlePage,
+                                onDrop: (event) => {
+                                  if (
+                                    event.defaultPrevented ||
+                                    !event.dataTransfer?.types.includes("Files")
+                                  )
+                                    return;
+                                  const view = editor?.view;
+                                  if (!view || !view.editable) return;
+                                  event.preventDefault();
+                                  const position =
+                                    view.posAtCoords({
+                                      left: event.clientX,
+                                      top: event.clientY,
+                                    })?.pos ?? view.state.doc.content.size;
+                                  if (!handleImageTransfer(view, event.dataTransfer, position))
+                                    setNotice(gt`Drop a PNG or JPEG image into the document.`);
+                                },
+                              },
+                              references: referencesOpen,
+                              dock: setOutlet,
+                              dockVisible: localOpen,
+                              colors: paperColors as CSSProperties,
+                            }}
+                          />
+                          <SessionSurfaces
+                            connections={surfaces}
+                            content={{
+                              document: (
+                                <LatexDocumentMathContext value={documentMathSetup.macros}>
+                                  <LatexLanguageContext value={documentLanguage.main}>
+                                    <EditorContent editor={editor} />
+                                  </LatexLanguageContext>
+                                </LatexDocumentMathContext>
+                              ),
+                              tools: (
+                                <>
+                                  {props.citationSource && props.onCite ? (
+                                    <SelectionActions
+                                      viewport={selectionViewport}
+                                      ownerId={selectionActionOwnerId}
+                                      source={props.citationSource}
+                                      capture={captureSelection}
+                                      onCite={props.onCite}
+                                    />
+                                  ) : null}
+                                  {shortcutsOpen !== null && (
+                                    <WritingShortcutsDialog
+                                      open={shortcutsOpen}
+                                      onOpenChange={setShortcutsOpen}
+                                      onLeave={returnToEditor}
+                                      environmentId={props.environmentId}
+                                    />
+                                  )}
+                                  <Dialog
+                                    open={titleHelp !== null}
+                                    onOpenChange={(open) => {
+                                      if (!open) setTitleHelp(null);
+                                    }}
+                                    onOpenChangeComplete={(open) => {
+                                      if (!open) {
+                                        const action = titleHelpAction.current;
+                                        titleHelpAction.current = null;
+                                        action?.();
+                                      }
+                                    }}
+                                  >
+                                    <DialogPopup
+                                      finalFocus={() => titleHelpAction.current === null}
                                     >
-                                      <DialogPopup
-                                        finalFocus={() => titleHelpAction.current === null}
-                                      >
-                                        <DialogTitle>
-                                          <T>Document title</T>
-                                        </DialogTitle>
-                                        <DialogDescription>{titleHelp}</DialogDescription>
-                                        <div className="flex flex-wrap justify-end gap-2">
+                                      <DialogTitle>
+                                        <T>Document title</T>
+                                      </DialogTitle>
+                                      <DialogDescription>{titleHelp}</DialogDescription>
+                                      <div className="flex flex-wrap justify-end gap-2">
+                                        <Button
+                                          variant="outline"
+                                          onClick={() => setTitleHelp(null)}
+                                        >
+                                          <T>Cancel</T>
+                                        </Button>
+                                        <Button
+                                          variant="outline"
+                                          onClick={() => {
+                                            titleHelpAction.current = () =>
+                                              (props.onOpenRoot ?? props.onOpenSource)();
+                                            setTitleHelp(null);
+                                          }}
+                                        >
+                                          <T>Open Source</T>
+                                        </Button>
+                                        {canAddTitle && (
                                           <Button
-                                            variant="outline"
-                                            onClick={() => setTitleHelp(null)}
-                                          >
-                                            <T>Cancel</T>
-                                          </Button>
-                                          <Button
-                                            variant="outline"
                                             onClick={() => {
-                                              titleHelpAction.current = () =>
-                                                (props.onOpenRoot ?? props.onOpenSource)();
+                                              titleHelpAction.current = addTitleBlock;
                                               setTitleHelp(null);
                                             }}
                                           >
-                                            <T>Open Source</T>
+                                            <T>Add a title</T>
                                           </Button>
-                                          {canAddTitle && (
-                                            <Button
-                                              onClick={() => {
-                                                titleHelpAction.current = addTitleBlock;
-                                                setTitleHelp(null);
-                                              }}
-                                            >
-                                              <T>Add a title</T>
-                                            </Button>
-                                          )}
-                                        </div>
-                                      </DialogPopup>
-                                    </Dialog>
-                                    <div
-                                      ref={writingToolbar}
-                                      className="scient-latex-writing-toolbar"
-                                      onMouseDown={(event) => {
-                                        if (
-                                          event.target instanceof Element &&
-                                          event.target.closest("button")
-                                        )
-                                          event.preventDefault();
-                                      }}
-                                    >
-                                      <DockOverflowRow
-                                        label={gt`Writing tools`}
-                                        fixed
-                                        compactLabels
-                                        commandScope="latex"
-                                        expanded={writingRowVisible}
-                                        onExpandedChange={setWritingRowVisible}
-                                        anchors={writingRowAnchors}
-                                        groups={[
-                                          {
-                                            id: "history",
-                                            priority: 30,
-                                            estimatedWidth: 70,
-                                            bar: <VisualHistoryTools {...historyTools} />,
-                                            overflowLabel: gt({
-                                              context: "toolbar group",
-                                            })`History`,
-                                            overflow: (
-                                              <VisualHistoryTools {...historyTools} overflow />
-                                            ),
-                                          },
-                                          {
-                                            id: "text",
-                                            priority: 100,
-                                            estimatedWidth: 62,
-                                            bar: writingTextTools,
-                                            overflowLabel: gt({ context: "toolbar group" })`Text`,
-                                            overflow: <TextMenuItems {...writingTextContents} />,
-                                          },
-                                          {
-                                            id: "insert",
-                                            priority: 20,
-                                            estimatedWidth: 48,
-                                            bar: writingInsertTools,
-                                            overflowLabel: gt({ context: "toolbar group" })`Insert`,
-                                            overflow: (
-                                              <LatexDocumentInsertMenuContent
-                                                actions={insertActions}
-                                                onInsertTable={insertTable}
-                                                unavailableReason={
-                                                  readOnly
-                                                    ? gt`This document is read-only.`
-                                                    : mathActive
-                                                      ? gt`Finish editing math to insert a document element.`
-                                                      : undefined
-                                                }
-                                              />
-                                            ),
-                                          },
-                                          {
-                                            id: "math",
-                                            priority: 90,
-                                            estimatedWidth: 96,
-                                            bar: writingMathBar,
-                                            overflowLabel: gt({ context: "toolbar group" })`Math`,
-                                            overflow: writingMathItems,
-                                          },
-                                          {
-                                            id: "lists",
-                                            priority: 40,
-                                            estimatedWidth: 48,
-                                            bar: writingListTools,
-                                            overflowLabel: gt({ context: "toolbar group" })`Lists`,
-                                            overflow: listMenu,
-                                          },
-                                          {
-                                            id: "document",
-                                            priority: 10,
-                                            estimatedWidth: 44,
-                                            bar: (
-                                              <span className="inline-flex">
-                                                <DockMenu
-                                                  commandScope="latex"
-                                                  label={gt`Document`}
-                                                  icon={<FileText className="size-4" />}
-                                                >
-                                                  {documentItems}
-                                                </DockMenu>
-                                              </span>
-                                            ),
-                                            overflowLabel: gt({
-                                              context: "toolbar group",
-                                            })`Document`,
-                                            overflow: documentItems,
-                                          },
-                                        ]}
-                                      />
-                                    </div>
-                                    {readerHost ? searchBar : null}
-                                    {matrixDialog}
-                                    {bibliographyDialog && (
-                                      <LatexBibliographyDialog
-                                        open={bibliographyDialog.open}
-                                        options={tools.options()}
-                                        onClose={() => setBibliographyDialog({ open: false })}
-                                        onCancel={returnToEditor}
-                                        onInsert={(choice) => {
-                                          if (restoreInsertion())
-                                            insertVisualSource(tools.bibliography(choice));
-                                        }}
-                                        onClosed={() => setBibliographyDialog(null)}
-                                      />
-                                    )}
-                                    {linkDialog && (
-                                      <LatexLinkDialog
-                                        anchor={linkAnchor}
-                                        fallbackAnchor={writingToolbar}
-                                        open={linkDialog.open}
-                                        text={linkDialog.text}
-                                        onClose={(restoreFocus) => {
-                                          // In the task that closes it, so the next keys reach the editor.
-                                          if (restoreFocus) restoreInsertion();
-                                          else insertionTarget.current = null;
-                                          setLinkDialog(
-                                            (current) => current && { ...current, open: false },
-                                          );
-                                        }}
-                                        onInsert={(text, url) => {
-                                          const value = { text, url };
-                                          if (restoreInsertion() && editor) {
-                                            const linkText =
-                                              value.text === linkDialog.text && linkDialog.source
-                                                ? linkDialog.source
-                                                : escapeText(value.text);
-                                            // A link that shows its own address in plain text is
-                                            // \url, which url or hyperref already gives; a formatted
-                                            // label stays an \href label.
-                                            const address =
-                                              value.text === value.url &&
-                                              linkText === escapeText(value.text) &&
-                                              latexUrlAddressFits(editor.state, value.url);
-                                            editor
-                                              .chain()
-                                              .focus()
-                                              .command(({ tr }) => {
-                                                closeHistory(tr);
-                                                return true;
-                                              })
-                                              .insertContent(
-                                                address
-                                                  ? {
-                                                      type: "latexInlineCommand",
-                                                      attrs: {
-                                                        name: "url",
-                                                        argument: value.url,
-                                                        raw: `\\url{${value.url}}`,
-                                                      },
-                                                    }
-                                                  : latexHrefNode(value.url, linkText),
-                                              )
-                                              .run();
-                                            closeUndoStep(editor);
-                                          }
-                                          setLinkDialog(
-                                            (current) => current && { ...current, open: false },
-                                          );
-                                        }}
-                                        onClosed={() => setLinkDialog(null)}
-                                      />
-                                    )}
-                                    <DocumentReferenceDialog
-                                      owner={props}
-                                      open={referenceOpen && !readOnly}
-                                      onOpenChange={setReferenceOpen}
-
-                                      mode={referenceMode}
-                                      onCancel={returnToEditor}
-                                      environmentId={props.environmentId}
-                                      cwd={props.cwd}
-                                      relativePath={props.rootRelativePath ?? props.relativePath}
-                                      targets={
-                                        targetIndex && editor
-                                          ? [
-                                              ...Array.from(targetIndex.labels, ([key, target]) => {
-                                                const node = editor.state.doc.nodeAt(
-                                                  target.position,
-                                                );
-                                                const title =
-                                                  target.kind === "heading"
-                                                    ? node?.textContent
-                                                    : targetIndex.floatContents.find(
-                                                        (entry) =>
-                                                          entry.position === target.position,
-                                                      )?.title;
-                                                return {
-                                                  key,
-                                                  title: [
-                                                    target.title ?? gt`Equation`,
-                                                    target.number,
-                                                  ]
-                                                    .filter(Boolean)
-                                                    .join(" "),
-                                                  detail: [title, key].filter(Boolean).join(" · "),
-                                                  command:
-                                                    target.kind === "equation"
-                                                      ? ("eqref" as const)
-                                                      : ("ref" as const),
-                                                };
-                                              }),
-                                              // A label on a list item or in a sentence is a target too.
-                                              ...(targetInventory?.targets ?? [])
-                                                .filter(
-                                                  (target) =>
-                                                    !target.duplicate &&
-                                                    !targetIndex.labels.has(target.key),
-                                                )
-                                                .map((target) => ({
-                                                  key: target.key,
-                                                  title: target.key,
-                                                  detail: "",
-                                                  command: "ref" as const,
-                                                })),
-                                            ]
-                                          : undefined
-                                      }
-                                      unresolved={
-                                        targetInventory && targetIndex
-                                          ? [
-                                              ...new Set([
-                                                ...targetInventory.unresolved,
-                                                ...targetInventory.targets
-                                                  .filter((t) => t.duplicate)
-                                                  .map((t) => t.key),
-                                              ]),
-                                            ]
-                                          : undefined
-                                      }
-                                      onVisit={(key) => {
-                                        if (!editor || !insertionStillHere() || !restoreInsertion())
-                                          return;
-                                        const target = latexEquationReferencesKey
-                                          .getState(editor.state)
-                                          ?.labels.get(key);
-                                        if (target && targetIndex?.labels.get(key) === target)
-                                          navigateToEquation(editor.view, target);
-                                      }}
-                                      onCopyEntries={(entries) => {
-                                        if (!insertionStillHere()) return false;
-                                        if (!tools.copyEntries(entries, commitDocumentSource)) {
-                                          setNotice(
-                                            gt`Check the bibliography in Source before copying entries.`,
-                                          );
-                                          return false;
-                                        }
-                                        insertionTarget.current = null;
-                                        return true;
-                                      }}
-                                      onInsert={insertReference}
-                                    />
-                                    {props.environmentId && props.cwd ? (
-                                      <LatexFigureInsertDialog
-                                        open={figureOpen && !readOnly}
-                                        onOpenChange={setFigureOpen}
-                                        environmentId={props.environmentId}
-                                        cwd={props.cwd}
-                                        relativePath={props.rootRelativePath ?? ""}
-                                        onCancel={returnToEditor}
-                                        onInsert={(choice) => {
-                                          if (restoreInsertion())
-                                            insertVisualSource(
-                                              tools.figure({
-                                                ...choice,
-                                                documentPath: props.rootRelativePath ?? "",
-                                              }),
-                                            );
-                                        }}
-                                      />
-                                    ) : null}
-                                    {resultOpen &&
-                                    !readOnly &&
-                                    props.environmentId &&
-                                    props.cwd &&
-                                    props.rootRelativePath ? (
-                                      <LatexResultPicker
-                                        environmentId={props.environmentId}
-                                        cwd={props.cwd}
-                                        rootPath={props.rootRelativePath}
-                                        setup={tools.resultSetup}
-                                        prepareFiles={
-                                          props.prepareIncludedFiles ??
-                                          (() => Promise.resolve(true))
-                                        }
-                                        ensurePreambleLine={ensureResultPreambleLine}
-                                        insertMacro={insertResultMacro}
-                                        insertBlock={(source) =>
-                                          resultSelectionReady() && insertVisualSource(source)
-                                        }
-                                        onClose={(outside) => {
-                                          setResultOpen(false);
-                                          if (insertionTarget.current !== null)
-                                            returnToEditor(!!outside);
-                                        }}
-                                      />
-                                    ) : null}
-                                  </>
-                                ),
-                                references: (
-                                  <DocumentReferencesPanel
-                                    owner={props}
-                                    open={referencesOpen}
-                                    request={referencesRequest}
-                                    onClose={() => {
-                                      setReferencesOpen(false);
-                                      moveFocus(() =>
-                                        editor && !editor.isDestroyed ? editor.view : null,
-                                      );
-                                    }}
-                                    documents={bibliographyDocuments}
-                                    documentPersistence={props.documentPersistence}
-
-                                    rootRelativePath={
-                                      props.rootRelativePath ?? props.relativePath ?? ""
-                                    }
-                                    environmentId={props.environmentId}
-                                    cwd={props.cwd}
-                                    disabled={textReadOnly}
-                                    onSetup={insertBibliography}
-                                    onDraftChange={referenceDraftChanged}
-                                    onSaved={() =>
-                                      editor?.view.dispatch(
-                                        editor.state.tr.setMeta(latexEquationReferencesKey, true),
+                                        )}
+                                      </div>
+                                    </DialogPopup>
+                                  </Dialog>
+                                  <div
+                                    ref={writingToolbar}
+                                    className="scient-latex-writing-toolbar"
+                                    onMouseDown={(event) => {
+                                      if (
+                                        event.target instanceof Element &&
+                                        event.target.closest("button")
                                       )
-                                    }
-                                    loadDetails={!!selectedCitation || tools.hasBibliography()}
-                                    onCatalogChange={setReferenceCatalog}
-                                    draftKey={props.draftKey}
-                                    fileCallbacks={props.referenceFiles}
-                                    canOpenFiles={!!props.onOpenFileSource}
-                                    onOpenSource={(id, path, offset) => {
-                                      if (id.startsWith("bib:")) props.onOpenFileSource?.(path);
-                                      else if (id === "root")
-                                        (props.onOpenRoot ?? props.onOpenSource)();
-                                      else if (offset !== undefined && props.onOpenSourceAt)
-                                        props.onOpenSourceAt(offset);
-                                      else props.onOpenSource();
+                                        event.preventDefault();
                                     }}
-                                  />
-                                ),
-                                status: (
-                                  <>
-                                    {visualNotice}
-                                    {readerHost ? null : searchBar}
-                                    {readerHost ? (
-                                      <DocumentFooter
-                                        label={gt`Document status`}
-                                        className="scient-latex-reader-footer"
-                                        dataRecovery={hasRecovery}
-                                        position={footerPosition}
-                                        words={footerWords}
-                                        leading={readerControls}
-                                      >
-                                        {contextTools}
-                                      </DocumentFooter>
-                                    ) : (
-                                      <footer
-                                        className="scient-latex-reader-footer"
-                                        data-recovery={hasRecovery ? "" : undefined}
-                                      >
-                                        {readerControls}
-                                      </footer>
-                                    )}
-                                    <VisualEditingStatus
-                                      drafts={drafts}
-                                      label={readOnly ? gt`Read-only` : selectionContext.label}
-                                      hint={shortcutHint}
+                                  >
+                                    <DockOverflowRow
+                                      label={gt`Writing tools`}
+                                      fixed
+                                      compactLabels
+                                      commandScope="latex"
+                                      expanded={writingRowVisible}
+                                      onExpandedChange={setWritingRowVisible}
+                                      anchors={writingRowAnchors}
+                                      groups={[
+                                        {
+                                          id: "history",
+                                          priority: 30,
+                                          estimatedWidth: 70,
+                                          bar: <VisualHistoryTools {...historyTools} />,
+                                          overflowLabel: gt({
+                                            context: "toolbar group",
+                                          })`History`,
+                                          overflow: (
+                                            <VisualHistoryTools {...historyTools} overflow />
+                                          ),
+                                        },
+                                        {
+                                          id: "text",
+                                          priority: 100,
+                                          estimatedWidth: 62,
+                                          bar: writingTextTools,
+                                          overflowLabel: gt({ context: "toolbar group" })`Text`,
+                                          overflow: <TextMenuItems {...writingTextContents} />,
+                                        },
+                                        {
+                                          id: "insert",
+                                          priority: 20,
+                                          estimatedWidth: 48,
+                                          bar: writingInsertTools,
+                                          overflowLabel: gt({ context: "toolbar group" })`Insert`,
+                                          overflow: (
+                                            <LatexDocumentInsertMenuContent
+                                              actions={insertActions}
+                                              onInsertTable={insertTable}
+                                              unavailableReason={
+                                                readOnly
+                                                  ? gt`This document is read-only.`
+                                                  : mathActive
+                                                    ? gt`Finish editing math to insert a document element.`
+                                                    : undefined
+                                              }
+                                            />
+                                          ),
+                                        },
+                                        {
+                                          id: "math",
+                                          priority: 90,
+                                          estimatedWidth: 96,
+                                          bar: writingMathBar,
+                                          overflowLabel: gt({ context: "toolbar group" })`Math`,
+                                          overflow: writingMathItems,
+                                        },
+                                        {
+                                          id: "lists",
+                                          priority: 40,
+                                          estimatedWidth: 48,
+                                          bar: writingListTools,
+                                          overflowLabel: gt({ context: "toolbar group" })`Lists`,
+                                          overflow: listMenu,
+                                        },
+                                        {
+                                          id: "document",
+                                          priority: 10,
+                                          estimatedWidth: 44,
+                                          bar: (
+                                            <span className="inline-flex">
+                                              <DockMenu
+                                                commandScope="latex"
+                                                label={gt`Document`}
+                                                icon={<FileText className="size-4" />}
+                                              >
+                                                {documentItems}
+                                              </DockMenu>
+                                            </span>
+                                          ),
+                                          overflowLabel: gt({
+                                            context: "toolbar group",
+                                          })`Document`,
+                                          overflow: documentItems,
+                                        },
+                                      ]}
                                     />
-                                  </>
-                                ),
-                              }}
-                            >
-                              <VisualWorkspace
-                                stable={!!props.stableOpening}
-                                covered={opening.covered}
-                                loading={loading}
-                                onOpen={props.onOpenSource}
-                                retry={() => {
-                                  if (editor && !editor.isDestroyed)
-                                    editor.view.dom.dispatchEvent(
-                                      new Event("scient-latex-layout-config"),
-                                    );
-                                }}
-                                workspace={workspaceRef}
-                                ownerId={selectionActionOwnerId}
-                                reveal={(event) => {
-                                  if (!props.onRevealSource) return;
-                                  const target = event.nativeEvent
-                                    .composedPath()
-                                    .find(
-                                      (candidate): candidate is HTMLElement =>
-                                        candidate instanceof HTMLElement &&
-                                        editorRef.current?.view.dom.contains(candidate) === true,
-                                    );
-                                  if (
-                                    !(target instanceof HTMLElement) ||
-                                    target.closest(
-                                      "button,[role=button],.scient-latex-writing-toolbar,.scient-latex-reader-footer,.scient-latex-visual-raw,[data-local-drawing],.scient-latex-tikz",
-                                    )
-                                  )
-                                    return;
-                                  revealSourceAtPoint(target, {
-                                    left: event.clientX,
-                                    top: event.clientY,
-                                  });
-                                }}
-                                closeSearch={find.open ? find.close : undefined}
-                                editing={props.onEditingChange}
-                                outline={
-                                  navigationOpen
-                                    ? {
-                                        file: props.relativePath?.split(/[\\/]/u).at(-1),
-                                        items: outline.map((heading, id) => {
-                                          const text = heading.source;
-                                          return {
-                                            id,
-                                            level: heading.level,
-                                            label: text
-                                              ? ""
-                                              : heading.title ||
-                                                (heading.untitled ? gt`Untitled heading` : ""),
-                                            draw: text
-                                              ? (element: HTMLSpanElement) =>
-                                                  appendLatexProsePreview(
-                                                    element,
-                                                    text,
-                                                    undefined,
-                                                    context.outlineContext.rootSource,
-                                                  )
-                                              : undefined,
-                                          };
-                                        }),
-                                        navigate: (id) => {
-                                          if (
-                                            !editor ||
-                                            !commitTyping() ||
-                                            editor.state.doc !== outlineDoc
-                                          )
-                                            return;
-                                          const current = outline[id];
-                                          if (!current) return;
+                                  </div>
+                                  {readerHost ? searchBar : null}
+                                  {matrixDialog}
+                                  {bibliographyDialog && (
+                                    <LatexBibliographyDialog
+                                      open={bibliographyDialog.open}
+                                      options={tools.options()}
+                                      onClose={() => setBibliographyDialog({ open: false })}
+                                      onCancel={returnToEditor}
+                                      onInsert={(choice) => {
+                                        if (restoreInsertion())
+                                          insertVisualSource(tools.bibliography(choice));
+                                      }}
+                                      onClosed={() => setBibliographyDialog(null)}
+                                    />
+                                  )}
+                                  {linkDialog && (
+                                    <LatexLinkDialog
+                                      anchor={linkAnchor}
+                                      fallbackAnchor={writingToolbar}
+                                      open={linkDialog.open}
+                                      text={linkDialog.text}
+                                      onClose={(restoreFocus) => {
+                                        // In the task that closes it, so the next keys reach the editor.
+                                        if (restoreFocus) restoreInsertion();
+                                        else insertionTarget.current = null;
+                                        setLinkDialog(
+                                          (current) => current && { ...current, open: false },
+                                        );
+                                      }}
+                                      onInsert={(text, url) => {
+                                        const value = { text, url };
+                                        if (restoreInsertion() && editor) {
+                                          const linkText =
+                                            value.text === linkDialog.text && linkDialog.source
+                                              ? linkDialog.source
+                                              : escapeText(value.text);
+                                          // A link that shows its own address in plain text is
+                                          // \url, which url or hyperref already gives; a formatted
+                                          // label stays an \href label.
+                                          const address =
+                                            value.text === value.url &&
+                                            linkText === escapeText(value.text) &&
+                                            latexUrlAddressFits(editor.state, value.url);
                                           editor
                                             .chain()
                                             .focus()
-                                            .setTextSelection(current.position + 1)
-                                            .scrollIntoView()
+                                            .command(({ tr }) => {
+                                              closeHistory(tr);
+                                              return true;
+                                            })
+                                            .insertContent(
+                                              address
+                                                ? {
+                                                    type: "latexInlineCommand",
+                                                    attrs: {
+                                                      name: "url",
+                                                      argument: value.url,
+                                                      raw: `\\url{${value.url}}`,
+                                                    },
+                                                  }
+                                                : latexHrefNode(value.url, linkText),
+                                            )
                                             .run();
-                                        },
+                                          closeUndoStep(editor);
+                                        }
+                                        setLinkDialog(
+                                          (current) => current && { ...current, open: false },
+                                        );
+                                      }}
+                                      onClosed={() => setLinkDialog(null)}
+                                    />
+                                  )}
+                                  <DocumentReferenceDialog
+                                    owner={props}
+                                    open={referenceOpen && !readOnly}
+                                    onOpenChange={setReferenceOpen}
+
+                                    mode={referenceMode}
+                                    onCancel={returnToEditor}
+                                    environmentId={props.environmentId}
+                                    cwd={props.cwd}
+                                    relativePath={props.rootRelativePath ?? props.relativePath}
+                                    targets={
+                                      targetIndex && editor
+                                        ? [
+                                            ...Array.from(targetIndex.labels, ([key, target]) => {
+                                              const node = editor.state.doc.nodeAt(target.position);
+                                              const title =
+                                                target.kind === "heading"
+                                                  ? node?.textContent
+                                                  : targetIndex.floatContents.find(
+                                                      (entry) => entry.position === target.position,
+                                                    )?.title;
+                                              return {
+                                                key,
+                                                title: [target.title ?? gt`Equation`, target.number]
+                                                  .filter(Boolean)
+                                                  .join(" "),
+                                                detail: [title, key].filter(Boolean).join(" · "),
+                                                command:
+                                                  target.kind === "equation"
+                                                    ? ("eqref" as const)
+                                                    : ("ref" as const),
+                                              };
+                                            }),
+                                            // A label on a list item or in a sentence is a target too.
+                                            ...(targetInventory?.targets ?? [])
+                                              .filter(
+                                                (target) =>
+                                                  !target.duplicate &&
+                                                  !targetIndex.labels.has(target.key),
+                                              )
+                                              .map((target) => ({
+                                                key: target.key,
+                                                title: target.key,
+                                                detail: "",
+                                                command: "ref" as const,
+                                              })),
+                                          ]
+                                        : undefined
+                                    }
+                                    unresolved={
+                                      targetInventory && targetIndex
+                                        ? [
+                                            ...new Set([
+                                              ...targetInventory.unresolved,
+                                              ...targetInventory.targets
+                                                .filter((t) => t.duplicate)
+                                                .map((t) => t.key),
+                                            ]),
+                                          ]
+                                        : undefined
+                                    }
+                                    onVisit={(key) => {
+                                      if (!editor || !insertionStillHere() || !restoreInsertion())
+                                        return;
+                                      const target = latexEquationReferencesKey
+                                        .getState(editor.state)
+                                        ?.labels.get(key);
+                                      if (target && targetIndex?.labels.get(key) === target)
+                                        navigateToEquation(editor.view, target);
+                                    }}
+                                    onCopyEntries={(entries) => {
+                                      if (!insertionStillHere()) return false;
+                                      if (!tools.copyEntries(entries, commitDocumentSource)) {
+                                        setNotice(
+                                          gt`Check the bibliography in Source before copying entries.`,
+                                        );
+                                        return false;
                                       }
-                                    : null
-                                }
-                                paper={{
-                                  visualNotice: !!visualNotice,
-                                  visualScroll: visualScroll,
-                                  zoomFrame: zoomFrame,
-                                  paperStage: paperStage,
-                                  zoom: zoom,
-                                  fit: zoomMode === "fit",
-                                  inset: PDF_FIT_WIDTH_PADDING / 2,
-                                  shownWidth: shownWidth,
-                                  paperStyle: paperStyle as CSSProperties,
-                                  direction: documentLanguage.directionKnown
-                                    ? documentLanguage.direction
-                                    : "auto",
-                                  language: !documentLanguage.resolved
-                                    ? undefined
-                                    : documentLanguage.main === "hebrew"
-                                      ? "he"
-                                      : documentLanguage.main === "english"
-                                        ? "en"
-                                        : undefined,
-                                  indentAfterHeading: layout.indentAfterHeading,
-                                  documentClass: layout.documentClass,
-                                  titlePage: !!titlePage,
-                                  onDrop: (event) => {
-                                    if (
-                                      event.defaultPrevented ||
-                                      !event.dataTransfer.types.includes("Files")
+                                      insertionTarget.current = null;
+                                      return true;
+                                    }}
+                                    onInsert={insertReference}
+                                  />
+                                  {props.environmentId && props.cwd ? (
+                                    <LatexFigureInsertDialog
+                                      open={figureOpen && !readOnly}
+                                      onOpenChange={setFigureOpen}
+                                      environmentId={props.environmentId}
+                                      cwd={props.cwd}
+                                      relativePath={props.rootRelativePath ?? ""}
+                                      onCancel={returnToEditor}
+                                      onInsert={(choice) => {
+                                        if (restoreInsertion())
+                                          insertVisualSource(
+                                            tools.figure({
+                                              ...choice,
+                                              documentPath: props.rootRelativePath ?? "",
+                                            }),
+                                          );
+                                      }}
+                                    />
+                                  ) : null}
+                                  {resultOpen &&
+                                  !readOnly &&
+                                  props.environmentId &&
+                                  props.cwd &&
+                                  props.rootRelativePath ? (
+                                    <LatexResultPicker
+                                      environmentId={props.environmentId}
+                                      cwd={props.cwd}
+                                      rootPath={props.rootRelativePath}
+                                      setup={tools.resultSetup}
+                                      prepareFiles={
+                                        props.prepareIncludedFiles ?? (() => Promise.resolve(true))
+                                      }
+                                      ensurePreambleLine={ensureResultPreambleLine}
+                                      insertMacro={insertResultMacro}
+                                      insertBlock={(source) =>
+                                        resultSelectionReady() && insertVisualSource(source)
+                                      }
+                                      onClose={(outside) => {
+                                        setResultOpen(false);
+                                        if (insertionTarget.current !== null)
+                                          returnToEditor(!!outside);
+                                      }}
+                                    />
+                                  ) : null}
+                                </>
+                              ),
+                              references: (
+                                <DocumentReferencesPanel
+                                  owner={props}
+                                  open={referencesOpen}
+                                  request={referencesRequest}
+                                  onClose={() => {
+                                    setReferencesOpen(false);
+                                    moveFocus(() =>
+                                      editor && !editor.isDestroyed ? editor.view : null,
+                                    );
+                                  }}
+                                  documents={bibliographyDocuments}
+                                  documentPersistence={props.documentPersistence}
+
+                                  rootRelativePath={
+                                    props.rootRelativePath ?? props.relativePath ?? ""
+                                  }
+                                  environmentId={props.environmentId}
+                                  cwd={props.cwd}
+                                  disabled={textReadOnly}
+                                  onSetup={insertBibliography}
+                                  onDraftChange={referenceDraftChanged}
+                                  onSaved={() =>
+                                    editor?.view.dispatch(
+                                      editor.state.tr.setMeta(latexEquationReferencesKey, true),
                                     )
-                                      return;
-                                    const view = editor?.view;
-                                    if (!view || !view.editable) return;
-                                    event.preventDefault();
-                                    const position =
-                                      view.posAtCoords({
-                                        left: event.clientX,
-                                        top: event.clientY,
-                                      })?.pos ?? view.state.doc.content.size;
-                                    if (!handleImageTransfer(view, event.dataTransfer, position))
-                                      setNotice(gt`Drop a PNG or JPEG image into the document.`);
-                                  },
-                                  Mount: MountDocument,
-                                }}
-                                references={referencesOpen}
-                                dock={setOutlet}
-                                dockVisible={localOpen}
-                                colors={paperColors as CSSProperties}
-                                Mount={MountWorkspaceContent}
-                              />
-                            </WorkspaceContent>
-                          </PaperDocument>
+                                  }
+                                  loadDetails={!!selectedCitation || tools.hasBibliography()}
+                                  onCatalogChange={setReferenceCatalog}
+                                  draftKey={props.draftKey}
+                                  fileCallbacks={props.referenceFiles}
+                                  canOpenFiles={!!props.onOpenFileSource}
+                                  onOpenSource={(id, path, offset) => {
+                                    if (id.startsWith("bib:")) props.onOpenFileSource?.(path);
+                                    else if (id === "root")
+                                      (props.onOpenRoot ?? props.onOpenSource)();
+                                    else if (offset !== undefined && props.onOpenSourceAt)
+                                      props.onOpenSourceAt(offset);
+                                    else props.onOpenSource();
+                                  }}
+                                />
+                              ),
+                              status: (
+                                <>
+                                  {visualNotice}
+                                  {readerHost ? null : searchBar}
+                                  {readerHost ? (
+                                    <DocumentFooter
+                                      label={gt`Document status`}
+                                      className="scient-latex-reader-footer"
+                                      dataRecovery={hasRecovery}
+                                      position={footerPosition}
+                                      words={footerWords}
+                                      leading={readerControls}
+                                    >
+                                      {contextTools}
+                                    </DocumentFooter>
+                                  ) : (
+                                    <footer
+                                      className="scient-latex-reader-footer"
+                                      data-recovery={hasRecovery ? "" : undefined}
+                                    >
+                                      {readerControls}
+                                    </footer>
+                                  )}
+                                  <VisualEditingStatus
+                                    drafts={drafts}
+                                    label={readOnly ? gt`Read-only` : selectionContext.label}
+                                    hint={shortcutHint}
+                                  />
+                                </>
+                              ),
+                            }}
+                          />
                         </LatexDraftContext>
                       </LatexMathEditingContext>
                     </LatexFooterPositionContext>

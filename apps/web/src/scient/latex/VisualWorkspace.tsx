@@ -1,33 +1,48 @@
-import type { ComponentProps, ComponentType, CSSProperties, MouseEventHandler, Ref } from "react";
+import { useImperativeHandle, useLayoutEffect, useRef } from "react";
+import type { ScientTeXWorkspace } from "./scientTeX/view";
 import { useGT } from "gt-react";
 import { LatexDocumentPreparation } from "./latexOpeningPresentation";
 import { DocumentOutline, VisualPaper } from "./VisualPaper";
 
-export type WorkspaceSlot = "tools" | "references" | "status";
-
-interface WorkspaceProps {
-  stable: boolean;
-  covered: boolean;
-  loading: boolean;
-  onOpen: () => void;
-  retry: () => void;
-  workspace: Ref<HTMLDivElement>;
-  ownerId: string;
-  reveal: MouseEventHandler<HTMLDivElement>;
-  closeSearch: (() => void) | undefined;
-  editing: (active: boolean) => void;
-  outline: ComponentProps<typeof DocumentOutline> | null;
-  paper: ComponentProps<typeof VisualPaper>;
-  references: boolean;
-  dock: Ref<HTMLDivElement>;
-  dockVisible: boolean;
-  colors: CSSProperties;
-  Mount: ComponentType<{ slot: WorkspaceSlot }>;
-}
-
-export function VisualWorkspace(props: WorkspaceProps) {
+export function VisualWorkspace({ service: props }: { service: ScientTeXWorkspace }) {
   const gt = useGT();
-  const { Mount, covered, loading, closeSearch } = props;
+  const { surfaces, covered, loading, closeSearch, editing, reveal } = props;
+  const root = useRef<HTMLDivElement>(null);
+  useImperativeHandle(props.workspace, () => root.current!, []);
+  // Native fields can be hosted outside the React ownership tree. Follow
+  // the DOM so focus, double click and Escape also work in those fields.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- handle native events from session portals for the lifetime of this workspace
+  useLayoutEffect(() => {
+    const workspace = root.current!;
+    const events = new AbortController();
+    const { signal } = events;
+    workspace.addEventListener("dblclick", reveal, { capture: true, signal });
+    workspace.addEventListener("focusin", () => editing(true), { capture: true, signal });
+    workspace.addEventListener(
+      "focusout",
+      (event) => {
+        if (!(event.relatedTarget instanceof Node && workspace.contains(event.relatedTarget)))
+          editing(false);
+      },
+      { capture: true, signal },
+    );
+    workspace.addEventListener(
+      "keydown",
+      (event) => {
+        if (
+          closeSearch &&
+          event.key === "Escape" &&
+          !event.defaultPrevented &&
+          !event.isComposing
+        ) {
+          event.preventDefault();
+          closeSearch();
+        }
+      },
+      { signal },
+    );
+    return () => events.abort();
+  }, [closeSearch, editing, reveal]);
   return (
     <div
       className={props.stable ? "scient-latex-opening-stack" : undefined}
@@ -42,38 +57,22 @@ export function VisualWorkspace(props: WorkspaceProps) {
         />
       )}
       <div
-        ref={props.workspace}
+        ref={root}
         inert={covered}
         data-latex-staging={covered || undefined}
         id={props.ownerId}
         data-latex-selection-actions-owner=""
         className="scient-latex-visual-workspace"
-        onDoubleClickCapture={props.reveal}
-        onKeyDown={(event) => {
-          if (
-            closeSearch &&
-            event.key === "Escape" &&
-            !event.defaultPrevented &&
-            !event.nativeEvent.isComposing
-          ) {
-            event.preventDefault();
-            closeSearch();
-          }
-        }}
-        onFocusCapture={() => props.editing(true)}
-        onBlurCapture={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) props.editing(false);
-        }}
       >
-        <Mount slot="tools" />
+        <div style={{ display: "contents" }} ref={surfaces.tools} />
         <div
           className="scient-latex-visual-body"
           data-navigation={!!props.outline || undefined}
           data-references={props.references || undefined}
         >
           {props.outline && <DocumentOutline {...props.outline} />}
-          <VisualPaper {...props.paper} />
-          <Mount slot="references" />
+          <VisualPaper {...props.paper} connect={surfaces.document} />
+          <div style={{ display: "contents" }} ref={surfaces.references} />
         </div>
         <div
           className="scient-latex-workspace-dock"
@@ -81,7 +80,7 @@ export function VisualWorkspace(props: WorkspaceProps) {
           style={props.colors}
           ref={props.dock}
         />
-        <Mount slot="status" />
+        <div style={{ display: "contents" }} ref={surfaces.status} />
       </div>
     </div>
   );

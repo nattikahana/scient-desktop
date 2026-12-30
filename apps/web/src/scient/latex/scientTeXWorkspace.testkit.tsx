@@ -1,13 +1,14 @@
-import { GTProvider, useGT } from "gt-react";
-import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { expect } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
-import { VisualWorkspace } from "./VisualWorkspace";
-import { TableSurface } from "./TableSurface";
-import { paintProse } from "./LatexProsePreview";
-import { attachScientTeXInput } from "./scientTeXInput";
-import type { ParagraphPort, ParagraphView, ReplaceText, TableView } from "./scientTeX/view";
+import { mountScientTeXRenderer } from "./VisualRenderer";
+import type {
+  ParagraphPort,
+  ParagraphView,
+  ReplaceText,
+  FieldDocument,
+  ScientTeXWorkspace,
+} from "./scientTeX/view";
 
 const noop = () => {};
 const original = "Twin.";
@@ -15,124 +16,113 @@ const editedText = "Twxin.";
 
 // Exercise the public components without mounting the private document editor.
 // The same fixture wiring and assertions run against both service implementations.
-export async function exerciseWorkspace(
-  port: ParagraphPort,
-  table: TableView,
-  formula: { id: string; draw: Parameters<typeof paintProse>[2] },
-) {
+export async function exerciseWorkspace(paper: FieldDocument) {
+  const port = paper.paragraphs;
   const container = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(container);
   const replies: (ParagraphView | null)[] = [];
   const requests: ReplaceText[] = [];
   const record = (reply: ParagraphView | null) => {
     replies.push(structuredClone(reply));
     return reply;
   };
-  let host: ReturnType<typeof attachScientTeXInput> | undefined;
-  const field = (input: HTMLInputElement | null) => {
-    if (!input) return;
-    host = attachScientTeXInput(input, {
-      open: (index) => record(port.open(index)),
-      replace(edit) {
-        requests.push(structuredClone(edit));
-        return record(port.replace(edit));
-      },
-      close: () => port.close(),
-    });
+  const observed: ParagraphPort = {
+    open: (index) => record(port.open(index)),
+    replace(edit) {
+      requests.push(structuredClone(edit));
+      return record(port.replace(edit));
+    },
+    close: () => port.close(),
   };
-  const cell = table.rows[0]!.cells[0]!;
-  function Field({ id }: { id: string }) {
-    expect(id).toBe(cell.id);
-    return (
-      <span
-        ref={(node) =>
-          node
-            ? paintProse(node, [{ kind: "formula", id: formula.id }], formula.draw, noop)
-            : undefined
-        }
-      />
-    );
-  }
-  function Paper() {
-    const gt = useGT();
-    return (
-      <>
-        <input aria-label={gt`Paragraph`} ref={field} />
-        <TableSurface
-          view={table}
-          tableRoot={{ current: null }}
-          toolbar={null}
-          captionEditing={false}
-          captionLabel={gt`Table`}
-          Field={Field}
-          columns={1}
-          pageBreaks={[]}
-          pageLeft={new Map()}
-          activeCell={null}
-          selected={() => false}
-          focusCellWhitespace={noop}
-        />
-      </>
-    );
-  }
+  let connected = 0;
+  const disconnect = () => noop;
+  const tools = () => {
+    connected++;
+    return () => {
+      connected--;
+    };
+  };
+  const service: ScientTeXWorkspace = {
+    surfaces: {
+      document: { ...paper, paragraphs: observed },
+      tools,
+      references: disconnect,
+      status: disconnect,
+    },
+    stable: false,
+    covered: false,
+    loading: false,
+    onOpen: noop,
+    retry: noop,
+    workspace: null,
+    ownerId: "workspace",
+    reveal: noop,
+    closeSearch: undefined,
+    editing: noop,
+    outline: {
+      file: undefined,
+      items: [0, 1].map((id) => ({ id, label: original, level: 1 })),
+      navigate: (id) => {
+        const input = container.querySelectorAll("textarea")[id]!;
+        input.focus();
+        input.setSelectionRange(2, 2);
+      },
+    },
+    paper: {
+      visualNotice: false,
+      visualScroll: null,
+      zoomFrame: null,
+      paperStage: null,
+      zoom: 1,
+      fit: true,
+      inset: 0,
+      shownWidth: 640,
+      paperStyle: {},
+      direction: "ltr",
+      language: "en",
+      indentAfterHeading: false,
+      documentClass: "article",
+      titlePage: false,
+      onDrop: noop,
+    },
+    references: false,
+    dock: null,
+    dockVisible: false,
+    colors: {},
+  };
+  const root = mountScientTeXRenderer(container, service);
   try {
-    flushSync(() =>
-      root.render(
-        <GTProvider locale="en">
-          <VisualWorkspace
-            stable={false}
-            covered={false}
-            loading={false}
-            onOpen={noop}
-            retry={noop}
-            workspace={null}
-            ownerId="workspace"
-            reveal={noop}
-            closeSearch={undefined}
-            editing={noop}
-            outline={{
-              file: undefined,
-              items: [0, 1].map((id) => ({ id, label: original, level: 1 })),
-              navigate: (id) => host!.activate(id, 2),
-            }}
-            paper={{
-              visualNotice: false,
-              visualScroll: null,
-              zoomFrame: null,
-              paperStage: null,
-              zoom: 1,
-              fit: true,
-              inset: 0,
-              shownWidth: 640,
-              paperStyle: {},
-              direction: "ltr",
-              language: "en",
-              indentAfterHeading: false,
-              documentClass: "article",
-              titlePage: false,
-              onDrop: noop,
-              Mount: Paper,
-            }}
-            references={false}
-            dock={null}
-            dockVisible={false}
-            colors={{}}
-            Mount={() => null}
-          />
-        </GTProvider>,
-      ),
-    );
+    await expect.poll(() => container.querySelector("textarea")).toBeTruthy();
+    expect(connected).toBe(1);
     const buttons = container.querySelectorAll<HTMLButtonElement>("nav button");
     expect(buttons).toHaveLength(2);
-    const input = container.querySelector("input")!;
-    for (const button of buttons) {
+    const inputs = container.querySelectorAll("textarea");
+    expect(inputs).toHaveLength(2);
+    for (const [index, button] of Array.from(buttons).entries()) {
       button.focus();
       await userEvent.keyboard("{Enter}");
-      expect(document.activeElement).toBe(input);
-      expect(input.value).toBe(original);
+      expect(document.activeElement).toBe(inputs[index]);
+      expect(inputs[index]!.value).toBe(original);
     }
+    const input = inputs[1]!;
     await userEvent.keyboard("x");
+    expect(inputs[0]!.value).toBe(original);
     expect(input.value).toBe(editedText);
+    expect(input.selectionStart).toBe(3);
+    const refreshed = {
+      ...service,
+      surfaces: {
+        ...service.surfaces,
+        document: {
+          ...paper,
+          paragraphs: observed,
+          blocks: paper.blocks.map((block, i) =>
+            block.kind === "paragraph" && i === 1 ? { ...block, text: editedText } : block,
+          ),
+        },
+      },
+    };
+    flushSync(() => root.update(refreshed));
+    expect(document.activeElement).toBe(input);
     expect(input.selectionStart).toBe(3);
     expect(replies).toHaveLength(3);
     const [first, second, edited] = replies;
@@ -170,16 +160,75 @@ export async function exerciseWorkspace(
         occurrenceId: first!.occurrenceId,
       }),
     ).toBeNull();
-    expect(host!.close()).toBe(true);
+    input.blur();
+    expect(port.close()).toBe(true);
+    container.querySelector<HTMLButtonElement>('[role="document"] > button')!.click();
     expect(input.readOnly).toBe(true);
     await expect
       .poll(() =>
         container.querySelector("table .scient-latex-math-preview")?.getAttribute("aria-label"),
       )
       .toBe("1 over 2");
+    await expect
+      .poll(() =>
+        container
+          .querySelector("[role=document] > p .scient-latex-math-preview")
+          ?.getAttribute("aria-label"),
+      )
+      .toBe("1 over 2");
     expect(container.querySelector("[data-source], [data-tex], [data-raw]")).toBeNull();
+    expect(container.textContent).not.toContain("privateCommand");
+
+    // The richer session plugs into the same workspace. Changing connections
+    // must release listeners on the previous controls and preserve the toolbar.
+    const native = document.createElement("textarea");
+    let closed = 0;
+    flushSync(() =>
+      root.update({
+        ...service,
+        closeSearch: () => closed++,
+        surfaces: {
+          ...service.surfaces,
+          document: (host) => {
+            if (!host) return;
+            host.append(native);
+            return () => native.remove();
+          },
+        },
+      }),
+    );
+    expect(input.isConnected).toBe(false);
+    input.dispatchEvent(new InputEvent("input"));
+    expect(requests).toHaveLength(1);
+    expect(connected).toBe(1);
+    native.focus();
+    await userEvent.keyboard("{Escape}");
+    expect(closed).toBe(1);
+    const long = original.repeat(60);
+    flushSync(() =>
+      root.update({
+        ...service,
+        surfaces: {
+          ...service.surfaces,
+          document: {
+            ...paper,
+            paragraphs: observed,
+            blocks: paper.blocks.map((block) =>
+              block.kind === "paragraph" ? { ...block, text: long } : block,
+            ),
+          },
+        },
+      }),
+    );
+    const wrapped = container.querySelector("textarea")!;
+    expect(wrapped.scrollWidth).toBeLessThanOrEqual(wrapped.clientWidth);
+    expect(wrapped.scrollHeight).toBeLessThanOrEqual(wrapped.clientHeight + 1);
+    expect(wrapped.clientHeight).toBeGreaterThan(32);
+    expect(native.isConnected).toBe(false);
+    expect(container.querySelectorAll("textarea")).toHaveLength(2);
   } finally {
     root.unmount();
     container.remove();
+    expect(connected).toBe(0);
   }
 }

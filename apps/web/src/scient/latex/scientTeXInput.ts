@@ -2,7 +2,11 @@ import type { ParagraphPort, ParagraphView } from "./scientTeX/view";
 
 // Prefer the actual selection over a text diff. In "aaaa" the same
 // insertion can match at five different positions.
-function replacement(previous: string, input: HTMLInputElement, start: number | null) {
+function replacement(
+  previous: string,
+  input: HTMLInputElement | HTMLTextAreaElement,
+  start: number | null,
+) {
   const text = input.value;
   const end = input.selectionEnd ?? text.length;
   const to = end + previous.length - text.length;
@@ -18,7 +22,10 @@ function replacement(previous: string, input: HTMLInputElement, start: number | 
   return { from: 0, to: previous.length, text };
 }
 
-export function attachScientTeXInput(input: HTMLInputElement, view: ParagraphPort) {
+export function attachScientTeXInput(
+  input: HTMLInputElement | HTMLTextAreaElement,
+  view: ParagraphPort,
+) {
   const events = new AbortController();
   const { signal } = events;
   let field: ParagraphView | null = null;
@@ -66,7 +73,12 @@ export function attachScientTeXInput(input: HTMLInputElement, view: ParagraphPor
   );
   input.addEventListener("input", publish, { signal });
 
+  function detach() {
+    events.abort();
+    input.readOnly = true;
+  }
   return {
+    detach,
     activate(position: number, offset: number) {
       const next = view.open(position);
       if (!next) return false;
@@ -80,8 +92,7 @@ export function attachScientTeXInput(input: HTMLInputElement, view: ParagraphPor
     },
     close() {
       if (!view.close()) return false;
-      events.abort();
-      input.readOnly = true;
+      detach();
       return true;
     },
   };

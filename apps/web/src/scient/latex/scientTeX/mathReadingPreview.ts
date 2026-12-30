@@ -6,6 +6,14 @@ import { mathSymbolMacros } from "../mathSymbolPresentation";
 import { withOptionalForms } from "../mathOptionalMacros";
 import type { MathPreviewContext, MathPreviewRequest } from "./mathReadingPreviewProtocol";
 
+// Compiler-only imports run in Node and workers, where MathLive has no field.
+// Browser sessions use the fonts bundled with the renderer.
+if (typeof MathfieldElement !== "undefined") {
+  MathfieldElement.fontsDirectory = null;
+  MathfieldElement.soundsDirectory = null;
+  MathfieldElement.computeEngine = null;
+}
+
 let defaults: MacroDictionary | undefined;
 const dictionaries = new WeakMap<object, MacroDictionary>();
 

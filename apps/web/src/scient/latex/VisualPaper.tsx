@@ -1,12 +1,7 @@
-import type { ComponentType, CSSProperties, DragEventHandler, Ref } from "react";
+import { VisualDocument } from "./VisualDocument";
+import { useLayoutEffect, useRef, useCallback, type CSSProperties } from "react";
+import type { OutlineItem, PaperView, WorkspaceSurfaces } from "./scientTeX/view";
 import { T, useGT } from "gt-react";
-
-type Item = {
-  id: number;
-  level: number;
-  label: string;
-  draw?: ((element: HTMLSpanElement) => (() => void) | undefined) | undefined;
-};
 
 export function DocumentOutline({
   file,
@@ -14,7 +9,7 @@ export function DocumentOutline({
   navigate,
 }: {
   file: string | undefined;
-  items: readonly Item[];
+  items: readonly OutlineItem[];
   navigate: (id: number) => void;
 }) {
   const gt = useGT();
@@ -67,25 +62,33 @@ export function VisualPaper({
   documentClass,
   titlePage,
   onDrop,
-  Mount,
-}: {
-  visualNotice: boolean;
-  visualScroll: Ref<HTMLDivElement>;
-  zoomFrame: Ref<HTMLDivElement>;
-  paperStage: Ref<HTMLDivElement>;
-  zoom: number;
-  fit: boolean;
-  inset: number;
-  shownWidth: number;
-  paperStyle: CSSProperties;
-  direction: string;
-  language: string | undefined;
-  indentAfterHeading: boolean;
-  documentClass: string;
-  titlePage: boolean;
-  onDrop: DragEventHandler<HTMLDivElement>;
-  Mount: ComponentType;
-}) {
+  connect,
+}: PaperView & { connect: WorkspaceSurfaces["document"] }) {
+  const paper = useRef<HTMLDivElement>(null);
+  // oxlint-disable-next-line t3code/no-manual-memo -- reconnecting the native document on rerender would lose its live selection
+  const attach = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (!element) return;
+      paper.current = element;
+      if (typeof connect === "function") return connect(element);
+    },
+    [connect],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- receive native drag events from the document portal
+  useLayoutEffect(() => {
+    const element = paper.current!;
+    const drag = (event: DragEvent) => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    };
+    element.addEventListener("dragover", drag);
+    element.addEventListener("drop", onDrop);
+    return () => {
+      element.removeEventListener("dragover", drag);
+      element.removeEventListener("drop", onDrop);
+    };
+  }, [onDrop]);
   return (
     <div
       className="scient-latex-visual-scroll"
@@ -124,14 +127,9 @@ export function VisualPaper({
             data-indent-after-heading={indentAfterHeading}
             data-document-class={documentClass}
             data-title-page={titlePage || undefined}
-            onDragOver={(event) => {
-              if (!event.dataTransfer.types.includes("Files")) return;
-              event.preventDefault();
-              event.dataTransfer.dropEffect = "copy";
-            }}
-            onDrop={onDrop}
+            ref={attach}
           >
-            <Mount />
+            {typeof connect === "function" ? null : <VisualDocument document={connect} />}
           </div>
         </div>
         {/* Keep the stage stable when the selection moves into an equation. */}

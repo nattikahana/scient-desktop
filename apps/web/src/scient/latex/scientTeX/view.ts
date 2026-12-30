@@ -1,3 +1,5 @@
+import type { CSSProperties, Ref } from "react";
+
 /** The first Visual document is a window onto one editable paragraph.
  * Offsets count UTF-16 units in the displayed field. IDs are opaque. */
 interface TextTarget {
@@ -220,4 +222,82 @@ export interface ListingPresentation {
   breakLines: boolean;
   showStringSpaces: boolean;
   numberBlankLines: boolean;
+}
+
+export type OutlineItem = {
+  id: number;
+  level: number;
+  label: string;
+  draw?: ((element: HTMLSpanElement) => (() => void) | undefined) | undefined;
+};
+
+export interface PaperView {
+  visualNotice: boolean;
+  visualScroll: Ref<HTMLDivElement>;
+  zoomFrame: Ref<HTMLDivElement>;
+  paperStage: Ref<HTMLDivElement>;
+  zoom: number;
+  fit: boolean;
+  inset: number;
+  shownWidth: number;
+  paperStyle: CSSProperties;
+  direction: string;
+  language: string | undefined;
+  indentAfterHeading: boolean;
+  documentClass: string;
+  titlePage: boolean;
+  onDrop: (event: DragEvent) => void;
+}
+
+export interface Reading {
+  readonly runs: readonly ProseRun[];
+  draw(id: string, complete: (markup: string | null) => void): () => void;
+}
+export type DisplayBlock = { readonly id: string } & (
+  | { readonly kind: "paragraph"; readonly text: string }
+  | { readonly kind: "reading"; readonly reading: Reading }
+  | {
+      readonly kind: "table";
+      readonly table: TableView;
+      readonly columns: number;
+      readonly cells: ReadonlyMap<string, Reading>;
+    }
+  | { readonly kind: "protected" }
+);
+export interface FieldDocument {
+  readonly blocks: readonly DisplayBlock[];
+  readonly paragraphs: ParagraphPort;
+  reveal(id: string): void;
+}
+/** Each connection lives for one host. Disconnect on removal or service replacement.
+ * Native editing, history and all file operations belong to the session. */
+export type SurfaceConnection = (host: HTMLDivElement | null) => (() => void) | undefined;
+export type WorkspaceSurfaces = Readonly<
+  Record<"tools" | "references" | "status", SurfaceConnection> & {
+    document: SurfaceConnection | FieldDocument;
+  }
+>;
+
+export interface ScientTeXWorkspace {
+  stable: boolean;
+  covered: boolean;
+  loading: boolean;
+  onOpen: () => void;
+  retry: () => void;
+  workspace: Ref<HTMLDivElement>;
+  ownerId: string;
+  reveal: (event: MouseEvent) => void;
+  closeSearch: (() => void) | undefined;
+  editing: (active: boolean) => void;
+  outline: {
+    file: string | undefined;
+    items: readonly OutlineItem[];
+    navigate: (id: number) => void;
+  } | null;
+  paper: PaperView;
+  references: boolean;
+  dock: Ref<HTMLDivElement>;
+  dockVisible: boolean;
+  colors: CSSProperties;
+  readonly surfaces: WorkspaceSurfaces;
 }

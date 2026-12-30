@@ -1,6 +1,6 @@
 import "./latexEnvironmentContainer.css";
 import type { CSSProperties } from "react";
-import { NodeViewContent, NodeViewWrapper } from "@tiptap/react";
+import { VisualBody, VisualBlock } from "./VisualBlock";
 import { useGT } from "gt-react";
 export function EnvironmentBody({
   environment,
@@ -19,7 +19,7 @@ export function EnvironmentBody({
 }) {
   const gt = useGT();
   return (
-    <NodeViewWrapper
+    <VisualBlock
       className="scient-latex-environment-container"
       data-environment={environment}
       data-latex-solution={solution ? "" : undefined}
@@ -51,24 +51,24 @@ export function EnvironmentBody({
           {label ? <span>{label}</span> : null}
         </div>
       )}
-      <NodeViewContent
+      <VisualBody
         className="scient-latex-environment-body"
         aria-label={gt`${{ environment }} content`}
       />
-    </NodeViewWrapper>
+    </VisualBlock>
   );
 }
 
 export function LayoutMarker({ silent, comment }: { silent: boolean; comment: boolean }) {
   const gt = useGT();
   return (
-    <NodeViewWrapper
+    <VisualBlock
       data-nonprinting={silent || undefined}
       className="scient-latex-block-switch"
       contentEditable={false}
       aria-label={gt`Layout command`}
     >
       {comment ? gt`Comment` : gt`Layout command`}
-    </NodeViewWrapper>
+    </VisualBlock>
   );
 }

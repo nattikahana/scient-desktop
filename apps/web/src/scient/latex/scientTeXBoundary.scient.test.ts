@@ -17,8 +17,8 @@ function isolated(name: string, text: string) {
   return (
     staticImports.every(
       ({ moduleRequest, entries }) =>
-        name === "scientTeXInput.ts" &&
-        moduleRequest.value === "./scientTeX/view" &&
+        ((name === "scientTeXInput.ts" && moduleRequest.value === "./scientTeX/view") ||
+          (name === "scientTeX/view.ts" && moduleRequest.value === "react")) &&
         entries.length > 0 &&
         entries.every((entry) => entry.isType),
     ) &&
@@ -51,7 +51,7 @@ it("limits formula and table presentation to the public view, DOM and UI control
     "./mathReadingAdmission.css",
     "react",
     "react-dom",
-    "@tiptap/react",
+    "./VisualBlock",
     "~/components/ui/switch",
     "./LatexReferenceLabelControl",
     "../writing/dockChrome",
@@ -88,8 +88,6 @@ it("limits formula and table presentation to the public view, DOM and UI control
     ).toBe(false);
     for (const { moduleRequest, entries } of staticImports) {
       expect(permitted.has(moduleRequest.value), moduleRequest.value).toBe(true);
-      if (moduleRequest.value === "@tiptap/react")
-        expect(entries.map((e) => e.importName.name)).toEqual(["NodeViewWrapper"]);
       if (moduleRequest.value === "./scientTeX/view")
         expect(entries.every((e) => e.isType)).toBe(true);
     }
@@ -150,6 +148,7 @@ it("runs the substitute workspace with only display components, browser controls
     "react-dom",
     "react-dom/client",
     "mathlive/static.css?inline",
+    "mathlive/fonts.css",
     "vite-plus/test",
     "vitest/browser",
     "~/scient/bidi/englishInterfaceMessages",
@@ -160,8 +159,10 @@ it("runs the substitute workspace with only display components, browser controls
       "scientTeXWorkspace.testkit.tsx",
       "scientTeXInput.ts",
       "scientTeX/view.ts",
+      "VisualRenderer.tsx",
       "VisualWorkspace.tsx",
       "VisualPaper.tsx",
+      "VisualDocument.tsx",
       "latexOpeningPresentation.tsx",
       "TableSurface.tsx",
       "LatexLongTableBand.tsx",
@@ -217,6 +218,7 @@ it("keeps object controls and previews independent of editor nodes and document 
     "./LatexFooterLabel",
     "./LatexReferenceLabelControl",
     "~/scient/presentation/ScientTooltip",
+    "./VisualBlock",
     "./LatexTextField",
     "./latexProseCaret",
     "~/lib/observeResize",
@@ -256,13 +258,6 @@ it("keeps object controls and previews independent of editor nodes and document 
       if (path === "./scientTeX/view")
         expect(
           entries.every((entry) => entry.isType),
-          name,
-        ).toBe(true);
-      else if (path === "@tiptap/react")
-        expect(
-          entries.every((entry) =>
-            ["NodeViewContent", "NodeViewWrapper"].includes(entry.importName.name ?? ""),
-          ),
           name,
         ).toBe(true);
       else expect(ui.has(path), name + " imports " + path).toBe(true);
@@ -344,12 +339,12 @@ it("checks every presentation component and its local dependencies", () => {
     expect(text, name).not.toMatch(
       /\b(?:NodeViewProps|NodeViewRendererProps|EditorState|EditorView|EditorContent|Editor|useEditorState|TiptapEditorHTMLElement|JSONContent|readLiveProject|getSource|currentSource|postMessage|editorSnapshot)\b|\.editor\b|\bsource\s*:\s*string/u,
     );
-    for (const { moduleRequest, entries } of inspect(name, text).staticImports) {
-      if (!moduleRequest.value.startsWith("@tiptap/")) continue;
-      expect(moduleRequest.value, name).toBe("@tiptap/react");
-      for (const entry of entries)
-        expect(["NodeViewContent", "NodeViewWrapper"], name).toContain(entry.importName.name);
-    }
+    const { staticImports, staticExports } = inspect(name, text);
+    for (const request of [
+      ...staticImports.map((i) => i.moduleRequest.value),
+      ...staticExports.flatMap((e) => e.entries.map((i) => i.moduleRequest?.value)),
+    ])
+      if (request) expect(request, name).not.toMatch(/^@tiptap\/|^prosemirror-|^mathlive$/u);
   }
 });
 
@@ -357,7 +352,7 @@ it("checks every presentation component and its local dependencies", () => {
 const presentation =
   /(?:\.tsx$|^(?:latexPaged|latexClipboard|latexEditTracker|latexMathFieldEdit|latexCompletionMenu|mathReading|scientificStatementNodeView|scientTeX(?:Desktop|PagedInput)|visual(?:Processing|Recovery|Typing|DocumentJson|Drafts)|useLatex).*\.ts$)/u;
 const privateModule =
-  /(?:[Ss]ource(?!s\/)|latex(?:Project|VisualDocument|DocumentMacros|TableAuthoring|Graphics)|scientTeX(?!\/view)|scient-document|visual(?:Recovery|Processing|Typing))/u;
+  /(?:[Ss]ource(?!s\/)|latex(?:Project|VisualDocument|DocumentMacros|TableAuthoring|Graphics)|scientTeX(?!\/view$|Input$)|scient-document|visual(?:Recovery|Processing|Typing))/u;
 const reads =
   /\\\\[A-Za-z]+|\.(?:attrs|source|raw|tex|setupSource|rootSource|lockedSource|sourceNode|preamble|editorSnapshot|readLiveProject)\b/gu;
 

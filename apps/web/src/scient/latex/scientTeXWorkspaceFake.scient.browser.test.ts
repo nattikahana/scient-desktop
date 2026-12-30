@@ -1,5 +1,5 @@
-import { it } from "vite-plus/test";
-import type { ParagraphPort, ParagraphView, TableView } from "./scientTeX/view";
+import { expect, it } from "vite-plus/test";
+import type { Reading, ParagraphPort, ParagraphView, TableView } from "./scientTeX/view";
 import { exerciseWorkspace } from "./scientTeXWorkspace.testkit";
 
 it("opens repeated fields and reads a table formula with a display-only service", async () => {
@@ -69,11 +69,30 @@ it("opens repeated fields and reads a table formula with a display-only service"
     notes: [],
     bands: null,
   };
-  await exerciseWorkspace(port, table, {
-    id: "half",
+  const half: Reading = {
+    runs: [{ kind: "formula", id: "half" }],
     draw(id, done) {
       if (id === "half") done("<span>1 over 2</span>");
       return () => {};
     },
+  };
+  const revealed: string[] = [];
+  await exerciseWorkspace({
+    paragraphs: port,
+    reveal: (id) => revealed.push(id),
+    blocks: [
+      { kind: "paragraph", text: "Twin.", id: "one" },
+      { kind: "paragraph", text: "Twin.", id: "two" },
+      {
+        kind: "table",
+        id: "t",
+        columns: 1,
+        table,
+        cells: new Map([["field", half]]),
+      },
+      { kind: "reading", id: "equation", reading: half },
+      { kind: "protected", id: "keep" },
+    ],
   });
+  expect(revealed).toEqual(["keep"]);
 });

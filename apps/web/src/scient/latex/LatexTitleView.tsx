@@ -15,7 +15,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
 } from "react";
-import { NodeViewWrapper } from "@tiptap/react";
+import { VisualBlock } from "./VisualBlock";
 import { moveFocus, openFieldNow } from "../writing/menuCommand";
 import { LatexTextField } from "./LatexTextField";
 import { LatexFieldPiecesView } from "./LatexFieldPiecesView";
@@ -149,7 +149,7 @@ export function LatexTitleView({
     return () => element.removeEventListener("scient-latex-edit-title", edit);
   }, []);
   return (
-    <NodeViewWrapper
+    <VisualBlock
       ref={root}
       data-latex-context-root={id}
       className="scient-latex-title-preview"
@@ -299,6 +299,6 @@ export function LatexTitleView({
           onBlur={() => setAddingDate(false)}
         />
       ) : null}
-    </NodeViewWrapper>
+    </VisualBlock>
   );
 }

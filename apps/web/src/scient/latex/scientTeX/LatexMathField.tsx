@@ -107,11 +107,6 @@ import { msg } from "gt-react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 
-// Vite packages fonts alongside the renderer; no CDN or network math service.
-MathfieldElement.fontsDirectory = null;
-MathfieldElement.soundsDirectory = null;
-MathfieldElement.computeEngine = null;
-
 export interface LatexMathFieldHandle {
   readonly focus: () => void;
   readonly flush: () => boolean;

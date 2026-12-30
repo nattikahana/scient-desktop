@@ -1,6 +1,6 @@
 import type { FormulaView } from "./scientTeX/view";
 import { T, useGT } from "gt-react";
-import { NodeViewWrapper } from "@tiptap/react";
+import { VisualBlock } from "./VisualBlock";
 import {
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -166,7 +166,7 @@ export function FormulaSurface({
       )
     : null;
   return (
-    <NodeViewWrapper
+    <VisualBlock
       ref={mathRoot}
       data-latex-context-root={activationId}
       data-formula-id={view.id}
@@ -221,6 +221,6 @@ export function FormulaSurface({
         </span>
       )}
       {toolbar}
-    </NodeViewWrapper>
+    </VisualBlock>
   );
 }

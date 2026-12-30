@@ -947,16 +947,32 @@
   break-before: column;
 }
 
-.scient-latex-visual-paper > .tiptap {
-  position: relative;
-  z-index: 1;
+.scient-latex-visual-document > textarea[data-paragraph] {
+  field-sizing: content;
+  box-sizing: border-box;
+  resize: none;
+  padding: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  display: block;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
 }
-.scient-latex-visual-paper > div:has(> .tiptap) {
+
+.scient-latex-visual-document > textarea[data-paragraph]:focus {
+  outline: 1px solid #a3b3c5;
+  outline-offset: 1px;
+}
+.scient-latex-visual-paper > .tiptap,
+.scient-latex-visual-paper > [data-scient-surface="document"] {
   position: relative;
   z-index: 1;
 }
 .scient-latex-visual-paper > .tiptap,
-.scient-latex-visual-paper > div:has(> .tiptap) {
+.scient-latex-visual-paper > [data-scient-surface="document"] {
   /* Overfull ink may enter the margins, but cannot widen the paper/canvas.
      Clip the content layer only; the paper's shadow remains outside it. */
   overflow-x: clip;

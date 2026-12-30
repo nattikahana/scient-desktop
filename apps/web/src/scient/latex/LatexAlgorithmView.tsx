@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { NodeViewWrapper, NodeViewContent } from "@tiptap/react";
+import { VisualBlock, VisualBody } from "./VisualBlock";
 import { LatexTextField } from "./LatexTextField";
 import { T, useGT, Var } from "gt-react";
 
@@ -67,7 +67,7 @@ export function AlgorithmSurface({
           />
         </div>
       )}
-      <NodeViewContent
+      <VisualBody
         className="scient-latex-algorithm-body"
         aria-label={gt`Pseudocode`}
         data-latex-text-style={fontSize ?? undefined}
@@ -88,7 +88,7 @@ export function AlgorithmLine({
   keyword: { prefix: string; suffix: string };
 }) {
   return (
-    <NodeViewWrapper
+    <VisualBlock
       className="scient-latex-algorithm-line"
       data-command={command}
       style={{ "--algorithm-indent": indent } as CSSProperties}
@@ -98,13 +98,13 @@ export function AlgorithmLine({
       </span>
       <div className="scient-latex-algorithm-line-body">
         {keyword.prefix && <strong contentEditable={false}>{keyword.prefix} </strong>}
-        <NodeViewContent<"span"> as="span" className="scient-latex-algorithm-line-content" />
+        <VisualBody as="span" className="scient-latex-algorithm-line-content" />
         {keyword.suffix === ";" ? (
           <span contentEditable={false}>;</span>
         ) : (
           keyword.suffix && <strong contentEditable={false}> {keyword.suffix}</strong>
         )}
       </div>
-    </NodeViewWrapper>
+    </VisualBlock>
   );
 }

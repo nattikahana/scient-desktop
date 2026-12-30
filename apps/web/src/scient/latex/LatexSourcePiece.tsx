@@ -1,6 +1,6 @@
 import { ScientTooltip } from "~/scient/presentation/ScientTooltip";
 import type { Ref } from "react";
-import { NodeViewWrapper } from "@tiptap/react";
+import { VisualBlock } from "./VisualBlock";
 import { useGT } from "gt-react";
 import { type ReactNode } from "react";
 export function ProtectedInline({
@@ -24,7 +24,7 @@ export function ProtectedInline({
 }) {
   const gt = useGT();
   return (
-    <NodeViewWrapper
+    <VisualBlock
       as="span"
       className={preview ? undefined : "scient-latex-source-piece"}
       data-paged-passive-root={preview ? "macro" : undefined}
@@ -49,7 +49,7 @@ export function ProtectedInline({
         {preview ?? gt`Protected content`}
       </span>
       {selected && !preview && <OpenProtected id={id} reveal={reveal} />}
-    </NodeViewWrapper>
+    </VisualBlock>
   );
 }
 
@@ -84,7 +84,7 @@ export function ProtectedBlock({
 }) {
   const gt = useGT();
   return (
-    <NodeViewWrapper
+    <VisualBlock
       className="scient-latex-visual-raw"
       contentEditable={false}
       data-reading-layout={layout}
@@ -109,6 +109,6 @@ export function ProtectedBlock({
         </pre>
       </ScientTooltip>
       {!children && <OpenProtected id={id} reveal={reveal} />}
-    </NodeViewWrapper>
+    </VisualBlock>
   );
 }

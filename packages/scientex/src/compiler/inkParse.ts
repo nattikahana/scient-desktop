@@ -581,6 +581,31 @@ export function parseMath(
         items.push({ kind: "symbol", text: "\u00a0", from, to: pos });
         continue;
       }
+      if (source[pos] === "\\" && pos + 1 < end && /[A-Za-z]/u.test(source[pos + 1]!)) {
+        const cmdFrom = pos + 1;
+        let cmdEnd = cmdFrom;
+        while (cmdEnd < end && /[A-Za-z]/u.test(source[cmdEnd]!)) cmdEnd++;
+        const cmdName = source.slice(cmdFrom, cmdEnd);
+        if (
+          cmdName === "texthebrew" ||
+          cmdName === "textenglish" ||
+          cmdName === "textbf" ||
+          cmdName === "textit" ||
+          cmdName === "emph" ||
+          cmdName === "textrm" ||
+          cmdName === "textsf" ||
+          cmdName === "texttt" ||
+          cmdName === "text" ||
+          cmdName === "mbox"
+        ) {
+          pos = cmdEnd;
+          while (pos < end && source[pos] === " ") pos++;
+          const inner = textArg(upright);
+          if (!inner) return;
+          items.push(inner);
+          continue;
+        }
+      }
       if (
         macros &&
         source[pos] === "\\" &&

@@ -1343,3 +1343,83 @@ it("supports cross-block rich selection, rich clipboard copy/paste, multi-field 
   expect(wordRange).not.toBeNull();
   expect(initial.slice(wordRange!.from, wordRange!.to)).toBe("bold");
 });
+
+it("phase 5: unwraps multirow table cells, direction blocks, twocolumn titles and nested texthebrew", () => {
+  const twoColSource = [
+    "\\documentclass{article}",
+    "\\begin{document}",
+    "\\twocolumn[\\section*{Banner} Lead summary.]",
+    "",
+    "Column body paragraph.",
+    "\\end{document}",
+    "",
+  ].join("\n");
+  const twoCol = createScientexSession(twoColSource);
+  expect(twoCol.paper.length).toBeGreaterThanOrEqual(2);
+  for (let i = 0; i < twoCol.paper.length; i++) {
+    expect(twoCol.paper.block(i).protectedBlock).toBeUndefined();
+  }
+
+  const source = [
+    "\\documentclass{article}",
+    "\\usepackage{polyglossia}",
+    "\\setmainlanguage{hebrew}",
+    "\\setotherlanguage{english}",
+    "\\usepackage{multirow}",
+    "\\begin{document}",
+    "\\begin{english}",
+    "English direction block with $\\text{\\texthebrew{שלום}}$ inline.",
+    "\\end{english}",
+    "",
+    "Lead paragraph before table.",
+    "",
+    "\\begin{table}[ht]",
+    "{\\renewcommand{\\arraystretch}{1.5}",
+    "\\begin{center}",
+    "\\begin{tabular}{|c|c|}",
+    "\\hline",
+    "Nr. & Ref. \\\\",
+    "\\hline",
+    "N1 & \\multirow{5}{*}{\\footnotesize{Thm.~\\ref{N1}}} \\\\",
+    "N2 & \\footnotesize{\\multirow{1.2}{1.3cm}{}} \\\\",
+    "\\hline",
+    "\\end{tabular}",
+    "\\end{center}}",
+    "\\end{table}",
+    "\\end{document}",
+    "",
+  ].join("\n");
+
+  const s = createScientexSession(source);
+  expect(s.paper.length).toBeGreaterThanOrEqual(3);
+  for (let i = 0; i < s.paper.length; i++) {
+    expect(s.paper.block(i).protectedBlock).toBeUndefined();
+  }
+  const hasHebrewMath = Array.from({ length: s.paper.length }, (_, i) =>
+    s.paper.block(i).fields.some((f) => f.text === "שלום"),
+  ).some(Boolean);
+  expect(hasHebrewMath).toBe(true);
+  const tableIdx = Array.from({ length: s.paper.length }, (_, i) => i).find(
+    (i) => s.paper.block(i).table !== undefined,
+  );
+  expect(tableIdx).toBeDefined();
+  const table = s.paper.block(tableIdx!).table!;
+  for (const row of table.cells) {
+    for (const cellInfo of row) {
+      expect(cellInfo.locked).toBe(false);
+    }
+  }
+  const thmFieldIdx = s.paper.block(tableIdx!).fields.findIndex((f) => f.text.includes("Thm."));
+  expect(thmFieldIdx).toBeGreaterThanOrEqual(0);
+  const before = s.paper.block(tableIdx!).fields[thmFieldIdx]!.text;
+  expect(
+    s.paper.replace(
+      s.paper.revision,
+      { block: tableIdx!, field: thmFieldIdx, caret: before.length },
+      `${before}X`,
+    ),
+  ).toBe(true);
+  expect(s.source()).toContain("\\multirow{5}{*}{\\footnotesize{Thm.X~\\ref{N1}}}");
+  expect(s.paper.history(false)).toBe(true);
+  expect(s.source()).toBe(source);
+});

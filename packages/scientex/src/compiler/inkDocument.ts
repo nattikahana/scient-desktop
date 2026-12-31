@@ -732,6 +732,53 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
             else if (specA.value.includes("l")) align = "left";
             cf = bodyA.from;
             ct = bodyA.to;
+            while (cf < ct && /\s/u.test(src[cf]!)) cf++;
+            while (ct > cf && /\s/u.test(src[ct - 1]!)) ct--;
+          }
+        }
+        // Unwrap optional outer size command around \multirow (e.g. \footnotesize{\multirow{1.2}{1.3cm}{...}})
+        const sizeWrap =
+          /^\\(?:tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge)(?![A-Za-z@])/u.exec(
+            src.slice(cf, ct),
+          );
+        if (sizeWrap) {
+          const sizeArg = latexSourceArgument(src, cf + sizeWrap[0].length);
+          if (
+            sizeArg &&
+            sizeArg.end <= ct &&
+            !src.slice(sizeArg.end, ct).trim() &&
+            /^\s*\\multirow(?![A-Za-z@])/u.test(src.slice(sizeArg.from, sizeArg.to))
+          ) {
+            cf = sizeArg.from;
+            ct = sizeArg.to;
+            while (cf < ct && /\s/u.test(src[cf]!)) cf++;
+            while (ct > cf && /\s/u.test(src[ct - 1]!)) ct--;
+          }
+        }
+        // Unwrap \multirow[vpos]{rows}[struts]{width}[move]{body} so cells edit and render natively
+        const mrMatch = /^\\multirow(?![A-Za-z@])/u.exec(src.slice(cf, ct));
+        if (mrMatch) {
+          let p = cf + mrMatch[0].length;
+          const vpos = latexSourceArgument(src, p, "[", "]");
+          if (vpos && vpos.end <= ct) p = vpos.end;
+          const rowsA = latexSourceArgument(src, p);
+          if (rowsA && rowsA.end <= ct) {
+            p = rowsA.end;
+            const struts = latexSourceArgument(src, p, "[", "]");
+            if (struts && struts.end <= ct) p = struts.end;
+            const widthA = latexSourceArgument(src, p);
+            if (widthA && widthA.end <= ct) {
+              p = widthA.end;
+              const move = latexSourceArgument(src, p, "[", "]");
+              if (move && move.end <= ct) p = move.end;
+              const bodyA = latexSourceArgument(src, p);
+              if (bodyA && bodyA.end <= ct && !src.slice(bodyA.end, ct).trim()) {
+                cf = bodyA.from;
+                ct = bodyA.to;
+                while (cf < ct && /\s/u.test(src[cf]!)) cf++;
+                while (ct > cf && /\s/u.test(src[ct - 1]!)) ct--;
+              }
+            }
           }
         }
         const start = fields.length;
@@ -1522,6 +1569,54 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
         };
       }
     }
+    if (
+      a?.kind === "simple" &&
+      a.editable &&
+      a.sourceMeta?.literal &&
+      ["lstlisting", "verbatim"].includes(a.environment) &&
+      typeof a.body === "string"
+    ) {
+      const open = /^\\begin\{(?:lstlisting|verbatim)\}(?:\[[^\]\r\n]*\])?[ \t]*\r?\n/u.exec(s);
+      if (open) {
+        const lFrom = open[0].length;
+        const lTo = lFrom + a.body.length;
+        if (s.slice(lFrom, lTo) === a.body) {
+          const style = a.sourceMeta.listingPresentation;
+          const lineItems: InkNode[] = [];
+          let at = lFrom;
+          while (at <= lTo) {
+            const next = s.indexOf("\n", at);
+            const end = next < 0 || next >= lTo ? lTo : s[next - 1] === "\r" ? next - 1 : next;
+            const text = s.slice(at, end);
+            fields.push({ text, from: offset, math: false });
+            ranges.push(absBase + at);
+            lineItems.push({
+              kind: "run",
+              math: false,
+              text,
+              from: offset,
+              to: offset + text.length,
+            });
+            offset += text.length + 1;
+            if (next < 0 || next >= lTo) break;
+            at = next + 1;
+          }
+          return {
+            kind: "block",
+            block: {
+              listing: {
+                ...(style?.numbers === "left" ? { first: style.firstNumber ?? 1 } : {}),
+                step: style?.step ?? 1,
+                tabSize: style?.tabSize ?? 8,
+                framed: style?.frame === "single",
+              },
+              rich: true,
+              tree: { kind: "row", items: lineItems },
+            },
+          };
+        }
+      }
+    }
     if (a?.kind === "spacing") {
       return { kind: "block", block: { spacing: 0.6, tree: { kind: "row", items: [] } } };
     }
@@ -1750,6 +1845,29 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
         ["fbox", "colorbox", "fcolorbox"].includes(String(attrs.environment))
       ) {
         return applyEmbedded(readBasicBox(source, 0, 0));
+      }
+      if (layoutKind === "direction") {
+        const env = String(attrs.environment ?? "");
+        const range = unwrapEnvironment(env);
+        if (!range) return null;
+        const innerItems = readInnerSequence(source, range.from, range.to, 0, 1);
+        rich = true;
+        return { kind: "row", items: innerItems };
+      }
+      if (layoutKind === "fullWidthTitle") {
+        const tw = /^\\twocolumn\s*/u.exec(source);
+        const opt = tw && latexSourceArgument(source, tw[0].length, "[", "]");
+        if (!opt) return null;
+        const innerItems = readInnerSequence(source, opt.from, opt.to, 0, 1);
+        rich = true;
+        return { kind: "row", items: innerItems };
+      }
+      if (layoutKind === "sourceColumns") {
+        const colCount = Math.max(2, Math.min(4, Number(attrs.layout?.columns ?? 2)));
+        const innerItems = readInnerSequence(source, 0, source.length, 0, 1);
+        columns = { count: colCount, parts: [{ kind: "row", items: innerItems }] };
+        rich = true;
+        return { kind: "row", items: innerItems };
       }
       if (layoutKind === "contentGroup") {
         rich = true;

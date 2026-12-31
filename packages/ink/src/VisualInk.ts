@@ -55,7 +55,7 @@ export interface InkViewState {
   readonly list: "ordered" | "bullet" | null;
   readonly statement: { readonly label: string; readonly environment?: string } | null;
   readonly alignment: "left" | "center" | "right" | null;
-  readonly callout: "quote" | "quotation" | "verse" | "callout" | null;
+  readonly callout: "quote" | "quotation" | "verse" | "callout" | "note" | null;
   readonly table: {
     readonly row: number;
     readonly column: number;

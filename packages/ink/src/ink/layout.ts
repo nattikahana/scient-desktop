@@ -344,6 +344,8 @@ export function createLayout(ctx: CanvasRenderingContext2D) {
             },
           };
         }
+        case "block":
+          return { width: 0, up: em * 0.8, down: em * 0.2, draw() {} };
       }
     }
     let parts: Box[] = [],

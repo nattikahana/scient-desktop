@@ -32,6 +32,8 @@ export type InkRowPresentation =
   | "list"
   | "orderedList";
 
+export type InkEmbeddedBlock = Omit<InkBlock, "fields" | "display" | "pageBreak">;
+
 export type InkNode =
   | {
       kind: "run";
@@ -80,7 +82,8 @@ export type InkNode =
     }
   | { kind: "frac"; top: InkNode; bottom: InkNode; binom?: boolean }
   | { kind: "root"; body: InkNode; index?: InkNode }
-  | { kind: "script"; base: InkNode; sup?: InkNode; sub?: InkNode };
+  | { kind: "script"; base: InkNode; sup?: InkNode; sub?: InkNode }
+  | { kind: "block"; block: InkEmbeddedBlock };
 
 export type InkAction =
   | "split"
@@ -222,6 +225,60 @@ export interface InkFigurePanel {
   readonly caption?: InkNode;
   readonly label?: string;
 }
+export interface InkDescriptionItem {
+  readonly term: InkNode;
+  readonly body: InkNode;
+}
+export interface InkExamItem {
+  readonly marker?: string;
+  readonly title?: InkNode;
+  readonly points?: string;
+  readonly correct?: boolean;
+  readonly content: readonly InkNode[];
+}
+export interface InkAlgorithmLine {
+  readonly indent: number;
+  readonly number?: string;
+  readonly prefix?: string;
+  readonly suffix?: string;
+  readonly body: InkNode;
+  readonly comment?: InkNode;
+  readonly blockComment?: boolean;
+}
+export interface InkColorBox {
+  readonly title?: InkNode;
+  readonly background: string;
+  readonly lowerBackground?: string;
+  readonly frameColor: string;
+  readonly titleColor: string;
+  readonly borderColor?: string;
+  readonly borderWidth: string;
+  readonly borderSide: "all" | "west";
+  readonly borderStyle: "solid" | "dashed";
+  readonly padding: string;
+  readonly radius: string;
+  readonly boldTitle?: boolean;
+  readonly shadow?: boolean;
+  readonly frameHidden?: boolean;
+  readonly alignment?: "left" | "center" | "right";
+  readonly upper: readonly InkNode[];
+  readonly lower?: readonly InkNode[];
+}
+export interface InkSlideBlock {
+  readonly variant: string;
+  readonly title?: InkNode;
+  readonly items: readonly InkNode[];
+}
+export interface InkSlide {
+  readonly number?: number;
+  readonly aspect?: string;
+  readonly align?: "t" | "c" | "b";
+  readonly plain?: boolean;
+  readonly poster?: boolean;
+  readonly title?: InkNode;
+  readonly subtitle?: InkNode;
+  readonly items: readonly InkNode[];
+}
 export interface InkBlock {
   readonly listing?: { first?: number; step: number; tabSize: number; framed: boolean };
   readonly spacing?: number;
@@ -229,6 +286,35 @@ export interface InkBlock {
   readonly title?: readonly string[];
   readonly heading?: { level: number; number: string; numbered?: boolean };
   readonly list?: "ordered" | "bullet";
+  readonly description?: {
+    readonly items: readonly InkDescriptionItem[];
+    readonly style?: "standard" | "nextline";
+    readonly leftMargin?: string;
+  };
+  readonly examList?: {
+    readonly style: string | null;
+    readonly prefix: string;
+    readonly suffix: string;
+    readonly inline?: boolean;
+    readonly symbol?: string;
+    readonly answers?: boolean;
+    readonly items: readonly InkExamItem[];
+  };
+  readonly algorithm?: {
+    readonly heading?: string;
+    readonly caption?: InkNode;
+    readonly floating: boolean;
+    readonly lines: readonly InkAlgorithmLine[];
+  };
+  readonly colorBox?: InkColorBox;
+  readonly slide?: InkSlide;
+  readonly slideBlock?: InkSlideBlock;
+  readonly framedBox?: {
+    readonly borderColor?: string;
+    readonly background?: string;
+    readonly caption?: InkNode;
+    readonly items: readonly InkNode[];
+  };
   readonly rich?: boolean;
   readonly figure?: boolean;
   readonly figureLayout?: {
@@ -238,13 +324,14 @@ export interface InkBlock {
   readonly equationNumber?: string;
   readonly alignment?: "left" | "center" | "right";
   readonly callout?: {
-    readonly kind: "quote" | "quotation" | "verse" | "callout";
+    readonly kind: "quote" | "quotation" | "verse" | "callout" | "note";
     readonly color?: string;
     readonly sans?: boolean;
     readonly scale?: number;
   };
   readonly columns?: {
     readonly count: number;
+    readonly widths?: readonly (string | undefined)[];
     readonly parts: readonly InkNode[];
   };
   readonly protectedBlock?: { readonly label: string };

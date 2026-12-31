@@ -190,6 +190,7 @@ const symbols: Readonly<Record<string, string>> = {
   rceil: "\u2309",
   lfloor: "\u230a",
   rfloor: "\u230b",
+  gets: "\u2190",
   langle: "\u27e8",
   rangle: "\u27e9",
   llbracket: "\u27e6",

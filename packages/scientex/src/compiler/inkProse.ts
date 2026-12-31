@@ -49,6 +49,8 @@ export type InkContext = {
   setup: LatexVisualSetup | undefined;
   colors: Readonly<Record<string, string>>;
   statements: Map<string, NonNullable<InkBlock["statement"]>>;
+  algorithmNumbers: Map<string, string>;
+  slideNumbers: Map<string, number>;
   customEnvs: Map<string, CustomEnvironmentStyle>;
   citations: Map<string, string>;
   numbers: Map<string, string>;
@@ -136,7 +138,11 @@ export function inkContext(
   let eqCounter = 0;
   let tableCounter = 0;
   let figureCounter = 0;
+  let algorithmCounter = 0;
+  let slideCounter = 0;
   const statements: InkContext["statements"] = new Map();
+  const algorithmNumbers = new Map<string, string>();
+  const slideNumbers = new Map<string, number>();
   const counts = new Map<string, number>();
   const citations = new Map<string, string>();
   const record = (key: string, value: string, kind: string) => {
@@ -308,6 +314,28 @@ export function inkContext(
     }
     if (b.node.type === "latexScientific" && attrs) {
       const env = attrs.environment;
+      const layoutKind = attrs.layout?.kind as string | undefined;
+      if (layoutKind === "algorithm" && attrs.layout?.floating !== false) {
+        algorithmCounter++;
+        algorithmNumbers.set(b.id, "Algorithm " + algorithmCounter);
+        const algLabel =
+          typeof attrs.layout?.label === "string" && attrs.layout.label
+            ? attrs.layout.label
+            : /\\label\{([^{}\\%\s]+)\}/u.exec(b.source)?.[1];
+        if (algLabel) record(algLabel, String(algorithmCounter), "algorithm");
+      }
+      if (layoutKind === "slide") {
+        slideCounter++;
+        slideNumbers.set(b.id, slideCounter);
+      }
+      if (layoutKind === "framedFigure") {
+        figureCounter++;
+        const figLabel =
+          typeof attrs.label === "string" && attrs.label
+            ? attrs.label
+            : /\\label\{([^{}\\%\s]+)\}/u.exec(b.source)?.[1];
+        if (figLabel) record(figLabel, String(figureCounter), "figure");
+      }
       const declaration = setup?.declarations.environments.get(env);
       if (declaration?.kind === "theorem" && declaration.within !== "chapter") {
         let number = "";
@@ -366,6 +394,8 @@ export function inkContext(
     customEnvs,
     setup,
     statements,
+    algorithmNumbers,
+    slideNumbers,
     citations,
     headings,
     headingsList,
@@ -778,6 +808,41 @@ export function inkProse(
         }
       }
 
+      // Beamer inline pause / overlay commands
+      if (name === "pause") {
+        if (text[cursor] === "[") {
+          const opt = latexSourceArgument(text, cursor, "[", "]");
+          if (opt && opt.end <= end) cursor = opt.end;
+        }
+        fixed(" \u23f8 ", cursor);
+        continue;
+      }
+      if (name === "onslide") {
+        let next = cursor;
+        if (text[next] === "*" || text[next] === "+") next++;
+        if (text[next] === "<") {
+          const gt = text.indexOf(">", next + 1);
+          if (gt > next && gt < end) next = gt + 1;
+        }
+        const onArg = latexSourceArgument(text, next);
+        if (onArg && onArg.end <= end) {
+          const body = inkProse(text, context, onArg.from, onArg.to, depth + 1, proof, options);
+          if (!body) return null;
+          items.push(body);
+          at = onArg.end;
+        } else {
+          at = next;
+        }
+        continue;
+      }
+      // Optional Beamer overlay specification `<...>` before `{...}` (e.g. `\alert<2>{...}`, `\only<2->{...}`)
+      if (text[cursor] === "<") {
+        const gt = text.indexOf(">", cursor + 1);
+        if (gt > cursor && gt < end && !/[{}\r\n]/u.test(text.slice(cursor, gt))) {
+          cursor = gt + 1;
+        }
+      }
+
       // Commands with optional [...] then {...}
       let optArg: { value: string; end: number } | null = null;
       if (text[cursor] === "[") {
@@ -789,6 +854,15 @@ export function inkProse(
       }
       // Handle \hspace*{...} and \vspace*{...}
       if ((name === "hspace" || name === "vspace") && text[cursor] === "*") cursor++;
+
+      if (name === "rule") {
+        const wArg = latexSourceArgument(text, cursor);
+        const hArg = wArg && latexSourceArgument(text, wArg.end);
+        if (wArg && hArg && hArg.end <= end) {
+          fixed(" ", hArg.end);
+          continue;
+        }
+      }
 
       const arg = latexSourceArgument(text, cursor);
       if (!arg || arg.end > end) {
@@ -811,6 +885,26 @@ export function inkProse(
         const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
         if (!body) return null;
         items.push({ kind: "row", presentation: style, items: [body] });
+        at = arg.end;
+      } else if (name === "alert" || name === "structure") {
+        const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
+        if (!body) return null;
+        items.push({
+          kind: "row",
+          color: name === "alert" ? "#b91c1c" : "#1d4ed8",
+          items: [body],
+        });
+        at = arg.end;
+      } else if (
+        name === "only" ||
+        name === "uncover" ||
+        name === "visible" ||
+        name === "invisible" ||
+        name === "fbox"
+      ) {
+        const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
+        if (!body) return null;
+        items.push(name === "fbox" ? { kind: "row", presentation: "boxed", items: [body] } : body);
         at = arg.end;
       } else if (Object.hasOwn(FONT_SCALES, name)) {
         const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);

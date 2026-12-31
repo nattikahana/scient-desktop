@@ -976,6 +976,10 @@ function container(source: string, beamer: LatexBeamerSetup, kind?: string): Con
   );
 }
 
+export function readLatexBeamerContainer(source: string, beamer: LatexBeamerSetup, kind?: string) {
+  return container(source, beamer, kind);
+}
+
 const SETUP_COMMANDS = new Set([
   "setbeamertemplate",
   "setbeamercolor",

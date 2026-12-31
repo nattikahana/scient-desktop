@@ -1,4 +1,4 @@
-import type { InkBlock, InkNode } from "@scientfactory/scientex/display";
+import type { InkBlock, InkEmbeddedBlock, InkNode } from "@scientfactory/scientex/display";
 
 // Let the browser shape bidirectional runs and compute table spans. A field
 // index addresses a display run even inside a fraction in a merged cell.
@@ -8,6 +8,13 @@ export function nativeLayout(b: InkBlock) {
     !!b.spacing ||
     !!b.table ||
     !!b.list ||
+    !!b.description ||
+    !!b.examList ||
+    !!b.algorithm ||
+    !!b.colorBox ||
+    !!b.slide ||
+    !!b.slideBlock ||
+    !!b.framedBox ||
     !!b.title ||
     !!b.heading ||
     !!b.rich ||
@@ -111,7 +118,14 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     el.style.textAlign = b.alignment;
   }
   if (b.callout) {
-    if (
+    if (b.callout.kind === "note") {
+      el.style.borderInlineStart = "3px solid #d97706";
+      el.style.background = "#fffbeb";
+      el.style.borderRadius = "4px";
+      el.style.padding = "6px 10px";
+      el.style.marginBlock = "6px";
+      el.style.fontSize = Math.round(size * 0.88) + "px";
+    } else if (
       b.callout.kind === "quote" ||
       b.callout.kind === "quotation" ||
       b.callout.kind === "verse"
@@ -158,6 +172,13 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
   } else if (
     b.display &&
     !b.list &&
+    !b.description &&
+    !b.examList &&
+    !b.algorithm &&
+    !b.colorBox &&
+    !b.slide &&
+    !b.slideBlock &&
+    !b.framedBox &&
     !b.statement &&
     !b.callout &&
     !b.alignment &&
@@ -176,6 +197,13 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
   const indices = new Map(b.fields.map((f, i) => [f.from, i]));
   const math = (tag: string) => document.createElementNS("http://www.w3.org/1998/Math/MathML", tag);
   function draw(n: InkNode, inMath = false): Element {
+    if (n.kind === "block") {
+      const box = document.createElement("div");
+      box.dir = "auto";
+      box.style.marginBlock = "4px";
+      renderBody(box, n.block, false);
+      return box;
+    }
     if (n.kind === "symbol" && n.chip) {
       const chip = document.createElement("button");
       chip.type = "button";
@@ -470,134 +498,473 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     if (n.sup) r.append(draw(n.sup, true));
     return r;
   }
-  if (b.columns) {
-    el.style.display = "grid";
-    el.style.gridTemplateColumns = `repeat(${b.columns.count}, minmax(0, 1fr))`;
-    el.style.gap = "24px";
-    el.style.textAlign = "left";
-    for (const part of b.columns.parts) {
-      const col = document.createElement("div");
-      col.style.minWidth = "0";
-      col.append(draw(part));
-      el.append(col);
+  function renderBody(target: HTMLElement, blk: InkEmbeddedBlock, isRoot: boolean): void {
+    if (!isRoot) {
+      if (blk.spacing) {
+        target.style.height = blk.spacing + "em";
+        target.setAttribute("aria-hidden", "true");
+        return;
+      }
+      if (blk.title) {
+        target.style.textAlign = "center";
+        for (const [i, line] of blk.title.entries()) {
+          const part = document.createElement("div");
+          part.textContent = line;
+          if (i === 0) {
+            part.setAttribute("role", "heading");
+            part.setAttribute("aria-level", "1");
+            part.style.cssText = "font-size:1.35em;font-weight:bold;margin-bottom:4px";
+          }
+          target.append(part);
+        }
+        return;
+      }
+      if (blk.contents) {
+        target.style.cssText =
+          "border:1px solid #e2e8f0;border-radius:6px;padding:8px 12px;margin-block:4px";
+        const h = document.createElement("div");
+        h.style.cssText = "font-weight:bold;margin-bottom:4px";
+        h.textContent = blk.contents.heading;
+        target.append(h);
+        for (const item of blk.contents.items) {
+          const line = document.createElement("div");
+          line.style.cssText =
+            "padding-inline-start:" + Math.max(0, item.level - 1) * 16 + "px;font-size:0.9em";
+          line.textContent = [item.number, item.label].filter(Boolean).join("  ");
+          target.append(line);
+        }
+        return;
+      }
+      if (blk.protectedBlock) {
+        target.style.cssText =
+          "border:1px dashed #cbd5e1;border-radius:5px;padding:5px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-block:4px";
+        const lbl = document.createElement("span");
+        lbl.style.cssText =
+          "font-family:system-ui,-apple-system,sans-serif;font-size:12px;color:#475569";
+        lbl.textContent = blk.protectedBlock.label;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.inkChip = "1";
+        btn.textContent = protectedContent;
+        btn.style.cssText =
+          "font-family:system-ui,-apple-system,sans-serif;font-size:12px;padding:2px 7px;border:1px solid #cbd5e1;border-radius:4px;background:#f8fafc;color:#1e293b;cursor:pointer";
+        target.append(lbl, btn);
+        return;
+      }
+      if (blk.alignment) target.style.textAlign = blk.alignment;
+      if (blk.callout) {
+        if (blk.callout.kind === "note") {
+          target.style.cssText =
+            "border-inline-start:3px solid #d97706;background:#fffbeb;border-radius:4px;padding:6px 10px;margin-block:6px;font-size:0.88em";
+        } else if (
+          blk.callout.kind === "quote" ||
+          blk.callout.kind === "quotation" ||
+          blk.callout.kind === "verse"
+        ) {
+          target.style.borderInlineStart = "3px solid #cbd5e1";
+          target.style.paddingInlineStart = "1.1em";
+          target.style.marginBlock = "4px";
+        }
+        if (blk.callout.color) target.style.color = blk.callout.color;
+        if (blk.callout.sans) target.style.fontFamily = "system-ui,-apple-system,sans-serif";
+      }
+      if (blk.statement) {
+        if (blk.statement.italic) target.style.fontStyle = "italic";
+        if (blk.statement.label) {
+          const lbl = document.createElement("strong");
+          lbl.style.fontStyle = "normal";
+          lbl.textContent = blk.statement.label + " ";
+          target.append(lbl);
+        }
+      }
     }
-  } else if (b.figureLayout) {
-    const fig = document.createElement("figure");
-    fig.style.cssText =
-      "margin:8px 0;display:flex;flex-direction:column;gap:8px;align-items:center";
-    const row = document.createElement("div");
-    row.style.cssText =
-      "display:flex;flex-wrap:wrap;gap:12px;width:100%;justify-content:center;align-items:flex-end";
-    for (const panel of b.figureLayout.panels) {
-      const item = document.createElement("div");
-      item.style.cssText =
-        "display:flex;flex-direction:column;align-items:center;gap:4px;min-width:120px;flex:1 1 0";
-      if (panel.width) item.style.flexBasis = panel.width;
-      const slot = document.createElement("div");
-      slot.dataset.inkArtwork = panel.id;
-      slot.style.cssText =
-        "width:100%;min-height:110px;display:flex;align-items:center;justify-content:center;overflow:hidden;border:1px solid #e2e8f0;border-radius:4px;background:#fafbfc";
-      item.append(slot);
-      if (panel.caption || panel.label) {
+    if (blk.slide) {
+      const s = blk.slide;
+      const card = document.createElement("section");
+      card.dataset.inkSlide = "1";
+      card.setAttribute("aria-label", s.number ? `Slide ${s.number}` : "Slide");
+      const ratioFactor = s.aspect === "4/3" ? 0.62 : 0.5;
+      const minH = Math.max(220, Math.round(width * ratioFactor));
+      card.style.cssText = `border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;box-shadow:0 2px 10px rgba(15,23,42,0.08);margin-block:10px;overflow:hidden;display:flex;flex-direction:column;min-height:${minH}px;text-align:left`;
+      if (s.title || s.subtitle || !s.plain) {
+        const header = document.createElement("div");
+        header.style.cssText =
+          "display:flex;align-items:flex-start;justify-content:space-between;gap:12px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;padding:10px 16px";
+        const titles = document.createElement("div");
+        titles.style.cssText = "flex:1;min-width:0";
+        if (s.title) {
+          const h = document.createElement("div");
+          h.setAttribute("role", "heading");
+          h.setAttribute("aria-level", "2");
+          h.style.cssText = "font-size:1.2em;font-weight:bold;color:#0f172a;line-height:1.3";
+          h.append(draw(s.title));
+          titles.append(h);
+        }
+        if (s.subtitle) {
+          const sub = document.createElement("div");
+          sub.style.cssText = "font-size:0.88em;color:#475569;margin-top:2px";
+          sub.append(draw(s.subtitle));
+          titles.append(sub);
+        }
+        header.append(titles);
+        if (s.number !== undefined) {
+          const badge = document.createElement("span");
+          badge.style.cssText =
+            "font-family:system-ui,-apple-system,sans-serif;font-size:11px;font-weight:600;color:#64748b;background:#e2e8f0;border-radius:999px;padding:2px 8px;white-space:nowrap;user-select:none";
+          badge.textContent = `Slide ${s.number}`;
+          header.append(badge);
+        }
+        card.append(header);
+      }
+      const body = document.createElement("div");
+      const justify = s.align === "t" ? "flex-start" : s.align === "b" ? "flex-end" : "center";
+      body.style.cssText = `flex:1;padding:14px 18px;display:flex;flex-direction:column;justify-content:${justify};gap:6px`;
+      for (const item of s.items) body.append(draw(item));
+      card.append(body);
+      target.append(card);
+    } else if (blk.slideBlock) {
+      const sb = blk.slideBlock;
+      const palette =
+        sb.variant === "alertblock"
+          ? { head: "#b91c1c", bg: "#fef2f2", border: "#fecaca" }
+          : sb.variant === "exampleblock"
+            ? { head: "#15803d", bg: "#f0fdf4", border: "#bbf7d0" }
+            : { head: "#1d4ed8", bg: "#eff6ff", border: "#bfdbfe" };
+      const wrap = document.createElement("div");
+      wrap.dataset.inkSlideBlock = sb.variant;
+      wrap.style.cssText = `border:1px solid ${palette.border};border-radius:6px;background:${palette.bg};overflow:hidden;margin-block:6px;text-align:left`;
+      if (sb.title) {
+        const hdr = document.createElement("div");
+        hdr.style.cssText = `background:${palette.head};color:#ffffff;padding:5px 12px;font-weight:600;font-size:0.95em`;
+        hdr.append(draw(sb.title));
+        wrap.append(hdr);
+      }
+      const content = document.createElement("div");
+      content.style.cssText = "padding:8px 12px";
+      for (const item of sb.items) content.append(draw(item));
+      wrap.append(content);
+      target.append(wrap);
+    } else if (blk.colorBox) {
+      const cb = blk.colorBox;
+      const wrap = document.createElement("div");
+      wrap.dataset.inkColorBox = "1";
+      const borderCol = cb.borderColor || cb.frameColor;
+      const borderRule = cb.frameHidden
+        ? "border:none;"
+        : cb.borderSide === "west"
+          ? `border:none;border-inline-start:${cb.borderWidth} ${cb.borderStyle} ${borderCol};`
+          : `border:${cb.borderWidth} ${cb.borderStyle} ${borderCol};`;
+      wrap.style.cssText =
+        `${borderRule}border-radius:${cb.radius};background:${cb.background};overflow:hidden;margin-block:8px;text-align:${cb.alignment ?? "left"};` +
+        (cb.shadow ? "box-shadow:0 3px 8px rgba(15,23,42,0.16);" : "");
+      if (cb.title) {
+        const hdr = document.createElement("div");
+        hdr.style.cssText =
+          `background:${cb.frameColor};color:${cb.titleColor};padding:6px 12px;` +
+          `font-weight:${cb.boldTitle ? "bold" : "600"}`;
+        hdr.append(draw(cb.title));
+        wrap.append(hdr);
+      }
+      const upper = document.createElement("div");
+      upper.style.padding = cb.padding;
+      for (const item of cb.upper) upper.append(draw(item));
+      wrap.append(upper);
+      if (cb.lower) {
+        const lower = document.createElement("div");
+        lower.style.cssText = `padding:${cb.padding};border-top:1px dashed ${cb.frameColor};background:${cb.lowerBackground ?? cb.background}`;
+        for (const item of cb.lower) lower.append(draw(item));
+        wrap.append(lower);
+      }
+      target.append(wrap);
+    } else if (blk.algorithm) {
+      const alg = blk.algorithm;
+      const wrap = document.createElement("div");
+      wrap.dataset.inkAlgorithm = "1";
+      wrap.style.cssText = alg.floating
+        ? "border-top:2px solid currentColor;border-bottom:1.5px solid currentColor;margin-block:10px;padding-block:4px;text-align:left"
+        : "margin-block:6px;text-align:left";
+      if (alg.heading || alg.caption) {
+        const hdr = document.createElement("div");
+        hdr.style.cssText =
+          "border-bottom:1px solid currentColor;padding:4px 2px 6px 2px;margin-bottom:6px";
+        if (alg.heading) {
+          const strong = document.createElement("strong");
+          strong.textContent = alg.heading + (alg.caption ? " " : "");
+          hdr.append(strong);
+        }
+        if (alg.caption) hdr.append(draw(alg.caption));
+        wrap.append(hdr);
+      }
+      for (const line of alg.lines) {
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;align-items:baseline;gap:8px;padding-block:1px";
+        if (line.number !== undefined) {
+          const num = document.createElement("span");
+          num.style.cssText =
+            "min-width:1.8em;text-align:right;font-size:0.78em;color:#64748b;user-select:none;flex-shrink:0";
+          num.textContent = line.number + ":";
+          row.append(num);
+        }
+        const main = document.createElement("div");
+        main.style.cssText = `flex:1;min-width:0;padding-inline-start:${line.indent * 1.4}em`;
+        if (line.prefix) {
+          const pre = document.createElement("strong");
+          pre.textContent = line.prefix + " ";
+          main.append(pre);
+        }
+        main.append(draw(line.body));
+        if (line.suffix) {
+          const suf = document.createElement("strong");
+          suf.textContent = " " + line.suffix;
+          main.append(suf);
+        }
+        row.append(main);
+        if (line.comment) {
+          const com = document.createElement("span");
+          com.style.cssText =
+            "color:#64748b;font-style:italic;font-size:0.9em;margin-inline-start:auto;padding-inline-start:12px";
+          com.append(line.blockComment ? "/* " : "\u25b9 ", draw(line.comment));
+          if (line.blockComment) com.append(" */");
+          row.append(com);
+        }
+        wrap.append(row);
+      }
+      target.append(wrap);
+    } else if (blk.description) {
+      const d = blk.description;
+      const dl = document.createElement("dl");
+      dl.dataset.inkDescription = "1";
+      dl.style.cssText = "margin:6px 0;padding:0;text-align:left";
+      for (const item of d.items) {
+        if (d.style === "nextline") {
+          const dt = document.createElement("dt");
+          dt.style.cssText = "font-weight:bold;margin-top:6px";
+          dt.append(draw(item.term));
+          const dd = document.createElement("dd");
+          dd.style.cssText = `margin:2px 0 4px 0;margin-inline-start:${d.leftMargin ?? "1.8em"}`;
+          dd.append(draw(item.body));
+          dl.append(dt, dd);
+        } else {
+          const row = document.createElement("div");
+          const indent = d.leftMargin ?? "1.5em";
+          row.style.cssText = `margin:4px 0;padding-inline-start:${indent};text-indent:-${indent}`;
+          const dt = document.createElement("dt");
+          dt.style.cssText = "display:inline;font-weight:bold;margin-inline-end:0.55em";
+          dt.append(draw(item.term));
+          const dd = document.createElement("dd");
+          dd.style.cssText = "display:inline;margin:0";
+          dd.append(draw(item.body));
+          row.append(dt, dd);
+          dl.append(row);
+        }
+      }
+      target.append(dl);
+    } else if (blk.examList) {
+      const ex = blk.examList;
+      const container = document.createElement(ex.inline ? "div" : "ol");
+      container.dataset.inkExamList = "1";
+      container.style.cssText = ex.inline
+        ? "display:flex;flex-wrap:wrap;gap:6px 18px;margin:4px 0;padding:0;text-align:left"
+        : "list-style:none;margin:6px 0;padding-inline-start:1.2em;text-align:left";
+      for (const item of ex.items) {
+        const li = document.createElement(ex.inline ? "span" : "li");
+        li.style.cssText = ex.inline
+          ? "display:inline-flex;align-items:baseline;gap:5px"
+          : "display:flex;align-items:baseline;gap:8px;margin:5px 0";
+        if (ex.answers && item.correct) {
+          li.style.background = "#dcfce7";
+          li.style.borderRadius = "4px";
+          li.style.padding = "2px 6px";
+          li.style.fontWeight = "600";
+        }
+        if (item.marker) {
+          const m = document.createElement("span");
+          m.style.cssText = "font-weight:600;min-width:1.4em;flex-shrink:0;user-select:none";
+          m.textContent = item.marker;
+          li.append(m);
+        }
+        const body = document.createElement("div");
+        body.style.cssText = "flex:1;min-width:0";
+        if (item.title || item.points) {
+          const meta = document.createElement("div");
+          meta.style.cssText = "display:flex;align-items:baseline;gap:8px;margin-bottom:2px";
+          if (item.title) {
+            const strong = document.createElement("strong");
+            strong.append(draw(item.title));
+            meta.append(strong);
+          }
+          if (item.points) {
+            const pts = document.createElement("span");
+            pts.style.cssText =
+              "font-family:system-ui,-apple-system,sans-serif;font-size:0.8em;color:#475569;user-select:none";
+            pts.textContent = item.points;
+            meta.append(pts);
+          }
+          body.append(meta);
+        }
+        for (const child of item.content) body.append(draw(child));
+        li.append(body);
+        container.append(li);
+      }
+      target.append(container);
+    } else if (blk.framedBox) {
+      const fb = blk.framedBox;
+      const wrap = document.createElement("div");
+      wrap.style.cssText =
+        `border:1px solid ${fb.borderColor ?? "#94a3b8"};border-radius:4px;padding:8px 12px;margin-block:6px;` +
+        (fb.background ? `background:${fb.background};` : "");
+      for (const item of fb.items) wrap.append(draw(item));
+      if (fb.caption) {
         const cap = document.createElement("div");
-        cap.style.cssText = "font-size:0.88em;text-align:center";
-        if (panel.label) cap.append(panel.label + " ");
-        if (panel.caption) cap.append(draw(panel.caption));
-        item.append(cap);
+        cap.style.cssText = "font-size:0.9em;text-align:center;margin-top:6px";
+        cap.append(draw(fb.caption));
+        wrap.append(cap);
       }
-      row.append(item);
-    }
-    fig.append(row);
-    if (b.figureLayout.caption) {
-      const cap = document.createElement("figcaption");
-      cap.style.cssText = "font-size:0.92em;text-align:center";
-      cap.append(draw(b.figureLayout.caption));
-      fig.append(cap);
-    }
-    el.append(fig);
-  } else if (b.equationNumber && b.tree) {
-    const row = document.createElement("div");
-    row.style.cssText =
-      "display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%";
-    const leftPad = document.createElement("span");
-    leftPad.style.minWidth = "2.5em";
-    const body = document.createElement("div");
-    body.style.cssText = "flex:1;text-align:center;min-width:0";
-    body.append(draw(b.tree));
-    const num = document.createElement("span");
-    num.style.cssText = "min-width:2.5em;text-align:right;font-size:0.92em;color:#334155";
-    num.textContent = b.equationNumber;
-    row.append(leftPad, body, num);
-    el.append(row);
-  } else if (b.listing && b.tree?.kind === "row") {
-    el.dir = "ltr";
-    el.style.textAlign = "left";
-    el.style.fontFamily = "monospace";
-    el.style.fontSize = size * 0.8 + "px";
-    el.style.tabSize = String(b.listing.tabSize);
-    if (b.listing.framed) el.style.border = "1px solid currentColor";
-    for (const [j, line] of b.tree.items.entries()) {
+      target.append(wrap);
+    } else if (blk.columns) {
+      const grid = isRoot ? target : document.createElement("div");
+      grid.style.display = "grid";
+      if (blk.columns.widths?.some(Boolean)) {
+        grid.style.gridTemplateColumns = blk.columns.widths
+          .map((w) => {
+            if (!w) return "minmax(0, 1fr)";
+            const pct = /^(\d+(?:\.\d+)?)%$/u.exec(w.trim());
+            return pct ? `minmax(0, ${pct[1]}fr)` : "minmax(0, 1fr)";
+          })
+          .join(" ");
+      } else {
+        grid.style.gridTemplateColumns = `repeat(${blk.columns.count}, minmax(0, 1fr))`;
+      }
+      grid.style.gap = "20px";
+      grid.style.textAlign = "left";
+      for (const part of blk.columns.parts) {
+        const col = document.createElement("div");
+        col.style.minWidth = "0";
+        col.append(draw(part));
+        grid.append(col);
+      }
+      if (!isRoot) target.append(grid);
+    } else if (blk.figureLayout) {
+      const fig = document.createElement("figure");
+      fig.style.cssText =
+        "margin:8px 0;display:flex;flex-direction:column;gap:8px;align-items:center";
       const row = document.createElement("div");
-      if (b.listing.first !== undefined) {
-        const marker = document.createElement("span");
-        marker.style.cssText = "display:inline-block;width:3em;opacity:.65;user-select:none";
-        if (j % b.listing.step === 0) marker.textContent = String(j + b.listing.first);
-        row.append(marker);
+      row.style.cssText =
+        "display:flex;flex-wrap:wrap;gap:12px;width:100%;justify-content:center;align-items:flex-end";
+      for (const panel of blk.figureLayout.panels) {
+        const item = document.createElement("div");
+        item.style.cssText =
+          "display:flex;flex-direction:column;align-items:center;gap:4px;min-width:120px;flex:1 1 0";
+        if (panel.width) item.style.flexBasis = panel.width;
+        const slot = document.createElement("div");
+        slot.dataset.inkArtwork = panel.id;
+        slot.style.cssText =
+          "width:100%;min-height:110px;display:flex;align-items:center;justify-content:center;overflow:hidden;border:1px solid #e2e8f0;border-radius:4px;background:#fafbfc";
+        item.append(slot);
+        if (panel.caption || panel.label) {
+          const cap = document.createElement("div");
+          cap.style.cssText = "font-size:0.88em;text-align:center";
+          if (panel.label) cap.append(panel.label + " ");
+          if (panel.caption) cap.append(draw(panel.caption));
+          item.append(cap);
+        }
+        row.append(item);
       }
-      row.append(draw(line));
-      el.append(row);
-    }
-  } else if (b.tree?.kind === "grid" && b.table) {
-    const table = document.createElement("table");
-    table.style.cssText =
-      "border-collapse:collapse;margin:auto;max-width:100%;color:inherit;font:inherit";
-    if (b.table.caption) table.createCaption().append(draw(b.table.caption));
-    const body = table.createTBody();
-    const rules = b.table.rules;
-    const borderless = b.table.borderless;
-    const ruleCss = (kind: "none" | "thin" | "thick" | undefined) =>
-      kind === "thick" ? "2px solid currentColor" : kind === "thin" ? "1px solid #8090a3" : "";
-    for (const [r, row] of b.tree.rows.entries()) {
-      const tr = body.insertRow();
-      const topRule = rules ? ruleCss(rules[r]) : "";
-      const bottomRule = rules ? ruleCss(rules[r + 1]) : "";
-      for (const [j, part] of row.entries()) {
-        const info = b.table.cells[r]![j]!;
-        const cell = document.createElement(!r && b.table.header ? "th" : "td");
-        cell.dir = "auto";
-        if (cell.tagName === "TH") cell.scope = "col";
-        cell.colSpan = info.colSpan;
-        cell.rowSpan = info.rowSpan;
-        cell.setAttribute("aria-colindex", String(info.column + 1));
-        cell.style.cssText =
-          (borderless ? "border:none;" : "border:1px solid #8090a3;") +
-          (topRule ? "border-top:" + topRule + ";" : "") +
-          (bottomRule ? "border-bottom:" + bottomRule + ";" : "") +
-          "padding:4px 10px;text-align:" +
-          info.alignment;
-        if (info.locked) {
-          const button = document.createElement("button");
-          button.type = "button";
-          button.textContent = protectedContent;
-          cell.append(button);
-        } else cell.append(draw(part));
-        tr.append(cell);
+      fig.append(row);
+      if (blk.figureLayout.caption) {
+        const cap = document.createElement("figcaption");
+        cap.style.cssText = "font-size:0.92em;text-align:center";
+        cap.append(draw(blk.figureLayout.caption));
+        fig.append(cap);
       }
+      target.append(fig);
+    } else if (blk.equationNumber && blk.tree) {
+      const row = document.createElement("div");
+      row.style.cssText =
+        "display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%";
+      const leftPad = document.createElement("span");
+      leftPad.style.minWidth = "2.5em";
+      const body = document.createElement("div");
+      body.style.cssText = "flex:1;text-align:center;min-width:0";
+      body.append(draw(blk.tree));
+      const num = document.createElement("span");
+      num.style.cssText = "min-width:2.5em;text-align:right;font-size:0.92em;color:#334155";
+      num.textContent = blk.equationNumber;
+      row.append(leftPad, body, num);
+      target.append(row);
+    } else if (blk.listing && blk.tree?.kind === "row") {
+      target.dir = "ltr";
+      target.style.textAlign = "left";
+      target.style.fontFamily = "monospace";
+      target.style.fontSize = size * 0.8 + "px";
+      target.style.tabSize = String(blk.listing.tabSize);
+      if (blk.listing.framed) target.style.border = "1px solid currentColor";
+      for (const [j, line] of blk.tree.items.entries()) {
+        const row = document.createElement("div");
+        if (blk.listing.first !== undefined) {
+          const marker = document.createElement("span");
+          marker.style.cssText = "display:inline-block;width:3em;opacity:.65;user-select:none";
+          if (j % blk.listing.step === 0) marker.textContent = String(j + blk.listing.first);
+          row.append(marker);
+        }
+        row.append(draw(line));
+        target.append(row);
+      }
+    } else if (blk.tree?.kind === "grid" && blk.table) {
+      const table = document.createElement("table");
+      table.style.cssText =
+        "border-collapse:collapse;margin:auto;max-width:100%;color:inherit;font:inherit";
+      if (blk.table.caption) table.createCaption().append(draw(blk.table.caption));
+      const body = table.createTBody();
+      const rules = blk.table.rules;
+      const borderless = blk.table.borderless;
+      const ruleCss = (kind: "none" | "thin" | "thick" | undefined) =>
+        kind === "thick" ? "2px solid currentColor" : kind === "thin" ? "1px solid #8090a3" : "";
+      for (const [r, row] of blk.tree.rows.entries()) {
+        const tr = body.insertRow();
+        const topRule = rules ? ruleCss(rules[r]) : "";
+        const bottomRule = rules ? ruleCss(rules[r + 1]) : "";
+        for (const [j, part] of row.entries()) {
+          const info = blk.table.cells[r]![j]!;
+          const cell = document.createElement(!r && blk.table.header ? "th" : "td");
+          cell.dir = "auto";
+          if (cell.tagName === "TH") cell.scope = "col";
+          cell.colSpan = info.colSpan;
+          cell.rowSpan = info.rowSpan;
+          cell.setAttribute("aria-colindex", String(info.column + 1));
+          cell.style.cssText =
+            (borderless ? "border:none;" : "border:1px solid #8090a3;") +
+            (topRule ? "border-top:" + topRule + ";" : "") +
+            (bottomRule ? "border-bottom:" + bottomRule + ";" : "") +
+            "padding:4px 10px;text-align:" +
+            info.alignment;
+          if (info.locked) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = protectedContent;
+            cell.append(button);
+          } else cell.append(draw(part));
+          tr.append(cell);
+        }
+      }
+      target.append(table);
+    } else if (blk.list && blk.tree?.kind === "row") {
+      const list = document.createElement(blk.list === "ordered" ? "ol" : "ul");
+      list.style.cssText =
+        "margin:0;padding-inline-start:2em;list-style-type:" +
+        (blk.list === "ordered" ? "decimal" : "disc");
+      for (const item of blk.tree.items) {
+        const li = document.createElement("li");
+        li.append(draw(item));
+        list.append(li);
+      }
+      target.append(list);
+    } else if (blk.tree) {
+      target.append(draw(blk.tree));
     }
-    el.append(table);
-  } else if (b.list && b.tree?.kind === "row") {
-    const list = document.createElement(b.list === "ordered" ? "ol" : "ul");
-    list.style.cssText =
-      "margin:0;padding-inline-start:2em;list-style-type:" +
-      (b.list === "ordered" ? "decimal" : "disc");
-    for (const item of b.tree.items) {
-      const li = document.createElement("li");
-      li.append(draw(item));
-      list.append(li);
-    }
-    el.append(list);
-  } else if (b.tree) el.append(draw(b.tree));
-  if (b.statement?.end) el.append(" \u25a1");
+    if (blk.statement?.end) target.append(" \u25a1");
+  }
+  renderBody(el, b, true);
   return el;
 }
 

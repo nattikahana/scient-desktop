@@ -1024,3 +1024,152 @@ it("renders clickable inline protected chips, indexed roots, binomials, and book
     container.remove();
   }
 });
+
+it("renders Beamer slides, algorithms, color boxes, description lists, and exam lists natively inside Ink", async () => {
+  const container = document.createElement("div");
+  container.style.cssText = "height:640px;width:900px";
+  document.body.append(container);
+  const mountSource = async (fullSource: string) => {
+    let liveSource = fullSource;
+    let editVersion = 0;
+    const assemble = (contents: string) => {
+      const files = new Map([
+        [
+          "doc.tex",
+          {
+            contents,
+            revision: "r",
+            owner: { documentId: "doc.tex", editVersion },
+            truncated: false,
+          },
+        ],
+      ]);
+      const { document: doc, context } = assembleLatexProject("doc.tex", files, {
+        absent: { has: (p) => !files.has(p) },
+      });
+      return {
+        document: doc,
+        files,
+        editorSnapshot: createLatexEditorSourceSnapshot(doc.source, contents, context.setupSource),
+      };
+    };
+    let live = assemble(liveSource);
+    return render(
+      <div style={{ height: 600 }}>
+        <LatexVisualEditor
+          draftKey={randomUUID()}
+          fileRevision="r"
+          disabled={false}
+          source={live.document.source}
+          sourceSnapshot={live.editorSnapshot}
+          readLiveProject={() => live}
+          onEditingChange={() => {}}
+          onOpenSource={() => {}}
+          onEdit={(request) => {
+            const plan = planVisualProjectEdit(
+              live.document,
+              request.edit,
+              live.files,
+              "doc.tex",
+              request.expectedTarget,
+            );
+            if (plan.error) return { accepted: false, reason: plan.error };
+            const patches = plan.edits.get("doc.tex")?.patches ?? [];
+            const nextSource = applyDocumentSourcePatches(live.document.source, patches);
+            liveSource = nextSource;
+            editVersion++;
+            live = assemble(liveSource);
+            return {
+              accepted: true,
+              snapshot: live.editorSnapshot,
+              inverseEdit: {
+                source: nextSource,
+                patches: invertLatexSourcePatches(request.snapshot.source, patches),
+              },
+            };
+          }}
+        />
+      </div>,
+      { container, router: false },
+    );
+  };
+  try {
+    // 1. Algorithm + ColorBox + Description in an article
+    {
+      await using screen = await mountSource(
+        [
+          "\\documentclass{article}",
+          "\\usepackage{algorithm,algpseudocode}",
+          "\\usepackage[most]{tcolorbox}",
+          "\\begin{document}",
+          "\\begin{algorithm}",
+          "\\caption{Euclid}",
+          "\\begin{algorithmic}[1]",
+          "\\State $a \\gets b$",
+          "\\end{algorithmic}",
+          "\\end{algorithm}",
+          "\\begin{tcolorbox}[title={Summary},colback=blue!5,colframe=blue!60!black]",
+          "Box content.",
+          "\\end{tcolorbox}",
+          "\\begin{description}",
+          "\\item[Alpha] First letter.",
+          "\\end{description}",
+          "\\end{document}",
+        ].join("\n"),
+      );
+      await expect
+        .poll(() => screen.container.querySelector("[data-ink-algorithm]"), { timeout: 20000 })
+        .toBeTruthy();
+      expect(screen.container.querySelector("[data-ink-color-box]")).toBeTruthy();
+      expect(screen.container.querySelector("[data-ink-description]")).toBeTruthy();
+      expect(screen.container.textContent).toContain("Algorithm 1");
+      expect(screen.container.textContent).toContain("Summary");
+      expect(screen.container.textContent).toContain("Alpha");
+    }
+
+    // 2. Beamer slide with nested block
+    {
+      await using screen = await mountSource(
+        [
+          "\\documentclass[aspectratio=169]{beamer}",
+          "\\begin{document}",
+          "\\begin{frame}{Demo Slide}{Subtitle}",
+          "\\begin{alertblock}{Warning}Check bounds.\\end{alertblock}",
+          "\\end{frame}",
+          "\\end{document}",
+        ].join("\n"),
+      );
+      await expect
+        .poll(() => screen.container.querySelector("[data-ink-slide]"), { timeout: 20000 })
+        .toBeTruthy();
+      expect(screen.container.querySelector('[data-ink-slide-block="alertblock"]')).toBeTruthy();
+      expect(screen.container.textContent).toContain("Demo Slide");
+      expect(screen.container.textContent).toContain("Warning");
+    }
+
+    // 3. Exam document with questions and choices
+    {
+      await using screen = await mountSource(
+        [
+          "\\documentclass[answers]{exam}",
+          "\\begin{document}",
+          "\\begin{questions}",
+          "\\titledquestion{Algebra}[5] Solve $x+1=2$.",
+          "\\begin{choices}",
+          "\\choice $0$",
+          "\\CorrectChoice $1$",
+          "\\end{choices}",
+          "\\end{questions}",
+          "\\end{document}",
+        ].join("\n"),
+      );
+      await expect
+        .poll(() => screen.container.querySelector("[data-ink-exam-list]"), { timeout: 20000 })
+        .toBeTruthy();
+      expect(screen.container.textContent).toContain("Algebra");
+      expect(screen.container.textContent).toContain("(5 points)");
+    }
+  } finally {
+    container.remove();
+  }
+});

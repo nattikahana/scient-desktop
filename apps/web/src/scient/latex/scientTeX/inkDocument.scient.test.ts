@@ -959,3 +959,194 @@ it("keeps unknown inline commands as protected chips while editing surrounding p
   expect(tikzFig.paper.history(false)).toBe(true);
   expect(tikzFig.current().source).toBe(tikzFig.initial);
 });
+
+it("projects and edits Beamer slides, algorithms, color boxes, description lists, exam lists, and layouts natively", async () => {
+  const checkEditAndUndo = (
+    tex: string,
+    find: string,
+    replaceWith: string,
+    assertBlock: (session: ReturnType<typeof createScientexSession>) => void,
+  ) => {
+    const session = createScientexSession(tex);
+    expect(session.eligible).toBe(true);
+    for (let i = 0; i < session.paper.length; i++) {
+      expect(session.paper.block(i).protectedBlock).toBeUndefined();
+    }
+    assertBlock(session);
+    let hit: { block: number; field: number; text: string } | null = null;
+    for (let i = 0; i < session.paper.length && !hit; i++) {
+      const b = session.paper.block(i);
+      for (let f = 0; f < b.fields.length; f++) {
+        if (b.fields[f]!.text.includes(find)) {
+          hit = { block: i, field: f, text: b.fields[f]!.text };
+          break;
+        }
+      }
+    }
+    expect(hit).not.toBeNull();
+    const nextText = hit!.text.replace(find, replaceWith);
+    expect(
+      session.paper.replace(
+        session.paper.revision,
+        { block: hit!.block, field: hit!.field, caret: nextText.length },
+        nextText,
+      ),
+    ).toBe(true);
+    expect(session.source()).toContain(replaceWith);
+    expect(session.paper.history(false)).toBe(true);
+    expect(session.source()).toBe(tex);
+    expect(session.paper.history(true)).toBe(true);
+    expect(session.source()).toContain(replaceWith);
+  };
+
+  // 1. Beamer slides (titlepage, subtitle, block, alertblock, columns, note)
+  checkEditAndUndo(
+    [
+      "\\documentclass[aspectratio=169]{beamer}",
+      "\\title{My Talk}",
+      "\\author{Jane Doe}",
+      "\\begin{document}",
+      "\\begin{frame}",
+      "\\titlepage",
+      "\\end{frame}",
+      "\\begin{frame}{Overview}{Key ideas}",
+      "Intro text with \\alert{important} point.",
+      "\\begin{block}{Main Result}",
+      "Every $x \\in \\mathbb{R}$ satisfies $x^2 \\ge 0$.",
+      "\\end{block}",
+      "\\begin{columns}",
+      "\\begin{column}{0.5\\textwidth}",
+      "Left column text.",
+      "\\end{column}",
+      "\\begin{column}{0.5\\textwidth}",
+      "\\begin{alertblock}{Caution}Watch out!\\end{alertblock}",
+      "\\end{column}",
+      "\\end{columns}",
+      "\\note{Remember to explain slowly.}",
+      "\\end{frame}",
+      "\\end{document}",
+    ].join("\n"),
+    "Main Result",
+    "Core Theorem",
+    (s) => {
+      expect(s.paper.length).toBe(2);
+      expect(s.paper.block(0).slide?.number).toBe(1);
+      expect(s.paper.block(1).slide?.number).toBe(2);
+      expect(s.paper.block(1).slide?.aspect).toBe("16 / 9");
+    },
+  );
+
+  // 2. Algorithms (algpseudocode with line numbers, caption, label, comments, \gets)
+  checkEditAndUndo(
+    [
+      "\\documentclass{article}",
+      "\\usepackage{algorithm,algpseudocode}",
+      "\\begin{document}",
+      "\\begin{algorithm}",
+      "\\caption{Binary Search}\\label{alg:bs}",
+      "\\begin{algorithmic}[1]",
+      "\\Require Sorted array $A$ and target $x$",
+      "\\State $l \\gets 0$, $r \\gets n - 1$ \\Comment{initialize bounds}",
+      "\\While{$l \\le r$}",
+      "\\State $m \\gets \\lfloor (l+r)/2 \\rfloor$",
+      "\\EndWhile",
+      "\\end{algorithmic}",
+      "\\end{algorithm}",
+      "See Algorithm~\\ref{alg:bs}.",
+      "\\end{document}",
+    ].join("\n"),
+    "Binary Search",
+    "Fast Search",
+    (s) => {
+      const alg = s.paper.block(0).algorithm;
+      expect(alg?.heading).toBe("Algorithm 1");
+      expect(alg?.lines.length).toBeGreaterThanOrEqual(4);
+      expect(alg?.lines.some((l) => l.comment !== undefined)).toBe(true);
+    },
+  );
+
+  // 3. Color boxes (tcolorbox with title, colors, drop shadow, \tcblower split)
+  checkEditAndUndo(
+    [
+      "\\documentclass{article}",
+      "\\usepackage[most]{tcolorbox}",
+      "\\begin{document}",
+      "\\begin{tcolorbox}[title={Important Note},colback=blue!5,colframe=blue!60!black,drop shadow]",
+      "Upper text with $a + b = c$.",
+      "\\tcblower",
+      "Lower explanation here.",
+      "\\end{tcolorbox}",
+      "\\end{document}",
+    ].join("\n"),
+    "Lower explanation",
+    "Detailed proof",
+    (s) => {
+      const cb = s.paper.block(0).colorBox;
+      expect(cb?.shadow).toBe(true);
+      expect(cb?.lower?.length).toBe(1);
+    },
+  );
+
+  // 4. Description lists (term & body editing with math and nextline style)
+  checkEditAndUndo(
+    [
+      "\\documentclass{article}",
+      "\\usepackage{enumitem}",
+      "\\begin{document}",
+      "\\begin{description}[style=nextline,leftmargin=2em]",
+      "\\item[Latency] Time from keypress to paint ($t \\le 16\\text{ ms}$).",
+      "\\item[Throughput] Sustained operations per second.",
+      "\\end{description}",
+      "\\end{document}",
+    ].join("\n"),
+    "Latency",
+    "Response Time",
+    (s) => {
+      const desc = s.paper.block(0).description;
+      expect(desc?.style).toBe("nextline");
+      expect(desc?.leftMargin).toBe("2em");
+      expect(desc?.items).toHaveLength(2);
+    },
+  );
+
+  // 5. Exam lists (questions, titledquestion, points, nested parts, choices, oneparcheckboxes)
+  checkEditAndUndo(
+    [
+      "\\documentclass[answers]{exam}",
+      "\\begin{document}",
+      "\\begin{questions}",
+      "\\titledquestion{Limits}[10] Evaluate the following:",
+      "\\begin{parts}",
+      "\\part[5] Compute $\\lim_{x \\to 0} \\frac{\\sin x}{x}$.",
+      "\\part[5] Choose one:",
+      "\\begin{choices}",
+      "\\choice $0$",
+      "\\CorrectChoice $1$",
+      "\\end{choices}",
+      "\\end{parts}",
+      "\\question[8] Select all:",
+      "\\begin{oneparcheckboxes}",
+      "\\choice Continuous",
+      "\\CorrectChoice Differentiable",
+      "\\end{oneparcheckboxes}",
+      "\\end{questions}",
+      "\\end{document}",
+    ].join("\n"),
+    "Differentiable",
+    "Smooth",
+    (s) => {
+      const ex = s.paper.block(0).examList;
+      expect(ex?.answers).toBe(true);
+      expect(ex?.items).toHaveLength(2);
+      expect(ex?.items[0]!.points).toContain("10");
+      expect(ex?.items[0]!.title).toBeDefined();
+    },
+  );
+
+  // 6. Real layout fixture (multicols + description + tcolorbox + minipage rows + framed figure)
+  const layoutsPath = new URL("../fixtures/layouts.tex", import.meta.url);
+  const layoutsSource = await NodeFSP.readFile(layoutsPath, "utf8");
+  checkEditAndUndo(layoutsSource, "Key point", "Key insight", (s) => {
+    expect(s.paper.length).toBeGreaterThanOrEqual(25);
+  });
+});

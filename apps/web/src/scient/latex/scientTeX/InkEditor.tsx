@@ -28,6 +28,7 @@ import {
   mountInk,
   type InkAction,
   type InkCommand,
+  type InkPoint,
   type InkPageMetrics,
   type InkSearchState,
   type InkStyle,
@@ -739,6 +740,45 @@ export function InkEditor({
     if (owner) settings.onRevealSource(owner);
   });
 
+  const handlePointFocus = useStableCallback((point: InkPoint) => {
+    if (!settings.onRevealSource || !settings.resolveSourceOwner) return;
+    const range = session.offsetOfPoint(point);
+    if (!range) return;
+    const source = session.current().source;
+    const owner =
+      settings.resolveSourceOwner(source, range.from, range.to) ??
+      (range.from < source.length
+        ? settings.resolveSourceOwner(source, range.from, range.from + 1)
+        : null);
+    if (owner) settings.onRevealSource(owner);
+  });
+
+  const handleDoubleClickPoint = useStableCallback(
+    (
+      point: InkPoint,
+      endCaret: number,
+      modifiers: { readonly altKey: boolean; readonly ctrlKey: boolean; readonly metaKey: boolean },
+    ) => {
+      const range = session.offsetOfPoint(point, endCaret);
+      if (!range) return;
+      if (settings.onRevealSource && settings.resolveSourceOwner) {
+        const source = session.current().source;
+        const owner =
+          settings.resolveSourceOwner(source, range.from, range.to) ??
+          (range.from < source.length
+            ? settings.resolveSourceOwner(source, range.from, range.from + 1)
+            : null);
+        if (owner) {
+          settings.onRevealSource({ ...owner, precise: true });
+          return;
+        }
+      }
+      if (modifiers.altKey) {
+        reveal(range.from);
+      }
+    },
+  );
+
   // Compute exact Visual paper presentation geometry and styles (cached by preamble slice).
   const setupSource = settings.sourceSnapshot.setupSource;
   const { layout, documentLanguage, documentLinks, colors, fontEngine, headingStyles } =
@@ -919,6 +959,8 @@ export function InkEditor({
       onPageChange: handlePageChange,
       onLayoutChange: handleLayoutChange,
       onBlockFocus: handleBlockFocus,
+      onPointFocus: handlePointFocus,
+      onDoubleClickPoint: handleDoubleClickPoint,
       onInspectBlock: handleInspectBlock,
       labels,
       figures: setTargets,
@@ -985,6 +1027,8 @@ export function InkEditor({
     handlePageChange,
     handleLayoutChange,
     handleBlockFocus,
+    handlePointFocus,
+    handleDoubleClickPoint,
     handleInspectBlock,
     syncZoomFrame,
     livePage,
@@ -1472,6 +1516,9 @@ export function InkEditor({
     if (id === "latex.outline") {
       setNavigationOpen((open) => !open);
       return true;
+    }
+    if (id === "latex.selectionScopeExpand") {
+      return binding.current?.selectAll() ?? false;
     }
     if (readOnly) return false;
     if (id === "latex.bold") return runAction("bold");

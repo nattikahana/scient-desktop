@@ -1255,3 +1255,91 @@ it("supports % Guide: placeholders, figure width, listing styles, deleteBlock, a
   expect(info?.source).toContain("raw payload");
   expect(protTex.slice(info!.from, info!.to)).toBe(info!.source);
 });
+
+it("supports cross-block rich selection, rich clipboard copy/paste, multi-field replacement, and exact offsetOfPoint", () => {
+  const initial = [
+    "\\documentclass{article}",
+    "\\begin{document}",
+    "\\section{Overview}",
+    "",
+    "Alpha \\textbf{bold} and $x^2$ omega.",
+    "",
+    "Tail paragraph.",
+    "\\end{document}",
+  ].join("\n");
+  const s = createScientexSession(initial);
+  const lastField = s.paper.block(1).fields.length - 1;
+  const lastLen = s.paper.block(1).fields[lastField]!.text.length;
+
+  // 1. Cross-block rich selection & clipboard payload (plain, html, lossless markup)
+  const payload = s.paper.clipboard!(
+    s.paper.revision,
+    { block: 0, field: 0, caret: 0 },
+    { block: 1, field: lastField, caret: lastLen },
+  );
+  expect(payload).not.toBeNull();
+  expect(payload!.plain).toContain("Overview");
+  expect(payload!.plain).toContain("Alpha bold and x2 omega.");
+  expect(payload!.html).toContain("<h1>Overview</h1>");
+  expect(payload!.html).toContain("<strong>bold</strong>");
+  expect(payload!.markup).toBe("\\section{Overview}\n\nAlpha \\textbf{bold} and $x^2$ omega.");
+
+  // 2. Multi-block rich paste into Tail paragraph & undo round-trip
+  expect(
+    s.paper.paste!(
+      s.paper.revision,
+      { block: 2, field: 0, caret: 0 },
+      { block: 2, field: 0, caret: "Tail paragraph.".length },
+      payload!,
+    ),
+  ).toBe(true);
+  expect(s.paper.length).toBe(4);
+  expect(s.source().match(/\\section\{Overview\}/gu)).toHaveLength(2);
+  expect(s.paper.history(false)).toBe(true);
+  expect(s.source()).toBe(initial);
+
+  // 3. Inline rich clipboard copy & paste of formatted span (\textbf{bold})
+  const boldIdx = s.paper.block(1).fields.findIndex((f) => f.text === "bold");
+  expect(boldIdx).toBeGreaterThan(0);
+  const inlinePayload = s.paper.clipboard!(
+    s.paper.revision,
+    { block: 1, field: boldIdx, caret: 0 },
+    { block: 1, field: boldIdx, caret: 4 },
+  );
+  expect(inlinePayload?.markup).toBe("bold");
+  const fullBoldPayload = s.paper.clipboard!(
+    s.paper.revision,
+    { block: 1, field: 0, caret: 0 },
+    { block: 1, field: boldIdx, caret: 4 },
+  );
+  expect(fullBoldPayload?.markup).toBe("Alpha \\textbf{bold}");
+  expect(
+    s.paper.paste!(
+      s.paper.revision,
+      { block: 2, field: 0, caret: 5 },
+      { block: 2, field: 0, caret: 5 },
+      fullBoldPayload!,
+    ),
+  ).toBe(true);
+  expect(s.source()).toContain("Tail Alpha \\textbf{bold}paragraph.");
+  expect(s.paper.history(false)).toBe(true);
+  expect(s.source()).toBe(initial);
+
+  // 4. Multi-field replacement across \textbf{bold} expands style wrapper cleanly
+  expect(
+    s.paper.replaceSelection!(
+      s.paper.revision,
+      { block: 1, field: 0, caret: 0 },
+      { block: 1, field: boldIdx, caret: 4 },
+      "Replaced",
+    ),
+  ).toBe(true);
+  expect(s.source()).toContain("Replaced and $x^2$ omega.");
+  expect(s.paper.history(false)).toBe(true);
+  expect(s.source()).toBe(initial);
+
+  // 5. Exact point offset for double-click Visual -> Source reveal
+  const wordRange = s.offsetOfPoint({ block: 1, field: boldIdx, caret: 0 }, 4);
+  expect(wordRange).not.toBeNull();
+  expect(initial.slice(wordRange!.from, wordRange!.to)).toBe("bold");
+});

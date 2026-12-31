@@ -100,6 +100,12 @@ export interface InkControls {
   readonly onPageChange?: (page: number, pageCount: number) => void;
   readonly onLayoutChange?: (totalHeight: number) => void;
   readonly onBlockFocus?: (blockIndex: number) => void;
+  readonly onPointFocus?: (point: InkPoint) => void;
+  readonly onDoubleClickPoint?: (
+    point: InkPoint,
+    endCaret: number,
+    modifiers: { readonly altKey: boolean; readonly ctrlKey: boolean; readonly metaKey: boolean },
+  ) => void;
   readonly onInspectBlock?: (blockIndex: number) => void;
   readonly writing: string;
   readonly formula: string;
@@ -435,9 +441,14 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
 
   function bounds(i: number) {
     if (!selection || i < selection.from.block || i > selection.to.block) return null;
-    const from = i === selection.from.block ? selection.from.caret : 0;
+    const fields = paper.block(i).fields;
+    if (!fields.length) return null;
+    const startField = i === selection.from.block ? fields[selection.from.field] : fields[0];
+    const endField = i === selection.to.block ? fields[selection.to.field] : fields.at(-1);
+    if (!startField || !endField) return null;
+    const from = startField.from + (i === selection.from.block ? selection.from.caret : 0);
     const to =
-      i === selection.to.block ? selection.to.caret : paper.block(i).fields[0]!.text.length;
+      endField.from + (i === selection.to.block ? selection.to.caret : endField.text.length);
     return { from, to };
   }
   let detached = false;
@@ -494,8 +505,8 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     const range = bounds(i);
     if (active && (range || active.block === i) && document.activeElement === input) {
       const field = paper.block(i).fields[range ? 0 : active.field]!;
-      const a = field.from + (range?.from ?? input.selectionStart),
-        b = field.from + (range?.to ?? input.selectionEnd);
+      const a = range ? range.from : field.from + input.selectionStart,
+        b = range ? range.to : field.from + input.selectionEnd;
       ctx.fillStyle = "#bfdcff";
       if (a !== b) {
         for (const g of plan.glyphs)
@@ -547,25 +558,41 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     const base = layer.getBoundingClientRect();
     const scale = currentScale();
     for (const [i, row] of painted) {
-      if (row.plan) continue;
-      const part = bounds(i);
-      const text = part && row.element.querySelector('[data-ink-field="0"]')?.firstChild;
-      if (!text || !part || part.from === part.to) continue;
-      const range = document.createRange();
-      range.setStart(text, part.from);
-      range.setEnd(text, part.to);
-      for (const rect of range.getClientRects()) {
-        const mark = document.createElement("div");
-        mark.dataset.inkSelection = "";
-        Object.assign(mark.style, {
-          position: "absolute",
-          left: (rect.left - base.left) / scale + "px",
-          top: (rect.top - base.top) / scale + "px",
-          width: rect.width / scale + "px",
-          height: rect.height / scale + "px",
-          background: "#2878ee44",
-        });
-        marks.append(mark);
+      if (row.plan || i < selection.from.block || i > selection.to.block) continue;
+      const fields = paper.block(i).fields;
+      if (!fields.length) continue;
+      const sf = i === selection.from.block ? selection.from.field : 0;
+      const ef = i === selection.to.block ? selection.to.field : fields.length - 1;
+      for (let f = sf; f <= ef && f < fields.length; f++) {
+        const el = row.element.querySelector(`[data-ink-field="${f}"]`);
+        const text = el?.firstChild;
+        if (!text || text.nodeType !== Node.TEXT_NODE) continue;
+        const len = text.textContent?.length ?? 0;
+        const startOffset = Math.min(
+          len,
+          i === selection.from.block && f === sf ? selection.from.caret : 0,
+        );
+        const endOffset = Math.min(
+          len,
+          i === selection.to.block && f === ef ? selection.to.caret : len,
+        );
+        if (startOffset >= endOffset) continue;
+        const range = document.createRange();
+        range.setStart(text, startOffset);
+        range.setEnd(text, endOffset);
+        for (const rect of range.getClientRects()) {
+          const mark = document.createElement("div");
+          mark.dataset.inkSelection = "";
+          Object.assign(mark.style, {
+            position: "absolute",
+            left: (rect.left - base.left) / scale + "px",
+            top: (rect.top - base.top) / scale + "px",
+            width: rect.width / scale + "px",
+            height: rect.height / scale + "px",
+            background: "#2878ee44",
+          });
+          marks.append(mark);
+        }
       }
     }
   }
@@ -691,6 +718,7 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     if (hadSelection) painted.forEach((_, i) => repaint(i));
     if (previous && previous.block !== p.block) repaint(previous.block);
     if (previous?.block !== p.block) controls.onBlockFocus?.(p.block);
+    controls.onPointFocus?.(p);
     repaint(p.block);
   }
   function hit(i: number, s?: Stop, extend = false) {
@@ -989,7 +1017,10 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       emitState();
       return true;
     }
-    const backward = start.block > end.block;
+    const backward =
+      start.block > end.block ||
+      (start.block === end.block &&
+        (start.field > end.field || (start.field === end.field && start.caret > end.caret)));
     const [from, to] = backward ? [end, start] : [start, end];
     const text = paper.selection(version, from!, to!);
     if (text === null) return false;
@@ -1040,6 +1071,79 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
   layer.onpointerup = layer.onpointercancel = () => {
     drag = undefined;
   };
+  function wordBoundsAt(text: string, caret: number): { start: number; end: number } {
+    if (!text.length) return { start: 0, end: 0 };
+    const idx = Math.max(0, Math.min(text.length - 1, caret));
+    const seg = new Intl.Segmenter(undefined, { granularity: "word" });
+    for (const part of seg.segment(text)) {
+      const from = part.index;
+      const to = from + part.segment.length;
+      if (idx >= from && idx < to) return { start: from, end: to };
+    }
+    return { start: caret, end: caret };
+  }
+  layer.ondblclick = (e) => {
+    if (composing || refused || e.target instanceof HTMLButtonElement) return;
+    const directEl =
+      e.target instanceof Element ? e.target.closest<HTMLElement>("[data-block]") : null;
+    const directIndex = directEl ? Number(directEl.dataset.block) : -1;
+    const rect = layer.getBoundingClientRect();
+    const scale = currentScale(rect);
+    let hitPoint: InkPoint | null = null;
+    const probe = (i: number, row: { plan: Paragraph | null; element: HTMLElement }) => {
+      if (!row.plan) {
+        const target = nativeHit(row.element, e.clientX, e.clientY);
+        if (target) {
+          hitPoint = {
+            block: i,
+            field: target.field,
+            caret: Math.min(target.caret, paper.block(i).fields[target.field]!.text.length),
+          };
+        }
+        return true;
+      }
+      const elRect = row.element.getBoundingClientRect();
+      const s = closestStop(
+        row.plan,
+        (e.clientX - elRect.left) / scale,
+        (e.clientY - elRect.top) / scale,
+      );
+      if (s) {
+        const fields = paper.block(i).fields;
+        const k = fields.findIndex((f) => s.offset >= f.from && s.offset <= f.from + f.text.length);
+        if (k >= 0) hitPoint = { block: i, field: k, caret: s.offset - fields[k]!.from };
+      }
+      return true;
+    };
+    const directRow = directIndex >= 0 ? painted.get(directIndex) : undefined;
+    if (directRow && directRow.element === directEl) {
+      probe(directIndex, directRow);
+    } else {
+      const y = (e.clientY - rect.top) / scale;
+      for (const [i, row] of painted) {
+        if (y >= tops[i]! && y < tops[i]! + heights[i]!) {
+          probe(i, row);
+          break;
+        }
+      }
+    }
+    if (!hitPoint) return;
+    const p: InkPoint = hitPoint;
+    const field = paper.block(p.block).fields[p.field];
+    if (!field) return;
+    e.preventDefault();
+    const wb = wordBoundsAt(field.text, p.caret);
+    choose({ block: p.block, field: p.field, caret: wb.start }, false);
+    input.setSelectionRange(wb.start, wb.end, "forward");
+    position(false);
+    repaint(p.block);
+    emitState();
+    controls.onDoubleClickPoint?.({ block: p.block, field: p.field, caret: wb.start }, wb.end, {
+      altKey: e.altKey,
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey,
+    });
+  };
   function move(direction: number) {
     let i = active?.block ?? 0;
     let k = active ? active.field + direction : 0;
@@ -1072,6 +1176,25 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
     if (selection) painted.forEach((_, i) => repaint(i));
     else if (active) repaint(active.block);
   };
+  function selectAllDocument() {
+    if (!paper.length || !paper.selection) return false;
+    let firstBlock = -1;
+    let lastBlock = -1;
+    for (let idx = 0; idx < paper.length; idx++) {
+      if (paper.block(idx).fields.length > 0) {
+        if (firstBlock < 0) firstBlock = idx;
+        lastBlock = idx;
+      }
+    }
+    if (firstBlock < 0 || lastBlock < 0) return false;
+    const lastFields = paper.block(lastBlock).fields;
+    const lastField = lastFields.length - 1;
+    const lastLen = lastFields[lastField]!.text.length;
+    return select(
+      { block: firstBlock, field: 0, caret: 0 },
+      { block: lastBlock, field: lastField, caret: lastLen },
+    );
+  }
   input.onkeydown = (e) => {
     if (composing || e.isComposing || !active) return;
     if (refused) {
@@ -1086,17 +1209,9 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       return;
     }
     const key = e.key.toLowerCase();
-    if ((e.ctrlKey || e.metaKey) && key === "a" && paper.length > 1 && paper.selection) {
-      const last = paper.length - 1;
-      if (
-        select(
-          { block: 0, field: 0, caret: 0 },
-          { block: last, field: 0, caret: paper.block(last).fields[0]?.text.length ?? 0 },
-        )
-      ) {
-        e.preventDefault();
-        return;
-      }
+    if ((e.ctrlKey || e.metaKey) && key === "a" && selectAllDocument()) {
+      e.preventDefault();
+      return;
     }
     if (e.shiftKey && key.startsWith("arrow") && paper.selection) {
       const dir = key === "arrowup" || key === "arrowleft" ? -1 : 1;
@@ -1284,6 +1399,75 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       e.preventDefault();
       paper.history(e.inputType === "historyRedo");
     }
+  };
+  function currentClipboardRange(): { from: InkPoint; to: InkPoint } | null {
+    if (selection) return { from: selection.from, to: selection.to };
+    if (!active) return null;
+    const from = Math.min(input.selectionStart, input.selectionEnd);
+    const to = Math.max(input.selectionStart, input.selectionEnd);
+    return {
+      from: { block: active.block, field: active.field, caret: from },
+      to: { block: active.block, field: active.field, caret: to },
+    };
+  }
+  input.oncopy = (e) => {
+    if (!paper.clipboard || !e.clipboardData) return;
+    const range = currentClipboardRange();
+    if (!range) return;
+    if (
+      range.from.block === range.to.block &&
+      range.from.field === range.to.field &&
+      range.from.caret === range.to.caret
+    )
+      return;
+    const payload = paper.clipboard(version, range.from, range.to);
+    if (!payload) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", payload.plain);
+    if (payload.html) e.clipboardData.setData("text/html", payload.html);
+    if (payload.markup !== undefined)
+      e.clipboardData.setData("application/x-scientex", payload.markup);
+  };
+  input.oncut = (e) => {
+    if (!paper.clipboard || !e.clipboardData) return;
+    const range = currentClipboardRange();
+    if (!range) return;
+    if (
+      range.from.block === range.to.block &&
+      range.from.field === range.to.field &&
+      range.from.caret === range.to.caret
+    )
+      return;
+    const payload = paper.clipboard(version, range.from, range.to);
+    if (!payload) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", payload.plain);
+    if (payload.html) e.clipboardData.setData("text/html", payload.html);
+    if (payload.markup !== undefined)
+      e.clipboardData.setData("application/x-scientex", payload.markup);
+    if (isReadOnly || composing || refused) return;
+    if (selection) {
+      paper.replaceSelection?.(version, range.from, range.to, "");
+    } else if (active) {
+      const orig = paper.block(active.block).fields[active.field]!.text;
+      const nextText = orig.slice(0, range.from.caret) + orig.slice(range.to.caret);
+      paper.replace(version, { ...active, caret: range.from.caret }, nextText);
+    }
+  };
+  input.onpaste = (e) => {
+    if (isReadOnly || composing || refused || !paper.paste || !e.clipboardData) return;
+    const markup = e.clipboardData.getData("application/x-scientex");
+    if (!markup) return;
+    const range = currentClipboardRange();
+    if (!range) return;
+    const plain = e.clipboardData.getData("text/plain");
+    const html = e.clipboardData.getData("text/html");
+    e.preventDefault();
+    paper.paste(version, range.from, range.to, {
+      plain,
+      markup,
+      ...(html ? { html } : {}),
+    });
   };
   input.oninput = commit;
   input.addEventListener("compositionstart", () => {
@@ -1679,6 +1863,9 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       searchMarks.replaceChildren();
       painted.forEach((_, i) => repaint(i));
     },
+    selectAll() {
+      return !detached && selectAllDocument();
+    },
     syncLayout(nextMetrics?: InkPageMetrics) {
       relayout(nextMetrics);
     },
@@ -1687,9 +1874,11 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
       detached = true;
       if (composing) controls.hold(input.value);
       layer.onpointerdown = null;
+      layer.ondblclick = null;
       layer.onpointermove = layer.onpointercancel = layer.onpointerup = null;
       input.oninput = null;
       input.onbeforeinput = null;
+      input.oncopy = input.oncut = input.onpaste = null;
       input.onkeydown = null;
       input.onfocus = null;
       input.onblur = null;

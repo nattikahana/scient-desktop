@@ -1303,3 +1303,137 @@ it("renders % Guide: placeholders, opens and applies the in-place Protected Sour
     container.remove();
   }
 });
+
+it("supports cross-block Ctrl+A rich clipboard copy/paste and Visual-to-Source double-click reveal", async () => {
+  const container = document.createElement("div");
+  container.style.cssText = "height:600px;width:880px";
+  document.body.append(container);
+  try {
+    const tex = [
+      "\\documentclass{article}",
+      "\\begin{document}",
+      "\\section{Title}",
+      "",
+      "Alpha \\textbf{target} omega.",
+      "\\end{document}",
+    ].join("\n");
+    let editVersion = 0;
+    const assemble = (contents: string) => {
+      const files = new Map([
+        [
+          "doc.tex",
+          {
+            contents,
+            revision: "r",
+            owner: { documentId: "doc.tex", editVersion },
+            truncated: false,
+          },
+        ],
+      ]);
+      const { document: doc, context } = assembleLatexProject("doc.tex", files, {
+        absent: { has: (p) => !files.has(p) },
+      });
+      return {
+        document: doc,
+        files,
+        editorSnapshot: createLatexEditorSourceSnapshot(doc.source, contents, context.setupSource),
+      };
+    };
+    let live = assemble(tex);
+    const revealedOwners: Array<{ from: number; to: number; precise?: boolean }> = [];
+    const openedOffsets: number[] = [];
+    await using screen = await render(
+      <div style={{ height: 560 }}>
+        <LatexVisualEditor
+          draftKey={randomUUID()}
+          fileRevision="r"
+          disabled={false}
+          source={live.document.source}
+          sourceSnapshot={live.editorSnapshot}
+          readLiveProject={() => live}
+          onEditingChange={() => {}}
+          onOpenSource={() => {}}
+          onOpenSourceAt={(offset) => openedOffsets.push(offset)}
+          resolveSourceOwner={(source, from, to) => ({
+            path: "doc.tex",
+            rootRelativePath: "doc.tex",
+            from,
+            to,
+            source: source.slice(from, to),
+            baselineSource: source,
+          })}
+          onRevealSource={(owner) =>
+            revealedOwners.push({
+              from: owner.from,
+              to: owner.to,
+              ...(owner.precise ? { precise: true } : {}),
+            })
+          }
+          onEdit={(request) => {
+            const plan = planVisualProjectEdit(
+              live.document,
+              request.edit,
+              live.files,
+              "doc.tex",
+              request.expectedTarget,
+            );
+            if (plan.error) return { accepted: false, reason: plan.error };
+            const patches = plan.edits.get("doc.tex")?.patches ?? [];
+            const nextSource = applyDocumentSourcePatches(live.document.source, patches);
+            editVersion++;
+            live = assemble(nextSource);
+            return {
+              accepted: true,
+              snapshot: live.editorSnapshot,
+              inverseEdit: {
+                source: nextSource,
+                patches: invertLatexSourcePatches(request.snapshot.source, patches),
+              },
+            };
+          }}
+        />
+      </div>,
+      { container, router: false },
+    );
+    const root = screen.container;
+    await expect
+      .poll(() => root.querySelector<HTMLElement>('[data-block="1"] [data-ink-field="1"]'), {
+        timeout: 20000,
+      })
+      .toBeTruthy();
+
+    // 1. Double-clicking "target" selects the word and triggers precise Visual -> Source reveal
+    const targetEl = root.querySelector<HTMLElement>('[data-block="1"] [data-ink-field="1"]')!;
+    const rect = targetEl.getBoundingClientRect();
+    targetEl.dispatchEvent(
+      new MouseEvent("dblclick", {
+        bubbles: true,
+        cancelable: true,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2,
+      }),
+    );
+    await expect
+      .poll(() => revealedOwners.some((o) => o.precise && tex.slice(o.from, o.to) === "target"), {
+        timeout: 5000,
+      })
+      .toBe(true);
+
+    // 2. Ctrl+A across heading + formatted paragraph copies rich clipboard payload
+    const input = root.querySelector<HTMLTextAreaElement>("textarea[aria-label]")!;
+    input.focus();
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+    const dt = new DataTransfer();
+    input.dispatchEvent(
+      new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData: dt }),
+    );
+    expect(dt.getData("text/plain")).toContain("Title");
+    expect(dt.getData("text/plain")).toContain("Alpha target omega.");
+    expect(dt.getData("text/html")).toContain("<strong>target</strong>");
+    expect(dt.getData("application/x-scientex")).toContain("\\textbf{target}");
+  } finally {
+    container.remove();
+  }
+});

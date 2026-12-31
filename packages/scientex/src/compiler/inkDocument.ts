@@ -16,6 +16,7 @@ import type {
   InkAlgorithmLine,
   InkBlock,
   InkCell,
+  InkClipboardPayload,
   InkColorBox,
   InkCommand,
   InkDescriptionItem,
@@ -3578,77 +3579,517 @@ export function createInkSession(
     return false;
   }
 
-  // Only contiguous literal paragraphs have a lossless plain-text selection.
-  // Comments, structure, synthetic spans and include boundaries stop the range.
+  function isBalancedLatexSlice(slice: string): boolean {
+    let depth = 0;
+    let inMath = false;
+    for (let i = 0; i < slice.length; i++) {
+      const ch = slice[i]!;
+      if (ch === "\\" && i + 1 < slice.length) {
+        i++;
+        continue;
+      }
+      if (ch === "$") inMath = !inMath;
+      else if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth < 0) return false;
+      }
+    }
+    return depth === 0 && !inMath;
+  }
+
+  function escapeHtml(text: string): string {
+    return text
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+  }
+
+  function pointByteOffset(entry: Entry, fieldIdx: number, caret: number): number | null {
+    if (!entry.view.fields.length) return caret === 0 ? 0 : entry.source.length;
+    const field = entry.view.fields[fieldIdx];
+    const base = entry.ranges[fieldIdx];
+    if (!field || base === undefined) return null;
+    if (caret < 0 || caret > field.text.length) return null;
+    return base + caret;
+  }
+
+  function expandStyleBoundaries(
+    src: string,
+    from: number,
+    to: number,
+  ): { from: number; to: number } {
+    let a = from;
+    let z = to;
+    for (let step = 0; step < 6; step++) {
+      if (isBalancedLatexSlice(src.slice(a, z))) break;
+      const before = src.slice(0, a);
+      const wrapOpen =
+        /\\(?:textbf|textit|emph|underline|texttt|sout|textsf|textrm|textup|textsc)\s*\{$/u.exec(
+          before,
+        );
+      if (wrapOpen) {
+        a -= wrapOpen[0].length;
+        continue;
+      }
+      if (src[z] === "}") {
+        z++;
+        continue;
+      }
+      if (src[a - 1] === "$") {
+        a--;
+        continue;
+      }
+      if (src[z] === "$") {
+        z++;
+        continue;
+      }
+      break;
+    }
+    return { from: a, to: z };
+  }
+
+  function checkProjectOwnership(fromBlock: number, toBlock: number): boolean {
+    if (!owner.read || fromBlock === toBlock) return true;
+    const project = owner.read();
+    return Boolean(
+      project &&
+      project.editorSnapshot === snapshot &&
+      project.map({
+        snapshotId: snapshot.id,
+        assembled: {
+          from: start(fromBlock),
+          to: start(toBlock) + blocks[toBlock]!.source.length,
+        },
+      }),
+    );
+  }
+
+  function validPoint(p: InkPoint): boolean {
+    if (!Number.isInteger(p.block) || !Number.isInteger(p.field) || !Number.isInteger(p.caret))
+      return false;
+    const b = blocks[p.block];
+    if (!b || p.caret < 0) return false;
+    if (!b.view.fields.length) return p.field === 0 && p.caret === 0;
+    const f = b.view.fields[p.field];
+    return Boolean(f && p.caret <= f.text.length);
+  }
+
+  function isPlainRange(from: InkPoint, to: InkPoint): boolean {
+    if (from.field !== 0 || to.field !== 0) return false;
+    for (let i = from.block; i <= to.block; i++) {
+      const b = blocks[i]!;
+      if (!plain(b) || (i < to.block && !/^(?:\r?\n){2}$/u.test(b.gap))) return false;
+    }
+    return true;
+  }
+
+  function blockPlainSlice(
+    entry: Entry,
+    startField: number,
+    startCaret: number,
+    endField: number,
+    endCaret: number,
+  ): string {
+    const fs = entry.view.fields;
+    if (!fs.length) return entry.view.title?.join(" ") ?? "";
+    const parts: string[] = [];
+    for (let f = startField; f <= endField && f < fs.length; f++) {
+      const text = fs[f]!.text;
+      const a = f === startField ? startCaret : 0;
+      const z = f === endField ? endCaret : text.length;
+      parts.push(text.slice(a, z));
+    }
+    return parts.join("");
+  }
+
+  function blockHtmlSlice(
+    entry: Entry,
+    startField: number,
+    startCaret: number,
+    endField: number,
+    endCaret: number,
+  ): string {
+    const fs = entry.view.fields;
+    if (!fs.length) {
+      const title = entry.view.title?.join("<br>");
+      return title ? `<h1>${title}</h1>` : "";
+    }
+    const pieces: string[] = [];
+    for (let f = startField; f <= endField && f < fs.length; f++) {
+      const field = fs[f]!;
+      const raw = field.text.slice(
+        f === startField ? startCaret : 0,
+        f === endField ? endCaret : field.text.length,
+      );
+      let chunk = escapeHtml(raw);
+      if (field.styles?.length) {
+        for (const s of field.styles) {
+          const tag =
+            s === "bold"
+              ? "strong"
+              : s === "italic"
+                ? "em"
+                : s === "underline"
+                  ? "u"
+                  : s === "code"
+                    ? "code"
+                    : "s";
+          chunk = `<${tag}>${chunk}</${tag}>`;
+        }
+      }
+      pieces.push(chunk);
+    }
+    const inner = pieces.join("");
+    if (entry.view.heading) {
+      const tag = `h${Math.min(6, Math.max(1, entry.view.heading.level))}`;
+      return `<${tag}>${inner}</${tag}>`;
+    }
+    return `<p>${inner}</p>`;
+  }
+
   function selection(version: number, from: InkPoint, to: InkPoint) {
+    if (stale || version !== revision || !validPoint(from) || !validPoint(to)) return null;
     if (
-      stale ||
-      version !== revision ||
       from.block > to.block ||
-      from.field !== 0 ||
-      to.field !== 0
+      (from.block === to.block &&
+        (from.field > to.field || (from.field === to.field && from.caret > to.caret)))
     )
       return null;
-    for (const p of [from, to]) {
-      if (
-        !Number.isInteger(p.block) ||
-        !Number.isInteger(p.caret) ||
-        p.caret < 0 ||
-        !blocks[p.block] ||
-        p.caret > blocks[p.block]!.source.length
-      )
-        return null;
+    if (!checkProjectOwnership(from.block, to.block)) return null;
+    for (let i = from.block; i < to.block; i++) {
+      if (!/^\s*$/u.test(blocks[i]!.gap)) return null;
     }
-    if (from.block === to.block && from.caret > to.caret) return null;
+    if (isPlainRange(from, to)) {
+      const parts: string[] = [];
+      for (let i = from.block; i <= to.block; i++) {
+        const b = blocks[i]!;
+        parts.push(
+          b.source.slice(i === from.block ? from.caret : 0, i === to.block ? to.caret : undefined),
+        );
+      }
+      return parts.join("\n\n");
+    }
     const parts: string[] = [];
     for (let i = from.block; i <= to.block; i++) {
       const b = blocks[i]!;
-      if (!plain(b) || (i < to.block && !/^(?:\r?\n){2}$/u.test(b.gap))) return null;
-      parts.push(
-        b.source.slice(i === from.block ? from.caret : 0, i === to.block ? to.caret : undefined),
-      );
-    }
-    if (owner.read && from.block !== to.block) {
-      const project = owner.read();
-      if (
-        !project ||
-        project.editorSnapshot !== snapshot ||
-        !project.map({
-          snapshotId: snapshot.id,
-          assembled: {
-            from: start(from.block),
-            to: start(to.block) + blocks[to.block]!.source.length,
-          },
-        })
-      )
-        return null;
+      const lastField = Math.max(0, b.view.fields.length - 1);
+      const lastLen = b.view.fields[lastField]?.text.length ?? 0;
+      const sf = i === from.block ? from.field : 0;
+      const sc = i === from.block ? from.caret : 0;
+      const ef = i === to.block ? to.field : lastField;
+      const ec = i === to.block ? to.caret : lastLen;
+      parts.push(blockPlainSlice(b, sf, sc, ef, ec));
     }
     return parts.join("\n\n");
   }
+
+  function clipboard(version: number, from: InkPoint, to: InkPoint): InkClipboardPayload | null {
+    const plainText = selection(version, from, to);
+    if (plainText === null) return null;
+    const htmlParts: string[] = [];
+    for (let i = from.block; i <= to.block; i++) {
+      const b = blocks[i]!;
+      const lastField = Math.max(0, b.view.fields.length - 1);
+      const lastLen = b.view.fields[lastField]?.text.length ?? 0;
+      const sf = i === from.block ? from.field : 0;
+      const sc = i === from.block ? from.caret : 0;
+      const ef = i === to.block ? to.field : lastField;
+      const ec = i === to.block ? to.caret : lastLen;
+      const part = blockHtmlSlice(b, sf, sc, ef, ec);
+      if (part) htmlParts.push(part);
+    }
+    const html = htmlParts.join("");
+    let markup: string | undefined;
+    if (from.block === to.block) {
+      const b = blocks[from.block]!;
+      const a = pointByteOffset(b, from.field, from.caret);
+      const z = pointByteOffset(b, to.field, to.caret);
+      if (a !== null && z !== null && a <= z) {
+        const expanded = expandStyleBoundaries(b.source, a, z);
+        const candidate = b.source.slice(expanded.from, expanded.to);
+        if (isBalancedLatexSlice(candidate)) markup = candidate;
+      }
+    } else {
+      const left = blocks[from.block]!;
+      const right = blocks[to.block]!;
+      const startAtHead = from.field === 0 && from.caret === 0;
+      const lastRightField = Math.max(0, right.view.fields.length - 1);
+      const lastRightLen = right.view.fields[lastRightField]?.text.length ?? 0;
+      const endAtTail =
+        !right.view.fields.length || (to.field === lastRightField && to.caret === lastRightLen);
+      const chunks: string[] = [];
+      let validMarkup = true;
+      if (startAtHead) {
+        chunks.push(left.source);
+      } else {
+        const a = pointByteOffset(left, from.field, from.caret);
+        if (a !== null) {
+          const expanded = expandStyleBoundaries(left.source, a, left.source.length);
+          const slice = left.source.slice(expanded.from);
+          if (isBalancedLatexSlice(slice)) chunks.push(slice);
+          else validMarkup = false;
+        } else validMarkup = false;
+      }
+      for (let i = from.block + 1; i < to.block; i++) chunks.push(blocks[i]!.source);
+      if (endAtTail) {
+        chunks.push(right.source);
+      } else {
+        const z = pointByteOffset(right, to.field, to.caret);
+        if (z !== null) {
+          const expanded = expandStyleBoundaries(right.source, 0, z);
+          const slice = right.source.slice(0, expanded.to);
+          if (isBalancedLatexSlice(slice)) chunks.push(slice);
+          else validMarkup = false;
+        } else validMarkup = false;
+      }
+      if (validMarkup && chunks.length) markup = chunks.join(eol + eol);
+    }
+    return {
+      plain: plainText,
+      ...(markup !== undefined ? { markup } : {}),
+      ...(html ? { html } : {}),
+    };
+  }
+
   function replaceSelection(version: number, from: InkPoint, to: InkPoint, text: string) {
     if (text.length > 1000000 || selection(version, from, to) === null) return false;
     const lines = text.split(/\r\n|\r|\n/u);
     if (lines.length > 4096 || lines.some((line) => unsafe.test(line))) return false;
     const left = blocks[from.block]!,
       right = blocks[to.block]!;
-    const prefix = left.source.slice(0, from.caret),
-      suffix = right.source.slice(to.caret);
-    // A clipboard paragraph separator is one break. Keep extra blank lines.
-    const values = text.replace(/\r\n?/gu, "\n").split(/\n\n?/u);
-    values[0] = prefix + values[0]!;
-    const last = values.length - 1,
-      caret = values[last]!.length;
-    values[last] += suffix;
-    const items: Entry[] = [];
-    for (const [i, value] of values.entries()) {
-      const item = compile(left, value, true, i === last ? right.gap : eol + eol);
-      if (!item?.view.tree) return false;
-      items.push(item);
+    if (isPlainRange(from, to)) {
+      const prefix = left.source.slice(0, from.caret),
+        suffix = right.source.slice(to.caret);
+      // A clipboard paragraph separator is one break. Keep extra blank lines.
+      const values = text.replace(/\r\n?/gu, "\n").split(/\n\n?/u);
+      values[0] = prefix + values[0]!;
+      const last = values.length - 1,
+        caret = values[last]!.length;
+      values[last] += suffix;
+      const items: Entry[] = [];
+      for (const [i, value] of values.entries()) {
+        const item = compile(left, value, true, i === last ? right.gap : eol + eol);
+        if (!item?.view.tree) return false;
+        items.push(item);
+      }
+      return commit({
+        at: from.block,
+        before: { point: { ...from }, items: blocks.slice(from.block, to.block + 1) },
+        after: { items, point: { block: from.block + last, field: 0, caret } },
+      });
     }
+    // Rich single-block multi-field replacement (e.g. across bold/italic/math in one paragraph)
+    if (from.block === to.block) {
+      const a = pointByteOffset(left, from.field, from.caret);
+      const z = pointByteOffset(left, to.field, to.caret);
+      if (a === null || z === null || a > z) return false;
+      const expanded = expandStyleBoundaries(left.source, a, z);
+      const value = left.source.slice(0, expanded.from) + text + left.source.slice(expanded.to);
+      if (!isBalancedLatexSlice(value)) return false;
+      const next = compile(left, value, false, left.gap, true);
+      if (!next) return false;
+      const targetOffset = expanded.from + text.length;
+      let targetField = 0;
+      let targetCaret = 0;
+      for (let f = 0; f < next.view.fields.length; f++) {
+        const r = next.ranges[f]!;
+        const len = next.view.fields[f]!.text.length;
+        if (targetOffset >= r && targetOffset <= r + len) {
+          targetField = f;
+          targetCaret = targetOffset - r;
+          break;
+        }
+        if (r <= targetOffset) {
+          targetField = f;
+          targetCaret = len;
+        }
+      }
+      return commit({
+        at: from.block,
+        before: { point: { ...from }, items: [left] },
+        after: {
+          items: [next],
+          point: { block: from.block, field: targetField, caret: targetCaret },
+        },
+      });
+    }
+    // Rich cross-block replacement
+    const startAtHead = from.field === 0 && from.caret === 0;
+    const lastRightField = Math.max(0, right.view.fields.length - 1);
+    const lastRightLen = right.view.fields[lastRightField]?.text.length ?? 0;
+    const endAtTail =
+      !right.view.fields.length || (to.field === lastRightField && to.caret === lastRightLen);
+    let prefix = "";
+    if (!startAtHead) {
+      if (left.block.node.type !== "paragraph") return false;
+      const a = pointByteOffset(left, from.field, from.caret);
+      if (a === null) return false;
+      const expanded = expandStyleBoundaries(left.source, a, left.source.length);
+      prefix = left.source.slice(0, expanded.from);
+      if (!isBalancedLatexSlice(prefix)) return false;
+    }
+    let suffix = "";
+    if (!endAtTail) {
+      if (right.block.node.type !== "paragraph") return false;
+      const z = pointByteOffset(right, to.field, to.caret);
+      if (z === null) return false;
+      const expanded = expandStyleBoundaries(right.source, 0, z);
+      suffix = right.source.slice(expanded.to);
+      if (!isBalancedLatexSlice(suffix)) return false;
+    }
+    const rawValues = text.replace(/\r\n?/gu, "\n").split(/\n\n?/u);
+    rawValues[0] = prefix + rawValues[0]!;
+    const lastIdx = rawValues.length - 1;
+    rawValues[lastIdx] = rawValues[lastIdx]! + suffix;
+    const nonEmpty = rawValues.filter((v) => v.length > 0);
+    const items: Entry[] = [];
+    if (!nonEmpty.length) {
+      if (from.block === 0 && to.block === blocks.length - 1) {
+        const empty = compileFresh("\\par", right.gap, "clear");
+        if (!empty) return false;
+        items.push(empty);
+      }
+    } else {
+      for (const [idx, val] of nonEmpty.entries()) {
+        const compiled = compileFresh(
+          val,
+          idx === nonEmpty.length - 1 ? right.gap : eol + eol,
+          `sel-${idx}`,
+        );
+        if (!compiled) return false;
+        items.push(compiled);
+      }
+    }
+    const focusBlock = items.length
+      ? from.block + items.length - 1
+      : Math.max(0, Math.min(from.block, blocks.length - (to.block - from.block + 1) - 1));
+    const focusEntry = items.at(-1);
+    const focusField = focusEntry ? Math.max(0, focusEntry.view.fields.length - 1) : 0;
+    const focusCaret = focusEntry?.view.fields[focusField]?.text.length ?? 0;
     return commit({
       at: from.block,
       before: { point: { ...from }, items: blocks.slice(from.block, to.block + 1) },
-      after: { items, point: { block: from.block + last, field: 0, caret } },
+      after: {
+        items,
+        point: { block: focusBlock, field: focusField, caret: focusCaret },
+      },
+    });
+  }
+
+  function paste(
+    version: number,
+    from: InkPoint,
+    to: InkPoint,
+    payload: InkClipboardPayload,
+  ): boolean {
+    if (!payload.markup) return replaceSelection(version, from, to, payload.plain);
+    if (
+      stale ||
+      version !== revision ||
+      !validPoint(from) ||
+      !validPoint(to) ||
+      payload.markup.length > 1000000 ||
+      !checkProjectOwnership(from.block, to.block)
+    )
+      return false;
+    const markup = payload.markup.trim();
+    if (!markup) return replaceSelection(version, from, to, "");
+    const left = blocks[from.block]!;
+    const right = blocks[to.block]!;
+    const isBlockMarkup =
+      /\r?\n\s*\r?\n/u.test(markup) ||
+      /^\\(?:begin\{|section|subsection|subsubsection|part|chapter|\[|tableofcontents|bibliography)/u.test(
+        markup,
+      );
+    // Inline rich markup paste inside a single block (e.g. pasting \textbf{foo} or $\frac{1}{2}$)
+    if (!isBlockMarkup && from.block === to.block && left.block.node.type === "paragraph") {
+      const a = pointByteOffset(left, from.field, from.caret);
+      const z = pointByteOffset(left, to.field, to.caret);
+      if (a === null || z === null || a > z) return false;
+      const expanded = expandStyleBoundaries(left.source, a, z);
+      const value = left.source.slice(0, expanded.from) + markup + left.source.slice(expanded.to);
+      if (!isBalancedLatexSlice(value)) return false;
+      const next = compile(left, value, false, left.gap, true);
+      if (!next) return false;
+      const targetOffset = expanded.from + markup.length;
+      let targetField = 0;
+      let targetCaret = 0;
+      for (let f = 0; f < next.view.fields.length; f++) {
+        const r = next.ranges[f]!;
+        const len = next.view.fields[f]!.text.length;
+        if (targetOffset >= r && targetOffset <= r + len) {
+          targetField = f;
+          targetCaret = targetOffset - r;
+          break;
+        }
+        if (r <= targetOffset) {
+          targetField = f;
+          targetCaret = len;
+        }
+      }
+      return commit({
+        at: from.block,
+        before: { point: { ...from }, items: [left] },
+        after: {
+          items: [next],
+          point: { block: from.block, field: targetField, caret: targetCaret },
+        },
+      });
+    }
+    // Block-level rich paste: compile pasted Scientex blocks and splice into [from.block .. to.block]
+    const parsedDoc = compileScientex(markup, 0, doc.setup ?? markup);
+    if (!parsedDoc.blocks.length) return false;
+    const startAtHead = from.field === 0 && from.caret === 0;
+    const lastRightField = Math.max(0, right.view.fields.length - 1);
+    const lastRightLen = right.view.fields[lastRightField]?.text.length ?? 0;
+    const endAtTail =
+      !right.view.fields.length || (to.field === lastRightField && to.caret === lastRightLen);
+    const items: Entry[] = [];
+    if (!startAtHead) {
+      const a = pointByteOffset(left, from.field, from.caret);
+      if (a !== null && a > 0 && left.block.node.type === "paragraph") {
+        const expanded = expandStyleBoundaries(left.source, a, left.source.length);
+        const prefix = left.source.slice(0, expanded.from).trimEnd();
+        if (prefix && isBalancedLatexSlice(prefix)) {
+          const preEntry = compileFresh(prefix, eol + eol, "paste-pre");
+          if (preEntry) items.push(preEntry);
+        }
+      }
+    }
+    for (const [idx, sub] of parsedDoc.blocks.entries()) {
+      const isLast = idx === parsedDoc.blocks.length - 1 && endAtTail;
+      const entry = describe(
+        { ...sub, id: `${sub.id}-paste-${revision}-${idx}` },
+        isLast ? right.gap : eol + eol,
+        context,
+      );
+      items.push(entry);
+    }
+    if (!endAtTail) {
+      const z = pointByteOffset(right, to.field, to.caret);
+      if (z !== null && z < right.source.length && right.block.node.type === "paragraph") {
+        const expanded = expandStyleBoundaries(right.source, 0, z);
+        const suffix = right.source.slice(expanded.to).trimStart();
+        if (suffix && isBalancedLatexSlice(suffix)) {
+          const sufEntry = compileFresh(suffix, right.gap, "paste-suf");
+          if (sufEntry) items.push(sufEntry);
+        }
+      }
+    }
+    if (!items.length) return false;
+    const lastBlockIdx = from.block + items.length - 1;
+    const lastEntry = items.at(-1)!;
+    const lastField = Math.max(0, lastEntry.view.fields.length - 1);
+    const lastCaret = lastEntry.view.fields[lastField]?.text.length ?? 0;
+    return commit({
+      at: from.block,
+      before: { point: { ...from }, items: blocks.slice(from.block, to.block + 1) },
+      after: {
+        items,
+        point: { block: lastBlockIdx, field: lastField, caret: lastCaret },
+      },
     });
   }
   function changeField(current: Entry, k: number, text: string, editing = false) {
@@ -3706,6 +4147,8 @@ export function createInkSession(
     ...(page ? { page } : {}),
     selection,
     replaceSelection,
+    clipboard,
+    paste,
     get length() {
       return blocks.length;
     },
@@ -3888,6 +4331,24 @@ export function createInkSession(
     },
     offsetOfBlock(i: number): number {
       return i >= 0 && i < blocks.length ? start(i) : first;
+    },
+    offsetOfPoint(
+      point: InkPoint,
+      endCaret?: number,
+    ): { readonly from: number; readonly to: number } | null {
+      const entry = blocks[point.block];
+      if (!entry || stale) return null;
+      const base = start(point.block);
+      const localFrom = pointByteOffset(entry, point.field, point.caret);
+      if (localFrom === null) return { from: base, to: base + entry.source.length };
+      const localTo =
+        endCaret !== undefined
+          ? (pointByteOffset(entry, point.field, endCaret) ?? localFrom)
+          : localFrom;
+      return {
+        from: base + Math.min(localFrom, localTo),
+        to: base + Math.max(localFrom, localTo),
+      };
     },
     blockSource(i: number): {
       readonly from: number;

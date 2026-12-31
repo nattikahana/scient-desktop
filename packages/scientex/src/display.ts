@@ -379,6 +379,11 @@ export interface InkPoint {
   readonly field: number;
   readonly caret: number;
 }
+export interface InkClipboardPayload {
+  readonly plain: string;
+  readonly markup?: string;
+  readonly html?: string;
+}
 export interface InkDocument {
   readonly page?: { width: number; height: number; size: number };
   readonly length: number;
@@ -389,6 +394,8 @@ export interface InkDocument {
   replace(revision: number, point: InkPoint, text: string): boolean;
   selection?(version: number, from: InkPoint, to: InkPoint): string | null;
   replaceSelection?(version: number, from: InkPoint, to: InkPoint, value: string): boolean;
+  clipboard?(version: number, from: InkPoint, to: InkPoint): InkClipboardPayload | null;
+  paste?(version: number, from: InkPoint, to: InkPoint, payload: InkClipboardPayload): boolean;
   actions?(point: InkPoint): readonly InkAction[];
   transform?(revision: number, point: InkPoint, end: number, action: InkAction): boolean;
   command?(revision: number, point: InkPoint, end: number, command: InkCommand): boolean;

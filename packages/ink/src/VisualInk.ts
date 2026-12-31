@@ -45,7 +45,17 @@ export interface InkViewState {
   readonly math: boolean;
   readonly paragraph: boolean;
   readonly listing: boolean;
+  readonly listingInfo: { readonly framed: boolean; readonly numbered: boolean } | null;
   readonly figure: boolean;
+  readonly figureWidth: number | null;
+  readonly blockKind:
+    | "slide"
+    | "algorithm"
+    | "colorBox"
+    | "description"
+    | "examList"
+    | "protected"
+    | null;
   readonly title: boolean;
   readonly heading: {
     readonly level: number;
@@ -90,6 +100,7 @@ export interface InkControls {
   readonly onPageChange?: (page: number, pageCount: number) => void;
   readonly onLayoutChange?: (totalHeight: number) => void;
   readonly onBlockFocus?: (blockIndex: number) => void;
+  readonly onInspectBlock?: (blockIndex: number) => void;
   readonly writing: string;
   readonly formula: string;
   readonly protectedContent: string;
@@ -816,8 +827,13 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
         } else if (paper.block(i).tree || paper.block(i).protectedBlock) {
           element = semanticRow(paper.block(i), width, controls.protectedContent, size);
           element.onclick = (e) => {
-            if (e.target instanceof HTMLButtonElement && !detached && !composing && !refused)
-              paper.reveal(i);
+            if (e.target instanceof HTMLButtonElement && !detached && !composing && !refused) {
+              if (e.target.dataset.inkInspect === "1" && controls.onInspectBlock) {
+                controls.onInspectBlock(i);
+              } else {
+                paper.reveal(i);
+              }
+            }
           };
         } else {
           const button = document.createElement("button");
@@ -1517,7 +1533,24 @@ export function mountInk(host: HTMLElement, paper: InkDocument, controls: InkCon
           !block.display),
       ),
       listing: Boolean(block?.listing),
-      figure: Boolean(block?.figure),
+      listingInfo: block?.listing
+        ? { framed: block.listing.framed, numbered: block.listing.first !== undefined }
+        : null,
+      figure: Boolean(block?.figure || block?.figureLayout),
+      figureWidth: block?.figureWidth ?? null,
+      blockKind: block?.slide
+        ? "slide"
+        : block?.algorithm
+          ? "algorithm"
+          : block?.colorBox
+            ? "colorBox"
+            : block?.description
+              ? "description"
+              : block?.examList
+                ? "examList"
+                : block?.protectedBlock
+                  ? "protected"
+                  : null,
       title: Boolean(block?.title),
       heading: block?.heading
         ? {

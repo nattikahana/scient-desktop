@@ -46,6 +46,28 @@ import { parseLine } from "./inkParse";
 import type { FieldRange } from "./fields";
 
 const unsafe = /[\\{}^_$%&#~\r\n\t\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+const GUIDE_LINE = /^%+\s*Guide:\s*/u;
+
+function guideText(src: string): string | null {
+  const lines = src
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (
+    lines.length === 0 ||
+    !GUIDE_LINE.test(lines[0]!) ||
+    !lines.every((line) => line.startsWith("%"))
+  )
+    return null;
+  const text = lines
+    .map((line, index) =>
+      index === 0 ? line.replace(GUIDE_LINE, "") : line.replace(/^%+\s?/u, ""),
+    )
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(" ");
+  return text || null;
+}
 
 function resolveCssColor(expr: string, colors: Readonly<Record<string, string>>): string {
   if (!expr) return "";
@@ -155,11 +177,14 @@ function protectedBlockLabel(block: LatexVisualSourceBlock): string {
   if (env) return `Source block (${env[1]})`;
   return "LaTeX source block";
 }
-function describe(block: LatexVisualSourceBlock, gap: string, context: InkContext) {
+function describe(block: LatexVisualSourceBlock, gap: string, context: InkContext, gapBefore = "") {
   const { node, source } = block;
   const fields: InkBlock["fields"][number][] = [];
   const ranges: number[] = [];
   let scriptBases: Set<number> | undefined;
+  let placeholder: string | undefined;
+  let placeholderReplace: { from: number; to: number } | undefined;
+  let figureWidth: number | undefined;
   const owners: ({ row: number; column: number; loc: { from: number; to: number } } | undefined)[] =
     [];
   let table: InkBlock["table"], heading: InkBlock["heading"], list: InkBlock["list"];
@@ -1531,25 +1556,58 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
     // Handle raw-block theorems/proofs, TikZ figures, and wrapped tables cleanly before fallback.
     if (node.type === "latexRawBlock" && !node.attrs?.lockedSource && source.length <= 24000) {
       const desc = context.statements.get(block.id);
-      if (desc && desc.environment) {
+      const rawEnv = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(source.trim())?.[1];
+      if ((desc && desc.environment) || rawEnv) {
+        const envName = desc?.environment ?? rawEnv!;
         const lead = source.length - source.trimStart().length;
         const trimmed = source.trim();
-        const body = statementBody(trimmed, desc.environment);
+        const body = statementBody(trimmed, envName);
         if (body && body.from < body.to) {
-          const qed = desc.end && /\\qedhere\s*\\\]\s*$/u.test(trimmed.slice(body.from, body.to));
-          statement = qed ? { ...desc, end: false } : desc;
-          const items: InkNode[] = [];
-          if (body.title) {
-            const arg = body.title;
-            if (desc.environment === "proof") statement = { ...statement, label: "" };
-            items.push({
-              kind: "row",
-              presentation: "note",
-              items: [cell(arg.value, lead + arg.from, true, false, true)],
-            });
+          const bodySlice = trimmed.slice(body.from, body.to);
+          const envGuide = guideText(bodySlice);
+          if (envGuide) {
+            statement = desc ?? {
+              label: envName[0]!.toUpperCase() + envName.slice(1),
+              italic: false,
+              end: false,
+              environment: envName,
+            };
+            const items: InkNode[] = [];
+            if (body.title) {
+              const arg = body.title;
+              if (envName === "proof") statement = { ...statement, label: "" };
+              items.push({
+                kind: "row",
+                presentation: "note",
+                items: [cell(arg.value, lead + arg.from, true, false, true)],
+              });
+            }
+            placeholder = envGuide;
+            placeholderReplace = { from: lead + body.from, to: lead + body.to };
+            const fieldFrom = offset;
+            fields.push({ from: fieldFrom, text: "", math: false });
+            ranges.push(lead + body.from);
+            offset = fieldFrom + 1;
+            items.push({ kind: "run", text: "", from: fieldFrom, to: fieldFrom, math: false });
+            rich = true;
+            return { kind: "row", items };
           }
-          items.push(cell(trimmed.slice(body.from, body.to), lead + body.from, true, qed, true));
-          return { kind: "row", items };
+          if (desc && desc.environment) {
+            const qed = desc.end && /\\qedhere\s*\\\]\s*$/u.test(bodySlice);
+            statement = qed ? { ...desc, end: false } : desc;
+            const items: InkNode[] = [];
+            if (body.title) {
+              const arg = body.title;
+              if (desc.environment === "proof") statement = { ...statement, label: "" };
+              items.push({
+                kind: "row",
+                presentation: "note",
+                items: [cell(arg.value, lead + arg.from, true, false, true)],
+              });
+            }
+            items.push(cell(bodySlice, lead + body.from, true, qed, true));
+            return { kind: "row", items };
+          }
         }
       }
       if (source.includes("\\begin{tikzpicture}") && /^\\begin\{figure\b/u.test(source.trim())) {
@@ -1587,6 +1645,17 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
       if (desc) return desc;
     }
     if (node.type === "paragraph" && !node.attrs?.lockedSource && source.length <= 24000) {
+      if (source.trim() === "\\par") {
+        const guide = guideText(gapBefore);
+        if (guide) {
+          placeholder = guide;
+          placeholderReplace = { from: 0, to: source.length };
+          fields.push({ from: 0, text: "", math: false });
+          ranges.push(0);
+          offset = 1;
+          return { kind: "row", items: [{ kind: "run", text: "", from: 0, to: 0, math: false }] };
+        }
+      }
       if (/\\begin\{(?:tabularx?|longtable)\}/u.test(source)) {
         const tab = readRawTabular();
         if (tab) {
@@ -1757,7 +1826,31 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
       const description = context.statements.get(block.id);
       const body = statementBody(source, attrs.environment);
       if (!description || !body || body.from >= body.to) return null;
-      const qed = description.end && /\\qedhere\s*\\\]\s*$/u.test(source.slice(body.from, body.to));
+      const bodySlice = source.slice(body.from, body.to);
+      const envGuide = guideText(bodySlice);
+      if (envGuide) {
+        statement = description;
+        const items: InkNode[] = [];
+        if (body.title) {
+          const arg = body.title;
+          if (attrs.environment === "proof") statement = { ...statement, label: "" };
+          items.push({
+            kind: "row",
+            presentation: "note",
+            items: [cell(arg.value, arg.from, true)],
+          });
+        }
+        placeholder = envGuide;
+        placeholderReplace = { from: body.from, to: body.to };
+        const fieldFrom = offset;
+        fields.push({ from: fieldFrom, text: "", math: false });
+        ranges.push(body.from);
+        offset = fieldFrom + 1;
+        items.push({ kind: "run", text: "", from: fieldFrom, to: fieldFrom, math: false });
+        rich = true;
+        return { kind: "row", items };
+      }
+      const qed = description.end && /\\qedhere\s*\\\]\s*$/u.test(bodySlice);
       statement = qed ? { ...description, end: false } : description;
       const items: InkNode[] = [];
       if (body.title) {
@@ -1765,7 +1858,7 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
         if (attrs.environment === "proof") statement = { ...statement, label: "" };
         items.push({ kind: "row", presentation: "note", items: [cell(arg.value, arg.from, true)] });
       }
-      items.push(cell(source.slice(body.from, body.to), body.from, true, qed, true));
+      items.push(cell(bodySlice, body.from, true, qed, true));
       return { kind: "row", items };
     }
     if (
@@ -1924,6 +2017,13 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
       const cap = attrs.sourceMeta?.captionRange as FieldRange | null;
       if (!cap || source.slice(cap.from, cap.to) !== cap.original) return null;
       figure = true;
+      const wMatch =
+        /\\includegraphics\s*\[[^\]]*\bwidth\s*=\s*(\d*(?:\.\d+)?)\s*\\(?:linewidth|textwidth|columnwidth)\b/u.exec(
+          source,
+        );
+      figureWidth = wMatch
+        ? Math.max(20, Math.min(100, Math.round(Number(wMatch[1] || "1") * 100)))
+        : 80;
       return cell(cap.original, cap.from);
     }
     if (
@@ -2091,6 +2191,7 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
           ...(spacing ? { spacing } : {}),
           ...(heading ? { heading } : {}),
           ...(rich ? { rich } : {}),
+          ...(placeholder ? { placeholder } : {}),
           ...(list ? { list } : {}),
           ...(description ? { description } : {}),
           ...(examList ? { examList } : {}),
@@ -2100,6 +2201,7 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
           ...(slideBlock ? { slideBlock } : {}),
           ...(framedBox ? { framedBox } : {}),
           ...(figure ? { figure } : {}),
+          ...(figureWidth !== undefined ? { figureWidth } : {}),
           ...(figureLayout ? { figureLayout } : {}),
           ...(equationNumber ? { equationNumber } : {}),
           ...(alignment ? { alignment } : {}),
@@ -2127,6 +2229,7 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
     view: Object.freeze(view),
     ranges,
     scriptBases,
+    placeholderReplace,
     source,
     owners,
     block,
@@ -2269,11 +2372,22 @@ export function createInkSession(
     initial.setupSource === prior.snapshot.setupSource
       ? prior
       : null;
+  const docOpen = /\\begin\s*\{document\}/u.exec(doc.source);
+  const bodyStart = docOpen ? docOpen.index + docOpen[0].length : 0;
   const blocks =
     resume?.blocks.slice() ??
-    doc.blocks.map((b, i) =>
-      describe(b, doc.source.slice(b.to, doc.blocks[i + 1]?.from ?? b.to), context),
-    );
+    doc.blocks.map((b, i) => {
+      const gapBefore = doc.source.slice(
+        Math.max(i > 0 ? doc.blocks[i - 1]!.to : bodyStart, bodyStart),
+        b.from,
+      );
+      return describe(
+        b,
+        doc.source.slice(b.to, doc.blocks[i + 1]?.from ?? b.to),
+        context,
+        gapBefore,
+      );
+    });
   const first = doc.blocks[0]?.from ?? 0;
   const eol = doc.source.includes("\r\n") ? "\r\n" : "\n";
   let sums = new Float64Array(0);
@@ -3240,6 +3354,94 @@ export function createInkSession(
       if (!block || !block.view.fields.length) return false;
       return insertBlocksAt(i, p, [block], 0, 0);
     }
+    if (cmd.kind === "setFigureWidth") {
+      if (!current.view.figure) return false;
+      const pct = Math.max(20, Math.min(100, Math.round(cmd.widthPercent)));
+      const factor = (pct / 100).toFixed(2).replace(/\.?0+$/u, "");
+      const widthSpec = `${factor}\\linewidth`;
+      let value: string;
+      const optMatch = /(\\includegraphics\s*)\[([^\]]*)\]/u.exec(current.source);
+      if (optMatch) {
+        const opts = optMatch[2]!;
+        const nextOpts = /\bwidth\s*=\s*[^,\]]+/u.test(opts)
+          ? opts.replace(/\bwidth\s*=\s*[^,\]]+/u, `width=${widthSpec}`)
+          : opts.trim()
+            ? `${opts},width=${widthSpec}`
+            : `width=${widthSpec}`;
+        value =
+          current.source.slice(0, optMatch.index) +
+          `${optMatch[1]}[${nextOpts}]` +
+          current.source.slice(optMatch.index + optMatch[0].length);
+      } else {
+        const incMatch = /\\includegraphics\b/u.exec(current.source);
+        if (!incMatch) return false;
+        const at = incMatch.index + incMatch[0].length;
+        value = current.source.slice(0, at) + `[width=${widthSpec}]` + current.source.slice(at);
+      }
+      const next = compile(current, value);
+      if (!next) return false;
+      return commit({
+        at: i,
+        before,
+        after: {
+          items: [next],
+          point: { block: i, field: Math.min(k, next.view.fields.length - 1), caret: 0 },
+        },
+      });
+    }
+    if (cmd.kind === "setListingStyle") {
+      if (!current.view.listing) return false;
+      const openMatch = /^(\\begin\{lstlisting\})(?:\[([^\]\r\n]*)\])?/u.exec(current.source);
+      if (!openMatch) return false;
+      const parts = (openMatch[2] ?? "")
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean);
+      const nextParts = parts.filter((part) => {
+        if (cmd.framed !== undefined && /^frame\s*=/u.test(part)) return false;
+        if (cmd.numbered !== undefined && /^numbers\s*=/u.test(part)) return false;
+        return true;
+      });
+      if (cmd.framed) nextParts.push("frame=single");
+      if (cmd.numbered) nextParts.push("numbers=left");
+      const header = openMatch[1]! + (nextParts.length ? `[${nextParts.join(",")}]` : "");
+      const value = header + current.source.slice(openMatch[0].length);
+      const next = compile(current, value);
+      if (!next) return false;
+      return commit({
+        at: i,
+        before,
+        after: {
+          items: [next],
+          point: { block: i, field: Math.min(k, next.view.fields.length - 1), caret: p.caret },
+        },
+      });
+    }
+    if (cmd.kind === "deleteBlock") {
+      if (blocks.length <= 1) {
+        const empty = compileFresh("\\par", current.gap, "del");
+        if (!empty) return false;
+        return commit({
+          at: i,
+          before,
+          after: { items: [empty], point: { block: i, field: 0, caret: 0 } },
+        });
+      }
+      const nextBlock = Math.min(i, blocks.length - 2);
+      const target = blocks[i === blocks.length - 1 ? i - 1 : i + 1]!;
+      return commit({
+        at: i,
+        before,
+        after: {
+          items: [],
+          point: {
+            block: nextBlock,
+            field: 0,
+            caret: Math.min(0, target.view.fields[0]?.text.length ?? 0),
+          },
+        },
+      });
+    }
     if (cmd.kind === "setFontSize") {
       if (field.math) return false;
       const from = current.ranges[k]! + p.caret;
@@ -3451,6 +3653,22 @@ export function createInkSession(
   }
   function changeField(current: Entry, k: number, text: string, editing = false) {
     const field = current.view.fields[k]!;
+    if (editing && current.placeholderReplace && field.text === "") {
+      const pr = current.placeholderReplace;
+      const isPar = current.source.trim() === "\\par";
+      const leadNl =
+        !isPar && current.source[pr.from] === "\n"
+          ? "\n"
+          : !isPar && current.source.slice(pr.from, pr.from + 2) === "\r\n"
+            ? "\r\n"
+            : "";
+      const trailNl = !isPar && current.source[pr.to - 1] === "\n" ? eol : "";
+      const replacement = `${leadNl}${text}${trailNl}`;
+      const value = current.source.slice(0, pr.from) + replacement + current.source.slice(pr.to);
+      const next = compile(current, value, false, current.gap, true);
+      if (!next || !next.view.fields.some((f) => f.text === text)) return null;
+      return { from: pr.from, to: pr.to, next, replacement };
+    }
     const from = current.ranges[k]!,
       to = from + field.text.length;
     // Typing a second character in the base of T_n must keep both
@@ -3670,6 +3888,22 @@ export function createInkSession(
     },
     offsetOfBlock(i: number): number {
       return i >= 0 && i < blocks.length ? start(i) : first;
+    },
+    blockSource(i: number): {
+      readonly from: number;
+      readonly to: number;
+      readonly source: string;
+      readonly label: string;
+    } | null {
+      const entry = blocks[i];
+      if (!entry || stale) return null;
+      const from = start(i);
+      return {
+        from,
+        to: from + entry.source.length,
+        source: entry.source,
+        label: entry.view.protectedBlock?.label ?? protectedBlockLabel(entry.block),
+      };
     },
     eligible:
       supportedLayout &&

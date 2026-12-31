@@ -51,6 +51,7 @@ export function createScientexSession(source: string, reveal: (offset: number) =
     paper: session.paper,
     eligible: session.eligible,
     figure: session.figure,
+    blockSource: session.blockSource,
     hasFigures: session.hasFigures,
     graphicsPaths: session.graphicsPaths,
     source: () => current.source,

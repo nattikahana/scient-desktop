@@ -1150,3 +1150,108 @@ it("projects and edits Beamer slides, algorithms, color boxes, description lists
     expect(s.paper.length).toBeGreaterThanOrEqual(25);
   });
 });
+
+it("supports % Guide: placeholders, figure width, listing styles, deleteBlock, and blockSource inspection", () => {
+  // 1. % Guide: placeholder above \par and inside a guided environment
+  const guidedTex = [
+    "\\documentclass{article}",
+    "\\begin{document}",
+    "\\section{Introduction}",
+    "% Guide: Explain the problem.",
+    "\\par",
+    "",
+    "\\begin{abstract}",
+    "% Guide: Summarize your results.",
+    "\\end{abstract}",
+    "\\end{document}",
+  ].join("\n");
+  const guided = createScientexSession(guidedTex);
+  expect(guided.paper.block(1).placeholder).toBe("Explain the problem.");
+  expect(guided.paper.block(2).placeholder).toBe("Summarize your results.");
+  expect(
+    guided.paper.replace(guided.paper.revision, { block: 1, field: 0, caret: 11 }, "Real intro."),
+  ).toBe(true);
+  expect(guided.source()).toContain("Real intro.");
+  expect(guided.source()).not.toContain("\\par");
+  expect(
+    guided.paper.replace(guided.paper.revision, { block: 2, field: 0, caret: 12 }, "Key finding."),
+  ).toBe(true);
+  expect(guided.source()).toContain("\\begin{abstract}\nKey finding.\n\\end{abstract}");
+  expect(guided.paper.history(false)).toBe(true);
+  expect(guided.paper.history(false)).toBe(true);
+  expect(guided.source()).toBe(guidedTex);
+
+  // 2. Figure width & deleteBlock commands
+  const figTex = [
+    "\\documentclass{article}",
+    "\\usepackage{graphicx}",
+    "\\begin{document}",
+    "Lead paragraph.",
+    "",
+    "\\begin{figure}[htbp]",
+    "\\centering",
+    "\\includegraphics[width=0.8\\linewidth]{plot.png}",
+    "\\caption{Sample plot}",
+    "\\end{figure}",
+    "\\end{document}",
+  ].join("\n");
+  const fig = createScientexSession(figTex);
+  expect(fig.paper.block(1).figureWidth).toBe(80);
+  expect(
+    fig.paper.command!(fig.paper.revision, { block: 1, field: 0, caret: 0 }, 0, {
+      kind: "setFigureWidth",
+      widthPercent: 60,
+    }),
+  ).toBe(true);
+  expect(fig.paper.block(1).figureWidth).toBe(60);
+  expect(fig.source()).toContain("[width=0.6\\linewidth]");
+  expect(
+    fig.paper.command!(fig.paper.revision, { block: 1, field: 0, caret: 0 }, 0, {
+      kind: "deleteBlock",
+    }),
+  ).toBe(true);
+  expect(fig.paper.length).toBe(1);
+  expect(fig.paper.history(false)).toBe(true);
+  expect(fig.paper.history(false)).toBe(true);
+  expect(fig.source()).toBe(figTex);
+
+  // 3. Listing style toggles (frame & line numbers)
+  const codeTex = [
+    "\\documentclass{article}",
+    "\\usepackage{listings}",
+    "\\begin{document}",
+    "\\begin{lstlisting}",
+    "x = 1",
+    "\\end{lstlisting}",
+    "\\end{document}",
+  ].join("\n");
+  const code = createScientexSession(codeTex);
+  expect(code.paper.block(0).listing?.framed).toBe(false);
+  expect(
+    code.paper.command!(code.paper.revision, { block: 0, field: 0, caret: 0 }, 0, {
+      kind: "setListingStyle",
+      framed: true,
+      numbered: true,
+    }),
+  ).toBe(true);
+  expect(code.paper.block(0).listing?.framed).toBe(true);
+  expect(code.paper.block(0).listing?.first).toBe(1);
+  expect(code.source()).toContain("\\begin{lstlisting}[frame=single,numbers=left]");
+  expect(code.paper.history(false)).toBe(true);
+  expect(code.source()).toBe(codeTex);
+
+  // 4. blockSource inspection on a protected block
+  const protTex = [
+    "\\documentclass{article}",
+    "\\begin{document}",
+    "\\begin{customunknown}",
+    "raw payload",
+    "\\end{customunknown}",
+    "\\end{document}",
+  ].join("\n");
+  const prot = createScientexSession(protTex);
+  const info = prot.blockSource(0);
+  expect(info).not.toBeNull();
+  expect(info?.source).toContain("raw payload");
+  expect(protTex.slice(info!.from, info!.to)).toBe(info!.source);
+});

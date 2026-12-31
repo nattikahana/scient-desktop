@@ -189,6 +189,13 @@ export type InkCommand =
       readonly caption: string;
       readonly width?: string;
     }
+  | { readonly kind: "setFigureWidth"; readonly widthPercent: number }
+  | {
+      readonly kind: "setListingStyle";
+      readonly framed?: boolean;
+      readonly numbered?: boolean;
+    }
+  | { readonly kind: "deleteBlock" }
   | {
       readonly kind: "setFontSize";
       readonly scale:
@@ -316,7 +323,9 @@ export interface InkBlock {
     readonly items: readonly InkNode[];
   };
   readonly rich?: boolean;
+  readonly placeholder?: string;
   readonly figure?: boolean;
+  readonly figureWidth?: number;
   readonly figureLayout?: {
     readonly panels: readonly InkFigurePanel[];
     readonly caption?: InkNode;

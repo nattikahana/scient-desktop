@@ -112,6 +112,7 @@ import { LatexMathMenuItems } from "../LatexMathMenuItems";
 import { LatexMatrixDialog } from "../LatexMatrixDialog";
 import { LatexLinkDialog } from "../LatexLinkDialog";
 import { LatexFigureInsertDialog } from "../LatexFigureInsertDialog";
+import { uploadLatexImage } from "../imageUpload";
 import { LatexBibliographyDialog } from "../LatexBibliographyDialog";
 import type { LatexDocumentSettingsSection } from "../LatexDocumentSettings";
 import { LatexDocumentAuthoring } from "../latexAuthoringContext";
@@ -185,7 +186,10 @@ const EMPTY_INK_STATE: InkViewState = {
   math: false,
   paragraph: true,
   listing: false,
+  listingInfo: null,
   figure: false,
+  figureWidth: null,
+  blockKind: null,
   title: false,
   heading: null,
   list: null,
@@ -255,7 +259,11 @@ function sameToolbarInkState(a: InkViewState, b: InkViewState): boolean {
     a.math === b.math &&
     a.paragraph === b.paragraph &&
     a.listing === b.listing &&
+    a.listingInfo?.framed === b.listingInfo?.framed &&
+    a.listingInfo?.numbered === b.listingInfo?.numbered &&
     a.figure === b.figure &&
+    a.figureWidth === b.figureWidth &&
+    a.blockKind === b.blockKind &&
     a.title === b.title &&
     a.multiBlock === b.multiBlock &&
     a.list === b.list &&
@@ -421,6 +429,14 @@ export function InkEditor({
     value: string;
   } | null>(null);
   const [figureOpen, setFigureOpen] = useState(false);
+  const [inspectedBlock, setInspectedBlock] = useState<{
+    block: number;
+    label: string;
+    from: number;
+    to: number;
+    draft: string;
+    initial: string;
+  } | null>(null);
   const [storedRecovery, setStoredRecovery] = useState<LatexVisualRecovery | null>(() =>
     journalOffer
       ? null
@@ -512,6 +528,19 @@ export function InkEditor({
     }
     return true;
   });
+  const handleInspectBlock = useStableCallback((blockIndex: number) => {
+    const info = session.blockSource(blockIndex);
+    if (!info) return;
+    setInspectedBlock({
+      block: blockIndex,
+      label: info.label,
+      from: info.from,
+      to: info.to,
+      draft: info.source,
+      initial: info.source,
+    });
+  });
+
   const editing = useStableCallback((value: boolean) => settings.onEditingChange(value));
   const draft = useStableCallback((value: boolean) => {
     drafts.set(value);
@@ -561,6 +590,73 @@ export function InkEditor({
     settings.cwd && settings.environmentId && (settings.rootRelativePath || settings.relativePath),
   );
   const readOnly = Boolean(settings.disabled || settings.projectIncomplete || hasBlockingRecovery);
+
+  const applyInspectedBlock = useStableCallback(() => {
+    if (!inspectedBlock || readOnly) return;
+    if (inspectedBlock.draft === inspectedBlock.initial) {
+      setInspectedBlock(null);
+      return;
+    }
+    const currentSource = session.current().source;
+    const patch = latexOwnedSourcePatch(
+      currentSource,
+      inspectedBlock.from,
+      inspectedBlock.to,
+      inspectedBlock.draft,
+    );
+    if (!patch) {
+      setNotice(gt`This change is unavailable here.`);
+      return;
+    }
+    const ok = commitHostEdit({
+      source: currentSource,
+      patches: [patch],
+    });
+    if (ok) {
+      setInspectedBlock(null);
+      binding.current?.focus({ preventScroll: true });
+    }
+  });
+
+  const handlePaperDrop = useStableCallback((event: DragEvent) => {
+    if (readOnly) return;
+    const files = Array.from(event.dataTransfer?.files ?? []).filter(
+      (file) =>
+        /\.(?:png|jpe?g|pdf)$/iu.test(file.name) ||
+        file.type === "image/png" ||
+        file.type === "image/jpeg",
+    );
+    if (!files.length) return;
+    event.preventDefault();
+    if (!(settings.environmentId && settings.cwd && settings.rootRelativePath)) {
+      setNotice(gt`Choose a root document before inserting a figure.`);
+      return;
+    }
+    const envId = settings.environmentId;
+    const cwd = settings.cwd;
+    const docPath = settings.rootRelativePath;
+    void (async () => {
+      for (const file of files) {
+        try {
+          const uploaded = await uploadLatexImage(envId, {
+            cwd,
+            documentRelativePath: docPath,
+            file,
+          });
+          const caption = file.name.replace(/\.[^.]+$/u, "").replace(/[_-]+/gu, " ");
+          const ok = binding.current?.command({
+            kind: "insertFigure",
+            path: uploaded.relativePath,
+            caption,
+            width: "0.8\\linewidth",
+          });
+          if (!ok) setNotice(gt`This change is unavailable here.`);
+        } catch {
+          setNotice(gt`Could not import the image. Use a PNG or JPEG under 20 MB.`);
+        }
+      }
+    })();
+  });
   const initialReadOnly = useRef(readOnly);
 
   const settleRecovery = useStableCallback((shown: LatexVisualRecovery, resolved: boolean) => {
@@ -823,6 +919,7 @@ export function InkEditor({
       onPageChange: handlePageChange,
       onLayoutChange: handleLayoutChange,
       onBlockFocus: handleBlockFocus,
+      onInspectBlock: handleInspectBlock,
       labels,
       figures: setTargets,
       artworks: setArtworkTargets,
@@ -888,6 +985,7 @@ export function InkEditor({
     handlePageChange,
     handleLayoutChange,
     handleBlockFocus,
+    handleInspectBlock,
     syncZoomFrame,
     livePage,
     liveWords,
@@ -2242,9 +2340,108 @@ export function InkEditor({
     </div>
   ) : null;
 
+  const figureContextToolbar = inkState.figure ? (
+    <div
+      className="scient-latex-context-toolbar scient-latex-figure-context"
+      data-context-presentation="inline"
+      role="toolbar"
+      aria-label={gt`Figure tools`}
+      data-context-name={gt`Figure`}
+      data-context-position={
+        inkState.figureWidth !== null
+          ? gt`Figure · ${{ width: inkState.figureWidth }}%`
+          : gt`Figure`
+      }
+      onClick={(event) => event.stopPropagation()}
+    >
+      {inkState.figureWidth !== null ? (
+        <DockMenu label={gt`Width`} icon={gt`Width`} commandScope="latex" side="top">
+          <MenuRadioGroup value={String(inkState.figureWidth)}>
+            {[40, 60, 80, 100].map((pct) => (
+              <DockCommandRadioItem
+                key={pct}
+                value={String(pct)}
+                disabled={readOnly}
+                onClick={() => runInkCommand({ kind: "setFigureWidth", widthPercent: pct })}
+              >
+                {`${pct}%`}
+              </DockCommandRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </DockMenu>
+      ) : null}
+      <DockButton
+        label={gt`Delete figure`}
+        icon={gt`Delete`}
+        disabled={readOnly}
+        onClick={() => runInkCommand({ kind: "deleteBlock" })}
+      />
+    </div>
+  ) : null;
+
+  const listingContextToolbar = inkState.listingInfo ? (
+    <div
+      className="scient-latex-context-toolbar scient-latex-listing-context"
+      data-context-presentation="inline"
+      role="toolbar"
+      aria-label={gt`Code block tools`}
+      data-context-name={gt`Code block`}
+      data-context-position={gt`Code`}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <DockButton
+        label={inkState.listingInfo.framed ? gt`Remove frame` : gt`Add frame`}
+        icon={gt`Frame`}
+        active={inkState.listingInfo.framed}
+        disabled={readOnly}
+        onClick={() =>
+          runInkCommand({ kind: "setListingStyle", framed: !inkState.listingInfo!.framed })
+        }
+      />
+      <DockButton
+        label={inkState.listingInfo.numbered ? gt`Hide line numbers` : gt`Show line numbers`}
+        icon={gt`Line numbers`}
+        active={inkState.listingInfo.numbered}
+        disabled={readOnly}
+        onClick={() =>
+          runInkCommand({ kind: "setListingStyle", numbered: !inkState.listingInfo!.numbered })
+        }
+      />
+      <DockButton
+        label={gt`Delete code block`}
+        icon={gt`Delete`}
+        disabled={readOnly}
+        onClick={() => runInkCommand({ kind: "deleteBlock" })}
+      />
+    </div>
+  ) : null;
+
+  const headingContextToolbar = inkState.heading ? (
+    <div
+      className="scient-latex-context-toolbar scient-latex-heading-context"
+      data-context-presentation="inline"
+      role="toolbar"
+      aria-label={gt`Heading tools`}
+      data-context-name={gt`Heading`}
+      data-context-position={gt`Heading ${{ level: inkState.heading.level }}`}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <DockButton
+        label={inkState.heading.numbered ? gt`Unnumbered` : gt`Numbered`}
+        icon={inkState.heading.numbered ? gt`Numbered` : gt`Unnumbered`}
+        active={inkState.heading.numbered}
+        disabled={readOnly || !hasAction("toggleHeadingNumbered")}
+        onClick={() => runAction("toggleHeadingNumbered")}
+      />
+    </div>
+  ) : null;
+
   const contextTools = (
     <LatexContextTools onPositionChange={setActiveObjectPosition} disabled={readOnly}>
       {tableContextToolbar}
+      {figureContextToolbar}
+      {listingContextToolbar}
+      {headingContextToolbar}
     </LatexContextTools>
   );
 
@@ -2268,6 +2465,12 @@ export function InkEditor({
     }
     if (inkState.listing) return gt`Code`;
     if (inkState.figure) return gt`Figure`;
+    if (inkState.blockKind === "slide") return gt`Slide`;
+    if (inkState.blockKind === "algorithm") return gt`Algorithm`;
+    if (inkState.blockKind === "colorBox") return gt`Color box`;
+    if (inkState.blockKind === "description") return gt`Description list`;
+    if (inkState.blockKind === "examList") return gt`Exam list`;
+    if (inkState.blockKind === "protected") return gt`Protected source`;
     if (inkState.title) return gt`Title`;
     return messages(WRITING_COMMAND_LABELS.text);
   })();
@@ -2494,7 +2697,7 @@ export function InkEditor({
             indentAfterHeading: layout.indentAfterHeading,
             documentClass: layout.documentClass,
             titlePage: false,
-            onDrop: () => {},
+            onDrop: handlePaperDrop,
           },
           references: referencesOpen,
           dock: dockRef,
@@ -2758,11 +2961,12 @@ export function InkEditor({
                   relativePath={settings.rootRelativePath ?? ""}
                   onCancel={returnToEditor}
                   onInsert={(choice) => {
+                    const widthFactor = choice.width > 1 ? choice.width / 100 : choice.width;
                     runInkCommand({
                       kind: "insertFigure",
                       path: choice.assetPath,
                       caption: choice.caption,
-                      ...(choice.width ? { width: `${choice.width}\\linewidth` } : {}),
+                      ...(choice.width ? { width: `${widthFactor}\\linewidth` } : {}),
                     });
                   }}
                 />
@@ -2837,6 +3041,93 @@ export function InkEditor({
             ) : null,
           status: (
             <>
+              {inspectedBlock ? (
+                <section
+                  data-scient-source-drawer="1"
+                  aria-label={gt`Protected LaTeX source`}
+                  style={{
+                    borderTop: "1px solid var(--border)",
+                    background: "var(--background)",
+                    color: "var(--foreground)",
+                    padding: "10px 14px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "8px",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "8px",
+                      fontSize: "12px",
+                    }}
+                  >
+                    <strong>{inspectedBlock.label}</strong>
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                      <button
+                        type="button"
+                        className="scient-latex-recovery-button"
+                        onClick={() => {
+                          const offset = inspectedBlock.from;
+                          setInspectedBlock(null);
+                          reveal(offset);
+                        }}
+                      >
+                        {gt`Open in Source`}
+                      </button>
+                      <button
+                        type="button"
+                        className="scient-latex-recovery-button"
+                        disabled={readOnly || inspectedBlock.draft === inspectedBlock.initial}
+                        onClick={applyInspectedBlock}
+                      >
+                        {gt`Apply`}
+                      </button>
+                      <button
+                        type="button"
+                        className="scient-latex-recovery-button"
+                        onClick={() => setInspectedBlock(null)}
+                      >
+                        {gt`Cancel`}
+                      </button>
+                    </div>
+                  </div>
+                  <textarea
+                    aria-label={gt`LaTeX block source`}
+                    value={inspectedBlock.draft}
+                    readOnly={readOnly}
+                    rows={5}
+                    onChange={(event) =>
+                      setInspectedBlock((current) =>
+                        current ? { ...current, draft: event.target.value } : null,
+                      )
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        setInspectedBlock(null);
+                      } else if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                        event.preventDefault();
+                        applyInspectedBlock();
+                      }
+                    }}
+                    style={{
+                      width: "100%",
+                      fontFamily: "var(--font-mono, monospace)",
+                      fontSize: "12px",
+                      lineHeight: 1.45,
+                      padding: "8px",
+                      border: "1px solid var(--border)",
+                      borderRadius: "6px",
+                      background: "var(--code-background, var(--card))",
+                      color: "var(--foreground)",
+                      resize: "vertical",
+                    }}
+                  />
+                </section>
+              ) : null}
               {visualNotice}
               {readerHost ? null : searchBar}
               {readerHost ? (

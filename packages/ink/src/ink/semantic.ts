@@ -20,6 +20,7 @@ export function nativeLayout(b: InkBlock) {
     !!b.rich ||
     !!b.figure ||
     !!b.figureLayout ||
+    !!b.placeholder ||
     !!b.equationNumber ||
     !!b.alignment ||
     !!b.callout ||
@@ -94,6 +95,7 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     return el;
   }
   if (b.protectedBlock) {
+    el.dataset.inkObject = "protected";
     el.style.cursor = "default";
     el.style.border = "1px dashed #cbd5e1";
     el.style.borderRadius = "6px";
@@ -106,12 +108,21 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     label.style.cssText =
       "font-family:system-ui,-apple-system,sans-serif;font-size:12px;color:#475569";
     label.textContent = b.protectedBlock.label;
+    const actions = document.createElement("span");
+    actions.style.cssText = "display:inline-flex;align-items:center;gap:6px";
+    const inspectBtn = document.createElement("button");
+    inspectBtn.type = "button";
+    inspectBtn.dataset.inkInspect = "1";
+    inspectBtn.textContent = "Edit here";
+    inspectBtn.style.cssText =
+      "font-family:system-ui,-apple-system,sans-serif;font-size:12px;padding:3px 8px;border:1px solid #cbd5e1;border-radius:4px;background:#ffffff;color:#1e293b;cursor:pointer";
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = protectedContent;
     button.style.cssText =
       "font-family:system-ui,-apple-system,sans-serif;font-size:12px;padding:3px 8px;border:1px solid #cbd5e1;border-radius:4px;background:#f8fafc;color:#1e293b;cursor:pointer";
-    el.append(label, button);
+    actions.append(inspectBtn, button);
+    el.append(label, actions);
     return el;
   }
   if (b.alignment) {
@@ -188,6 +199,7 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     el.style.textAlign = "center";
   }
   if (b.figure) {
+    el.dataset.inkObject = "figure";
     const frame = document.createElement("div");
     frame.dataset.inkFigure = "";
     frame.style.cssText =
@@ -417,6 +429,17 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
       const index = indices.get(n.from);
       r.textContent = n.text || "\u200b";
       if (index !== undefined) r.setAttribute("data-ink-field", String(index));
+      if (!n.text && b.placeholder && index === b.fields.length - 1) {
+        r.setAttribute("style", "display:inline-block;min-width:1px");
+        const wrap = document.createElement("span");
+        const hint = document.createElement("span");
+        hint.dataset.inkGuide = "1";
+        hint.setAttribute("aria-hidden", "true");
+        hint.style.cssText = "color:#94a3b8;font-style:italic;pointer-events:none;user-select:none";
+        hint.textContent = b.placeholder;
+        wrap.append(r, hint);
+        return wrap;
+      }
       if (!n.text)
         r.setAttribute("style", "display:inline-block;min-width:.55em;border-bottom:1px solid");
       return r;

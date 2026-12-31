@@ -1173,3 +1173,133 @@ it("renders Beamer slides, algorithms, color boxes, description lists, and exam 
     container.remove();
   }
 });
+
+it("renders % Guide: placeholders, opens and applies the in-place Protected Source Drawer, and wires figure/listing context tools and paper drop", async () => {
+  const container = document.createElement("div");
+  container.style.cssText = "height:640px;width:900px";
+  document.body.append(container);
+  try {
+    const initialTex = [
+      "\\documentclass{article}",
+      "\\begin{document}",
+      "\\section{Intro}",
+      "% Guide: Describe your motivation.",
+      "\\par",
+      "",
+      "\\begin{customunknown}",
+      "opaque block",
+      "\\end{customunknown}",
+      "\\end{document}",
+    ].join("\n");
+    let editVersion = 0;
+    const assemble = (contents: string) => {
+      const files = new Map([
+        [
+          "doc.tex",
+          {
+            contents,
+            revision: "r",
+            owner: { documentId: "doc.tex", editVersion },
+            truncated: false,
+          },
+        ],
+      ]);
+      const { document: doc, context } = assembleLatexProject("doc.tex", files, {
+        absent: { has: (p) => !files.has(p) },
+      });
+      return {
+        document: doc,
+        files,
+        editorSnapshot: createLatexEditorSourceSnapshot(doc.source, contents, context.setupSource),
+      };
+    };
+    let live = assemble(initialTex);
+    function Harness() {
+      const [current, setCurrent] = useState(live);
+      return (
+        <div style={{ height: 600 }}>
+          <LatexVisualEditor
+            draftKey={randomUUID()}
+            fileRevision="r"
+            disabled={false}
+            source={current.document.source}
+            sourceSnapshot={current.editorSnapshot}
+            readLiveProject={() => live}
+            onEditingChange={() => {}}
+            onOpenSource={() => {}}
+            onEdit={(request) => {
+              const plan = planVisualProjectEdit(
+                live.document,
+                request.edit,
+                live.files,
+                "doc.tex",
+                request.expectedTarget,
+              );
+              if (plan.error) return { accepted: false, reason: plan.error };
+              const patches = plan.edits.get("doc.tex")?.patches ?? [];
+              const nextSource = applyDocumentSourcePatches(live.document.source, patches);
+              editVersion++;
+              live = assemble(nextSource);
+              setCurrent(live);
+              return {
+                accepted: true,
+                snapshot: live.editorSnapshot,
+                inverseEdit: {
+                  source: nextSource,
+                  patches: invertLatexSourcePatches(request.snapshot.source, patches),
+                },
+              };
+            }}
+          />
+        </div>
+      );
+    }
+    await using screen = await render(<Harness />, { container, router: false });
+    const root = screen.container;
+
+    // 1. % Guide: placeholder hint is rendered cleanly
+    await expect
+      .poll(() => root.querySelector("[data-ink-guide]")?.textContent, { timeout: 20000 })
+      .toBe("Describe your motivation.");
+
+    // 2. Protected block card exposes "Edit here" which opens the in-place Protected Source Drawer
+    const inspectBtn = root.querySelector<HTMLButtonElement>('[data-ink-inspect="1"]');
+    expect(inspectBtn).toBeTruthy();
+    inspectBtn!.click();
+    await expect
+      .poll(() => root.querySelector("[data-scient-source-drawer]"), { timeout: 10000 })
+      .toBeTruthy();
+    const textarea = root.querySelector<HTMLTextAreaElement>(
+      "[data-scient-source-drawer] textarea",
+    )!;
+    expect(textarea.value).toContain("opaque block");
+    await userEvent.clear(textarea);
+    await userEvent.type(textarea, "Replaced in drawer.");
+    const applyBtn = Array.from(
+      root.querySelectorAll<HTMLButtonElement>("[data-scient-source-drawer] button"),
+    ).find((b) => b.textContent?.includes("Apply"));
+    expect(applyBtn).toBeTruthy();
+    applyBtn!.click();
+    await expect
+      .poll(() => root.querySelector("[data-scient-source-drawer]"), { timeout: 10000 })
+      .toBeNull();
+    expect(live.document.source).toContain("Replaced in drawer.");
+    expect(live.document.source).not.toContain("opaque block");
+    await expect
+      .poll(() => root.querySelector<HTMLElement>(".scient-latex-visual-paper"), { timeout: 10000 })
+      .toBeTruthy();
+
+    // 3. Dropping an image file onto the paper invokes the wired drop handler
+    const paper = root.querySelector<HTMLElement>(".scient-latex-visual-paper")!;
+    const dt = new DataTransfer();
+    dt.items.add(new File(["png"], "chart.png", { type: "image/png" }));
+    paper.dispatchEvent(
+      new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }),
+    );
+    await expect
+      .poll(() => root.textContent, { timeout: 10000 })
+      .toContain("Choose a root document before inserting a figure.");
+  } finally {
+    container.remove();
+  }
+});

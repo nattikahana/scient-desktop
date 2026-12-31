@@ -1,5 +1,5 @@
 import { latexGraphicsPaths } from "../latexGraphics";
-import { latexPreambleEnd } from "../latexSourceSyntax";
+import { latexPreambleEnd, latexSourceArgument } from "../latexSourceSyntax";
 import { latexVisualLayoutProfile } from "../latexVisualLayout";
 import { latexHeadingSource } from "../latexHeadingSource";
 import { inkContext, inkProse, statementBody, type InkContext } from "./inkProse";
@@ -90,11 +90,33 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
     | undefined;
   let rich = false,
     figure = false;
+  let hasProtectedChip = false;
   let offset = 0;
   let invalid = false;
-  function cell(value: string, base: number, flow = false, proof = false): InkNode {
+  function hasEditableRun(n: InkNode): boolean {
+    if (n.kind === "run") return n.text.trim().length > 0;
+    if (n.kind === "symbol") return false;
+    if (n.kind === "row")
+      return n.items.some(hasEditableRun) || (n.annotation ? hasEditableRun(n.annotation) : false);
+    if (n.kind === "grid") return n.rows.some((r) => r.some(hasEditableRun));
+    if (n.kind === "frac") return hasEditableRun(n.top) || hasEditableRun(n.bottom);
+    if (n.kind === "root")
+      return hasEditableRun(n.body) || (n.index ? hasEditableRun(n.index) : false);
+    return (
+      hasEditableRun(n.base) ||
+      (n.sup ? hasEditableRun(n.sup) : false) ||
+      (n.sub ? hasEditableRun(n.sub) : false)
+    );
+  }
+  function cell(
+    value: string,
+    base: number,
+    flow = false,
+    proof = false,
+    allowChips = false,
+  ): InkNode {
     const semanticMath =
-      /\\(?:left|right|text|mathrm|operatorname|mbox|mathbb|mathcal|underbrace|overbrace|overline|underline|bm|mathbf|textsf|textcolor)\b/u.test(
+      /\\(?:left|right|text|mathrm|operatorname|mbox|mathbb|mathds|mathcal|mathfrak|mathscr|underbrace|overbrace|overline|underline|bm|mathbf|boldsymbol|pmb|mathbfit|textsf|textcolor|binom|dbinom|tbinom|cfrac|nicefrac|boxed|cancel|bcancel|xcancel|overset|underset|stackrel|xrightarrow|xleftarrow|hat|widehat|tilde|widetilde|bar|vec|dot|ddot|dddot|check|breve|acute|grave|mathring|overrightarrow|overleftarrow|overleftrightarrow|sqrt\s*\[)\b/u.test(
         value,
       ) && !value.trimStart().startsWith("\\begin{");
     const macros = context.setup?.math.macros ?? {};
@@ -105,6 +127,19 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
         tree.items.some((n) => n.kind === "run" && !n.math && /[\\$~\t\r\n{}]/u.test(n.text)))
     ) {
       tree = inkProse(value, context, 0, value.length, 0, proof);
+      if (!tree && allowChips) {
+        let usedChip = false;
+        const fallback = inkProse(value, context, 0, value.length, 0, proof, {
+          allowProtectedChips: true,
+          onProtectedChip: () => {
+            usedChip = true;
+          },
+        });
+        if (fallback && hasEditableRun(fallback)) {
+          tree = fallback;
+          if (usedChip) hasProtectedChip = true;
+        }
+      }
       if (!tree) {
         invalid = true;
         return { kind: "row", items: [] };
@@ -162,6 +197,7 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
           visit(n.bottom, "denominator", styles);
           break;
         case "root":
+          if (n.index) visit(n.index, part, styles);
           visit(n.body, part, styles);
           break;
         case "script": {
@@ -255,9 +291,400 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
     }
     return result;
   }
+  function readRawTikzFigure(): InkNode | null {
+    const trimmed = source.trim();
+    if (
+      !trimmed.startsWith("\\begin{figure}") ||
+      !trimmed.endsWith("\\end{figure}") ||
+      !trimmed.includes("\\begin{tikzpicture}")
+    )
+      return null;
+    const panels: InkFigurePanel[] = [];
+    const treeItems: InkNode[] = [];
+    panelArtworks = new Map();
+    const subRanges: { from: number; to: number }[] = [];
+    const subRe =
+      /\\begin\{subfigure\}(?:\[[^\]]*\])?(?:\{([^{}]+)\})?([\s\S]*?)\\end\{subfigure\}/gu;
+    let sm: RegExpExecArray | null;
+    while ((sm = subRe.exec(source)) !== null) {
+      const subFrom = sm.index;
+      const subTo = sm.index + sm[0].length;
+      subRanges.push({ from: subFrom, to: subTo });
+      const tikzMatch = /\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/u.exec(sm[0]);
+      if (!tikzMatch) continue;
+      const panelId = `p${panels.length}`;
+      panelArtworks.set(panelId, { kind: "tikz", code: tikzMatch[0] });
+      let panelCaption: InkNode | undefined;
+      const capIdx = sm[0].indexOf("\\caption");
+      if (capIdx >= 0) {
+        const capArg = latexSourceArgument(source, subFrom + capIdx + "\\caption".length);
+        if (capArg && capArg.end <= subTo) {
+          panelCaption = cell(source.slice(capArg.from, capArg.to), capArg.from, true, false, true);
+          treeItems.push(panelCaption);
+        }
+      }
+      const widthRaw = sm[1]?.trim();
+      const width =
+        widthRaw && /^(\d*(?:\.\d+)?)\\(?:textwidth|linewidth|columnwidth)$/u.test(widthRaw)
+          ? Math.round(Number(/^(\d*(?:\.\d+)?)/u.exec(widthRaw)![1] || "1") * 100) + "%"
+          : undefined;
+      panels.push({
+        id: panelId,
+        ...(width ? { width } : {}),
+        ...(panelCaption ? { caption: panelCaption } : {}),
+        label: "(" + String.fromCharCode(97 + panels.length) + ")",
+      });
+    }
+    if (!panels.length) {
+      const tikzRe = /\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/gu;
+      let tm: RegExpExecArray | null;
+      while ((tm = tikzRe.exec(source)) !== null) {
+        const panelId = `p${panels.length}`;
+        panelArtworks.set(panelId, { kind: "tikz", code: tm[0] });
+        panels.push({ id: panelId });
+      }
+    }
+    if (!panels.length) return null;
+    // Locate outer figure \caption{...} outside any subfigure block.
+    let outerCaption: InkNode | undefined;
+    const capRe = /\\caption\b/gu;
+    let cm: RegExpExecArray | null;
+    while ((cm = capRe.exec(source)) !== null) {
+      if (subRanges.some((r) => cm!.index >= r.from && cm!.index < r.to)) continue;
+      let after = cm.index + cm[0].length;
+      if (source[after] === "[") {
+        const opt = latexSourceArgument(source, after, "[", "]");
+        if (opt) after = opt.end;
+      }
+      const capArg = latexSourceArgument(source, after);
+      if (capArg) {
+        outerCaption = cell(source.slice(capArg.from, capArg.to), capArg.from, true, false, true);
+        treeItems.push(outerCaption);
+        break;
+      }
+    }
+    figureLayout = {
+      panels,
+      ...(outerCaption ? { caption: outerCaption } : {}),
+    };
+    rich = true;
+    return { kind: "row", items: treeItems };
+  }
+
+  function readRawTabular(): InkNode | null {
+    const envMatch = /\\begin\{(tabularx|tabular|longtable)\}/u.exec(source);
+    if (!envMatch) return null;
+    const env = envMatch[1]!;
+    const closeTag = `\\end{${env}}`;
+    const closeAt = source.lastIndexOf(closeTag);
+    if (closeAt < envMatch.index) return null;
+    let cursor = envMatch.index + envMatch[0].length;
+    while (cursor < closeAt && /\s/u.test(source[cursor]!)) cursor++;
+    if (env === "tabularx") {
+      const wArg = latexSourceArgument(source, cursor);
+      if (!wArg || wArg.end > closeAt) return null;
+      cursor = wArg.end;
+      while (cursor < closeAt && /\s/u.test(source[cursor]!)) cursor++;
+    }
+    if (source[cursor] === "[") {
+      const opt = latexSourceArgument(source, cursor, "[", "]");
+      if (opt && opt.end <= closeAt) {
+        cursor = opt.end;
+        while (cursor < closeAt && /\s/u.test(source[cursor]!)) cursor++;
+      }
+    }
+    const specArg = latexSourceArgument(source, cursor);
+    if (!specArg || specArg.end > closeAt) return null;
+    const colAligns: ("left" | "center" | "right")[] = [];
+    const specStr = specArg.value;
+    const hasVerticalBars = specStr.includes("|");
+    for (let si = 0; si < specStr.length; si++) {
+      const c = specStr[si]!;
+      if (c === "c") colAligns.push("center");
+      else if (c === "r") colAligns.push("right");
+      else if (c === "l" || c === "X" || c === "Y" || c === "p" || c === "m" || c === "b") {
+        colAligns.push("left");
+        if (c === "p" || c === "m" || c === "b") {
+          const nested = latexSourceArgument(specStr, si + 1);
+          if (nested) si = nested.end - 1;
+        }
+      } else if (c === "@" || c === "!") {
+        const nested = latexSourceArgument(specStr, si + 1);
+        if (nested) si = nested.end - 1;
+      }
+    }
+    if (!colAligns.length) return null;
+
+    // Parse outer caption (outside tabular body, or inside longtable header).
+    let caption: InkNode | undefined;
+    const capRe = /\\caption\b/gu;
+    let capM: RegExpExecArray | null;
+    while ((capM = capRe.exec(source)) !== null) {
+      let after = capM.index + capM[0].length;
+      if (source[after] === "[") {
+        const opt = latexSourceArgument(source, after, "[", "]");
+        if (opt) after = opt.end;
+      }
+      const capArg = latexSourceArgument(source, after);
+      if (capArg) {
+        caption = cell(source.slice(capArg.from, capArg.to), capArg.from, true, false, true);
+        break;
+      }
+    }
+
+    // Split tabular body into rows by unescaped \\ (ignoring nested braces/environments).
+    const bodyStart = specArg.end;
+    const bodyEnd = closeAt;
+    const rawRows: { from: number; to: number }[] = [];
+    let rowFrom = bodyStart;
+    let braceDepth = 0;
+    let inMath = false;
+    let i = bodyStart;
+    while (i < bodyEnd) {
+      const ch = source[i]!;
+      if (ch === "%") {
+        const nl = source.indexOf("\n", i);
+        i = nl < 0 || nl >= bodyEnd ? bodyEnd : nl + 1;
+        continue;
+      }
+      if (ch === "\\" && i + 1 < bodyEnd) {
+        if (source[i + 1] === "\\" && braceDepth === 0 && !inMath) {
+          rawRows.push({ from: rowFrom, to: i });
+          i += 2;
+          // Skip optional \\[...], e.g. \\[-2mm]
+          let look = i;
+          while (look < bodyEnd && /[ \t]/u.test(source[look]!)) look++;
+          if (source[look] === "[") {
+            const opt = latexSourceArgument(source, look, "[", "]");
+            if (opt && opt.end <= bodyEnd) i = opt.end;
+          }
+          rowFrom = i;
+          continue;
+        }
+        i += 2;
+        continue;
+      }
+      if (ch === "$") inMath = !inMath;
+      else if (ch === "{") braceDepth++;
+      else if (ch === "}" && braceDepth > 0) braceDepth--;
+      i++;
+    }
+    if (rowFrom < bodyEnd) rawRows.push({ from: rowFrom, to: bodyEnd });
+
+    const rows: InkNode[][] = [];
+    const cells: InkCell[][] = [];
+    const rules: ("none" | "thin" | "thick")[] = [];
+    let skipLongtableBlock = false;
+    let sawHeaderRule = false;
+    for (const rawRow of rawRows) {
+      let rFrom = rawRow.from;
+      const rTo = rawRow.to;
+      let leadingRule: "none" | "thin" | "thick" = "none";
+      // Strip leading comments, whitespace, rule commands, and longtable section markers.
+      while (rFrom < rTo) {
+        while (rFrom < rTo && /\s/u.test(source[rFrom]!)) rFrom++;
+        if (rFrom < rTo && source[rFrom] === "%") {
+          const nl = source.indexOf("\n", rFrom);
+          rFrom = nl < 0 || nl >= rTo ? rTo : nl + 1;
+          continue;
+        }
+        const slice = source.slice(rFrom, rTo);
+        const ltMarker = /^\\(endfirsthead|endhead|endfoot|endlastfoot)\b/u.exec(slice);
+        if (ltMarker) {
+          skipLongtableBlock = ltMarker[1] === "endfirsthead" || ltMarker[1] === "endhead";
+          if (ltMarker[1] === "endlastfoot") skipLongtableBlock = false;
+          rFrom += ltMarker[0].length;
+          continue;
+        }
+        const ruleCmd = /^\\(hline|toprule|midrule|bottomrule|addlinespace)\b/u.exec(slice);
+        if (ruleCmd) {
+          if (ruleCmd[1] === "toprule" || ruleCmd[1] === "bottomrule") leadingRule = "thick";
+          else if (ruleCmd[1] !== "addlinespace" && leadingRule === "none") leadingRule = "thin";
+          if (rows.length === 1 && ruleCmd[1] !== "addlinespace") sawHeaderRule = true;
+          rFrom += ruleCmd[0].length;
+          continue;
+        }
+        const clineCmd = /^\\(?:cline|cmidrule)(?:\([^)]*\))?\{[^{}]*\}/u.exec(slice);
+        if (clineCmd) {
+          if (leadingRule === "none") leadingRule = "thin";
+          rFrom += clineCmd[0].length;
+          continue;
+        }
+        if (slice.startsWith("\\caption")) {
+          let after = rFrom + "\\caption".length;
+          if (source[after] === "[") {
+            const opt = latexSourceArgument(source, after, "[", "]");
+            if (opt && opt.end <= rTo) after = opt.end;
+          }
+          const capArg = latexSourceArgument(source, after);
+          if (capArg && capArg.end <= rTo) {
+            rFrom = capArg.end;
+            continue;
+          }
+        }
+        const lbl = /^\\label\{[^{}]*\}/u.exec(slice);
+        if (lbl) {
+          rFrom += lbl[0].length;
+          continue;
+        }
+        break;
+      }
+      if (skipLongtableBlock) continue;
+      const cleaned = source.slice(rFrom, rTo).trim();
+      if (!cleaned) {
+        if (leadingRule !== "none") rules[rows.length] = leadingRule;
+        continue;
+      }
+      if (leadingRule !== "none") rules[rows.length] = leadingRule;
+
+      // Split row into cells on unescaped & at brace depth 0 outside math.
+      const rawCells: { from: number; to: number }[] = [];
+      let cFrom = rFrom;
+      let cDepth = 0;
+      let cMath = false;
+      for (let k = rFrom; k < rTo; k++) {
+        const ch = source[k]!;
+        if (ch === "%") {
+          const nl = source.indexOf("\n", k);
+          k = nl < 0 || nl >= rTo ? rTo - 1 : nl;
+          continue;
+        }
+        if (ch === "\\" && k + 1 < rTo) {
+          k++;
+          continue;
+        }
+        if (ch === "$") cMath = !cMath;
+        else if (ch === "{") cDepth++;
+        else if (ch === "}" && cDepth > 0) cDepth--;
+        else if (ch === "&" && cDepth === 0 && !cMath) {
+          rawCells.push({ from: cFrom, to: k });
+          cFrom = k + 1;
+        }
+      }
+      rawCells.push({ from: cFrom, to: rTo });
+
+      const rIndex = rows.length;
+      const rowNodes: InkNode[] = [];
+      const rowDetails: InkCell[] = [];
+      let colCursor = 0;
+      for (const rc of rawCells) {
+        let cf = rc.from;
+        let ct = rc.to;
+        while (cf < ct && /\s/u.test(source[cf]!)) cf++;
+        while (ct > cf && /\s/u.test(source[ct - 1]!)) ct--;
+        let colSpan = 1;
+        let align = colAligns[colCursor] ?? "left";
+        const mcMatch = /^\\multicolumn\{(\d+)\}/u.exec(source.slice(cf, ct));
+        if (mcMatch) {
+          const specA = latexSourceArgument(source, cf + mcMatch[0].length);
+          const bodyA = specA && latexSourceArgument(source, specA.end);
+          if (specA && bodyA && bodyA.end <= ct) {
+            colSpan = Math.max(1, Number(mcMatch[1]));
+            if (specA.value.includes("c")) align = "center";
+            else if (specA.value.includes("r")) align = "right";
+            else if (specA.value.includes("l")) align = "left";
+            cf = bodyA.from;
+            ct = bodyA.to;
+          }
+        }
+        const start = fields.length;
+        const saved = offset;
+        const prior = invalid;
+        invalid = false;
+        let content: InkNode | null = null;
+        if (cf <= ct) {
+          content = cell(source.slice(cf, ct), cf, true, false, true);
+          if (invalid) {
+            content = null;
+            fields.length = ranges.length = start;
+            offset = saved;
+          } else {
+            for (let j = start; j < fields.length; j++) {
+              owners[j] = { row: rIndex, column: colCursor, loc: { from: cf, to: ct } };
+              fields[j] = { ...fields[j]!, cell: { row: rIndex, column: colCursor } };
+            }
+          }
+        }
+        invalid = prior;
+        rowDetails.push({
+          column: colCursor,
+          colSpan,
+          rowSpan: 1,
+          alignment: align,
+          locked: !content,
+        });
+        rowNodes.push(content ?? { kind: "row", items: [] });
+        colCursor += colSpan;
+      }
+      if (rowNodes.length) {
+        cells.push(rowDetails);
+        rows.push(rowNodes);
+      }
+    }
+    if (!rows.length) return null;
+    table = {
+      cells,
+      header: sawHeaderRule,
+      ...(caption ? { caption } : {}),
+      ...(rules.length ? { rules } : {}),
+      ...(!hasVerticalBars ? { borderless: true } : {}),
+    };
+    rich = true;
+    return { kind: "grid", env: "table", rows };
+  }
+
   function read(): InkNode | null {
-    if (!block.editable || node.attrs?.lockedSource || source.length > 16000) return null;
-    if (node.type === "paragraph") return cell(source, 0);
+    // Handle raw-block theorems/proofs, TikZ figures, and wrapped tables cleanly before fallback.
+    if (node.type === "latexRawBlock" && !node.attrs?.lockedSource && source.length <= 24000) {
+      const desc = context.statements.get(block.id);
+      if (desc && desc.environment) {
+        const lead = source.length - source.trimStart().length;
+        const trimmed = source.trim();
+        const body = statementBody(trimmed, desc.environment);
+        if (body && body.from < body.to) {
+          const qed = desc.end && /\\qedhere\s*\\\]\s*$/u.test(trimmed.slice(body.from, body.to));
+          statement = qed ? { ...desc, end: false } : desc;
+          const items: InkNode[] = [];
+          if (body.title) {
+            const arg = body.title;
+            if (desc.environment === "proof") statement = { ...statement, label: "" };
+            items.push({
+              kind: "row",
+              presentation: "note",
+              items: [cell(arg.value, lead + arg.from, true, false, true)],
+            });
+          }
+          items.push(cell(trimmed.slice(body.from, body.to), lead + body.from, true, qed, true));
+          return { kind: "row", items };
+        }
+      }
+      if (source.includes("\\begin{tikzpicture}") && /^\\begin\{figure\b/u.test(source.trim())) {
+        const fig = readRawTikzFigure();
+        if (fig) return fig;
+      }
+      if (/\\begin\{(?:tabularx?|longtable)\}/u.test(source)) {
+        const tab = readRawTabular();
+        if (tab) return tab;
+      }
+      // Plain prose raw blocks (e.g. a paragraph containing an unknown inline macro):
+      // keep editable prose around inline protected chips, while leaving pure unknown blocks protected.
+      if (!/^\\begin\{/u.test(source.trim()) && !/^\s*\\(?:newpage|clearpage)\s*$/u.test(source)) {
+        return cell(source, 0, true, false, true);
+      }
+      return null;
+    }
+    if (node.type === "paragraph" && !node.attrs?.lockedSource && source.length <= 24000) {
+      if (/\\begin\{(?:tabularx?|longtable)\}/u.test(source)) {
+        const tab = readRawTabular();
+        if (tab) return tab;
+      }
+      return cell(source, 0, false, false, true);
+    }
+    if (!block.editable || node.attrs?.lockedSource || source.length > 24000) return null;
+    if (node.type === "latexScientific" && /\\begin\{(?:tabularx?|longtable)\}/u.test(source)) {
+      const tab = readRawTabular();
+      if (tab) return tab;
+    }
     if (node.type === "latexDisplayMath") {
       equationNumber = context.equationNumbers.get(block.id);
       const macros = context.setup?.math.macros ?? {};
@@ -411,7 +838,7 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
         if (attrs.environment === "proof") statement = { ...statement, label: "" };
         items.push({ kind: "row", presentation: "note", items: [cell(arg.value, arg.from, true)] });
       }
-      items.push(cell(source.slice(body.from, body.to), body.from, true, qed));
+      items.push(cell(source.slice(body.from, body.to), body.from, true, qed, true));
       return { kind: "row", items };
     }
     if (
@@ -626,8 +1053,8 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
       rich = true;
       return { kind: "row", items: treeItems };
     }
-    if (attrs?.kind !== "table" || attrs.raw !== source || !Array.isArray(attrs.cellRanges))
-      return null;
+    if (attrs?.kind !== "table") return null;
+    if (attrs.raw !== source || !Array.isArray(attrs.cellRanges)) return readRawTabular();
     const meta = attrs.sourceMeta;
     const layout = meta?.tableLayout as (LatexTableCellLayout | null)[][] | undefined;
     const rows: InkNode[][] = [];
@@ -650,9 +1077,9 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
       return source.slice(from, to) === range.original ? { from, to } : null;
     }
     const captionRange = address(meta?.captionRange);
-    if (attrs.caption && !captionRange) return null;
+    if (attrs.caption && !captionRange) return readRawTabular();
     const caption = captionRange
-      ? cell(source.slice(captionRange.from, captionRange.to), captionRange.from)
+      ? cell(source.slice(captionRange.from, captionRange.to), captionRange.from, true, false, true)
       : undefined;
     for (const [r, line] of (attrs.cellRanges as (FieldRange | null)[][]).entries()) {
       const row: InkNode[] = [];
@@ -667,7 +1094,7 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
         invalid = false;
         let content: InkNode | null = null;
         if (loc && typeof meta?.lockedCells?.[r]?.[c] !== "string") {
-          content = cell(source.slice(loc.from, loc.to), loc.from);
+          content = cell(source.slice(loc.from, loc.to), loc.from, false, false, true);
           if (invalid) {
             content = null;
             fields.length = ranges.length = start;
@@ -691,7 +1118,16 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
       cells.push(details);
       rows.push(row);
     }
-    table = { cells, header: !!attrs.hasHeader, ...(caption ? { caption } : {}) };
+    const rules: ("none" | "thin" | "thick")[] = [];
+    if (/\\toprule\b/u.test(source)) rules[0] = "thick";
+    if (/\\midrule\b/u.test(source) && rows.length > 1) rules[1] = "thin";
+    if (/\\bottomrule\b/u.test(source)) rules[rows.length] = "thick";
+    table = {
+      cells,
+      header: !!attrs.hasHeader,
+      ...(caption ? { caption } : {}),
+      ...(rules.length ? { rules } : {}),
+    };
     return rows.length ? { kind: "grid", env: "table", rows } : null;
   }
   const tree = read();
@@ -741,6 +1177,7 @@ function describe(block: LatexVisualSourceBlock, gap: string, context: InkContex
     block,
     gap,
     panelArtworks,
+    hasProtectedChip,
   };
 }
 
@@ -1947,7 +2384,7 @@ export function createInkSession(
       const notation = cmd.notation.trim();
       if (!notation || notation.length > 2000) return false;
       const hasSlot = notation.includes("#0");
-      const expanded = hasSlot ? notation.replace("#0", selected) : notation;
+      const expanded = (hasSlot ? notation.replace("#0", selected) : notation).replaceAll("#?", "");
       if (cmd.display && !field.math) {
         const block = compileFresh(`\\[${eol}${expanded}${eol}\\]`, current.gap, "math");
         if (!block || !block.view.fields.length) return false;
@@ -2287,7 +2724,9 @@ export function createInkSession(
       blocks.every(
         (b) =>
           b.view.pageBreak ||
-          (b.view.tree && !b.view.table?.cells.some((row) => row.some((c) => c.locked))),
+          (b.view.tree &&
+            !b.hasProtectedChip &&
+            !b.view.table?.cells.some((row) => row.some((c) => c.locked))),
       ),
     figure(i: number) {
       const b = blocks[i],

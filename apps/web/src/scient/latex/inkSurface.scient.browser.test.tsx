@@ -981,3 +981,46 @@ it("always renders with Ink and never mounts ProseMirror even if legacy scient.i
     container.remove();
   }
 });
+
+it("renders clickable inline protected chips, indexed roots, binomials, and booktabs rules inside Ink", async () => {
+  const container = document.createElement("div");
+  container.style.cssText = "height:560px;width:860px";
+  document.body.append(container);
+  try {
+    const body = [
+      "Intro \\unknownmacro{arg} outro.",
+      "",
+      "$\\sqrt[3]{x} + \\binom{n}{k} + \\boxed{y}$",
+    ].join("\r\n");
+    const f = rangeFixture(body);
+    const revealed: number[] = [];
+    await using screen = await render(
+      <div style={{ height: 520 }}>
+        <LatexVisualEditor
+          draftKey={randomUUID()}
+          fileRevision="r"
+          disabled={false}
+          source={f.initial}
+          sourceSnapshot={f.read().editorSnapshot}
+          readLiveProject={f.read}
+          onEditingChange={() => {}}
+          onOpenSource={() => {}}
+          onOpenSourceAt={(offset) => revealed.push(offset)}
+          onEdit={f.write}
+        />
+      </div>,
+      { container, router: false },
+    );
+    const root = screen.container;
+    await expect
+      .poll(() => root.querySelector<HTMLButtonElement>("[data-ink-chip]"), { timeout: 20000 })
+      .toBeTruthy();
+    expect(root.querySelector("mroot")).toBeTruthy();
+    expect(root.querySelector('mfrac[linethickness="0"]')).toBeTruthy();
+    root.querySelector<HTMLButtonElement>("[data-ink-chip]")!.click();
+    expect(revealed.length).toBeGreaterThan(0);
+    expect(f.read().document.source).toBe(f.initial);
+  } finally {
+    container.remove();
+  }
+});

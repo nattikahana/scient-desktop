@@ -1,12 +1,13 @@
 import type { DocumentMathMacro } from "../latexDocumentMacros";
 import type { InkNode } from "../display";
+import mathSymbolCatalog from "../mathSymbolCatalog.json";
 // All positions are half-open UTF-16 offsets in the original paragraph.
 function run(source: string, from: number, to: number, math: boolean): InkNode {
   return { kind: "run", text: source.slice(from, to), from, to, math };
 }
 
 const maxDepth = 32;
-const special = /[\\{}^_$%&#~\r\n]/u;
+const special = /[\\{}^_$%&#~\r\n\t]/u;
 const environments = [
   "matrix",
   "pmatrix",
@@ -14,6 +15,7 @@ const environments = [
   "Bmatrix",
   "vmatrix",
   "Vmatrix",
+  "smallmatrix",
   "aligned",
   "align",
   "align*",
@@ -23,11 +25,167 @@ const environments = [
   "gather*",
   "multline",
   "multline*",
+  "split",
 ];
+
+// Populate all single-command symbols and functions from mathSymbolCatalog.json,
+// then overlay our curated glyph table so standard spellings stay exact.
+const catalogSymbols: Record<string, string> = {};
+for (const entry of mathSymbolCatalog as readonly {
+  readonly category: string;
+  readonly command: string;
+  readonly glyph?: string;
+}[]) {
+  if (!/^\\[A-Za-z]+$/u.test(entry.command)) continue;
+  const cmdName = entry.command.slice(1);
+  if (entry.glyph) catalogSymbols[cmdName] = entry.glyph;
+  else if (entry.category === "functions") catalogSymbols[cmdName] = cmdName;
+}
+
+const ACCENT_MARKS: Readonly<Record<string, string>> = {
+  hat: "^",
+  widehat: "^",
+  tilde: "~",
+  widetilde: "~",
+  bar: "\u00af",
+  overline: "\u00af",
+  vec: "\u2192",
+  dot: "\u02d9",
+  ddot: "\u00a8",
+  dddot: "\u20db",
+  ddddot: "\u20dc",
+  utilde: "~",
+  check: "\u02c7",
+  breve: "\u02d8",
+  acute: "\u00b4",
+  grave: "`",
+  mathring: "\u02da",
+  overrightarrow: "\u2192",
+  overleftarrow: "\u2190",
+  overleftrightarrow: "\u2194",
+  overarc: "\u2322",
+  wideparen: "\u2322",
+  undertilde: "~",
+  underrightarrow: "\u2192",
+  underleftarrow: "\u2190",
+  underleftrightarrow: "\u2194",
+};
 
 // Only control words with a single glyph or standard operator name.
 // Keep aliases separate in the source.
 const symbols: Readonly<Record<string, string>> = {
+  ...catalogSymbols,
+  coth: "coth",
+  thinspace: "\u2009",
+  medspace: "\u2005",
+  thickspace: "\u2004",
+  enspace: "\u2002",
+  enskip: "\u2002",
+  negthinspace: "",
+  negmedspace: "",
+  negthickspace: "",
+  space: " ",
+  // Specialist AMS/stmaryrd/wasysym/mathtools symbols without a catalog glyph field
+  idotsint: "\u222b\u22ef\u222b",
+  sqiint: "\u2a16",
+  sqiintop: "\u2a16",
+  landupint: "\u2a1a",
+  landupintop: "\u2a1a",
+  landdownint: "\u2a19",
+  landdownintop: "\u2a19",
+  varcopyright: "\u00a9",
+  invdiameter: "\u2349",
+  octagon: "\u2bc3",
+  Leftcircle: "\u25d0",
+  Rightcircle: "\u25d1",
+  HF: "\u2301",
+  photon: "\u223f",
+  gluon: "\u223f",
+  cent: "\u00a2",
+  ataribox: "\u25a1",
+  APLcomment: "\u235d",
+  APLdown: "\u2357",
+  APLinput: "\u235e",
+  APLstar: "\u235f",
+  APLup: "\u2350",
+  shortleftarrow: "\u2190",
+  shortrightarrow: "\u2192",
+  shortuparrow: "\u2191",
+  shortdownarrow: "\u2193",
+  leftrightarroweq: "\u2194",
+  curlyveedownarrow: "\u2193",
+  curlyveeuparrow: "\u2191",
+  nnwarrow: "\u2196",
+  nnearrow: "\u2197",
+  sswarrow: "\u2199",
+  ssearrow: "\u2198",
+  curlywedgeuparrow: "\u2191",
+  curlywedgedownarrow: "\u2193",
+  leftrightarrowtriangle: "\u21ff",
+  trianglelefteqslant: "\u22b4",
+  trianglerighteqslant: "\u22b5",
+  inplus: "\u2a2d",
+  niplus: "\u2a2e",
+  subsetplus: "\u2abf",
+  supsetplus: "\u2ac0",
+  subsetpluseq: "\u2ac1",
+  supsetpluseq: "\u2ac2",
+  minuso: "\u29b5",
+  baro: "\u29b6",
+  bbslash: "\u2afd",
+  moo: "\u2296",
+  lbag: "\u27c5",
+  rbag: "\u27c6",
+  oblong: "\u25ad",
+  fatslash: "\u2af8",
+  fatbslash: "\u2af7",
+  ldotp: ".",
+  vcentcolon: ":",
+  coloneq: "\u2254",
+  Coloneq: "\u2a74",
+  eqcolon: "\u2255",
+  Eqcolon: "\u2255",
+  Eqqcolon: "\u2255",
+  logof: "\u2310",
+  ntrianglelefteqslant: "\u22ec",
+  ntrianglerighteqslant: "\u22ed",
+  boxempty: "\u25a1",
+  bigcurlyvee: "\u22ce",
+  bigcurlywedge: "\u22cf",
+  bigbox: "\u25a1",
+  bigparallel: "\u2afc",
+  bignplus: "\u2a04",
+  nplus: "\u228e",
+  Yup: "\u2144",
+  Ydown: "\u2144",
+  Yleft: "\u227a",
+  Yright: "\u227b",
+  obar: "\u233d",
+  obslash: "\u29b8",
+  olessthan: "\u29c0",
+  ogreaterthan: "\u29c1",
+  ovee: "\u2295",
+  owedge: "\u2297",
+  varcurlyvee: "\u22ce",
+  varcurlywedge: "\u22cf",
+  vartimes: "\u00d7",
+  varotimes: "\u2297",
+  varoast: "\u229b",
+  varoslash: "\u2298",
+  varoplus: "\u2295",
+  varominus: "\u2296",
+  varovee: "\u2295",
+  varowedge: "\u2297",
+  varbigcirc: "\u25ef",
+  llfloor: "\u230a",
+  rrfloor: "\u230b",
+  llceil: "\u2308",
+  rrceil: "\u2309",
+  binampersand: "\u214b",
+  AA: "\u00c5",
+  O: "\u00d8",
+  mathcircumflex: "^",
+  ceil: "\u2308",
   lceil: "\u2308",
   rceil: "\u2309",
   lfloor: "\u230a",
@@ -266,16 +424,30 @@ const CALLIGRAPHIC: Readonly<Record<string, string>> = {
   Z: "𝒵",
 };
 
+export interface ParseMathOptions {
+  readonly allowProtectedChips?: boolean;
+  onProtectedChip?: () => void;
+}
+
 export function parseMath(
   source: string,
   start: number,
   end: number,
   macros?: Readonly<Record<string, DocumentMathMacro>>,
+  options?: ParseMathOptions,
 ): InkNode | undefined {
   let pos = start;
 
   function skipSpace() {
-    while (pos < end && /\s/u.test(source[pos]!)) pos++;
+    while (pos < end) {
+      if (/\s/u.test(source[pos]!)) {
+        pos++;
+      } else if (macros && source[pos] === "%") {
+        while (pos < end && source[pos] !== "\n") pos++;
+      } else {
+        break;
+      }
+    }
   }
 
   function skipBalanced(open: string, close: string): { from: number; to: number } | undefined {
@@ -336,9 +508,12 @@ export function parseMath(
         skipSpace();
         if (source[pos] === "[") {
           if (!macros) return;
-          const gap = /^\[(\d{1,2}(?:\.\d+)?)(?:pt|mm|ex|em)\]/u.exec(source.slice(pos, end));
+          const gap = /^\[(-?\d{1,3}(?:\.\d+)?)(?:pt|mm|cm|ex|em|mu)\]/u.exec(
+            source.slice(pos, end),
+          );
           if (!gap) return;
-          gaps[rows.length - 1] = Number(gap[1]);
+          const val = Number(gap[1]);
+          if (val > 0) gaps[rows.length - 1] = val;
           pos += gap[0].length;
           skipSpace();
         }
@@ -393,11 +568,23 @@ export function parseMath(
     pos++;
     const items: InkNode[] = [];
     while (pos < end && source[pos] !== "}") {
+      if (source[pos] === "\r" || source[pos] === "\n" || source[pos] === "\t") {
+        const from = pos;
+        while (pos < end && (source[pos] === "\r" || source[pos] === "\n" || source[pos] === "\t"))
+          pos++;
+        items.push({ kind: "symbol", text: " ", from, to: pos });
+        continue;
+      }
+      if (source[pos] === "~") {
+        const from = pos++;
+        items.push({ kind: "symbol", text: "\u00a0", from, to: pos });
+        continue;
+      }
       if (
         macros &&
         source[pos] === "\\" &&
         pos + 1 < end &&
-        " ,;:!&#%$".includes(source[pos + 1]!)
+        " ,;:!&#%$_{}".includes(source[pos + 1]!)
       ) {
         const from = pos;
         const ch = source[pos + 1]!;
@@ -474,7 +661,7 @@ export function parseMath(
       if (
         !name &&
         pos < end &&
-        ("{},;: !".includes(source[pos]!) || (macros && "&%$#".includes(source[pos]!)))
+        ("{},;: !|".includes(source[pos]!) || (macros && "&%$#_".includes(source[pos]!)))
       ) {
         const ch = source[pos++]!;
         return glyph(
@@ -486,17 +673,22 @@ export function parseMath(
                 ? "\u2004"
                 : ch === ":"
                   ? "\u2005"
-                  : ch,
+                  : ch === "|"
+                    ? "\u2016"
+                    : ch,
         );
       }
       if (
         macros &&
         (name === "notag" ||
           name === "nonumber" ||
+          name === "limits" ||
+          name === "nolimits" ||
           name === "displaystyle" ||
           name === "textstyle" ||
           name === "scriptstyle" ||
           name === "scriptscriptstyle" ||
+          name === "middle" ||
           name === "big" ||
           name === "Big" ||
           name === "bigg" ||
@@ -508,15 +700,23 @@ export function parseMath(
           name === "biggl" ||
           name === "biggr" ||
           name === "Biggl" ||
-          name === "Biggr")
+          name === "Biggr" ||
+          name === "hline" ||
+          name === "toprule" ||
+          name === "midrule" ||
+          name === "bottomrule")
       ) {
         return glyph("");
       }
-      if (macros && name === "label") {
+      if (macros && (name === "label" || name === "tag" || name === "cline")) {
+        if (name === "tag" && source[pos] === "*") pos++;
         if (!skipBalanced("{", "}")) return;
         return glyph("");
       }
-      if (macros && (name === "hspace" || name === "mspace")) {
+      if (
+        macros &&
+        (name === "hspace" || name === "mspace" || name === "mkern" || name === "kern")
+      ) {
         if (source[pos] === "*") pos++;
         if (!skipBalanced("{", "}")) return;
         return glyph("");
@@ -529,28 +729,138 @@ export function parseMath(
         name === "textsf" ||
         name === "textbf" ||
         name === "textit" ||
+        name === "textrm" ||
+        name === "textmd" ||
+        name === "textup" ||
+        name === "textsl" ||
+        name === "textsc" ||
+        name === "textnormal" ||
+        name === "texthebrew" ||
+        name === "textenglish" ||
         name === "mathsf" ||
-        name === "mathtt"
+        name === "mathtt" ||
+        name === "texttt"
       ) {
-        return textArg(true);
+        if (name === "operatorname" && source[pos] === "*") pos++;
+        skipSpace();
+        if (source[pos] === "{") return textArg(true);
+        const item = argument(depth + 1);
+        if (item) return item;
+        return;
       }
-      if (name === "mathbf" || name === "bm") {
+      if (
+        name === "phantom" ||
+        name === "hphantom" ||
+        name === "vphantom" ||
+        name === "smash" ||
+        name === "smasht" ||
+        name === "smashb" ||
+        name === "mathllap" ||
+        name === "mathclap" ||
+        name === "mathrlap" ||
+        name === "mathrel" ||
+        name === "mathbin" ||
+        name === "mathop" ||
+        name === "mathord" ||
+        name === "mathnormal" ||
+        name === "mathit"
+      ) {
+        if (depth >= maxDepth) return;
+        if (name === "smash" && source[pos] === "[") skipBalanced("[", "]");
+        skipSpace();
+        const item = argument(depth + 1);
+        if (!item) return;
+        return name === "mathit" ? { kind: "row", presentation: "italic", items: [item] } : item;
+      }
+      if (
+        name === "mathbf" ||
+        name === "bm" ||
+        name === "boldsymbol" ||
+        name === "pmb" ||
+        name === "mathbfit"
+      ) {
         if (depth >= maxDepth) return;
         skipSpace();
         const item = argument(depth + 1);
         if (!item) return;
         return { kind: "row", presentation: "vector", items: [item] };
       }
-      if (name === "mathbb" || name === "mathcal") {
+      if (
+        name === "mathbb" ||
+        name === "mathds" ||
+        name === "mathcal" ||
+        name === "mathfrak" ||
+        name === "mathscr"
+      ) {
         if (depth >= maxDepth) return;
         skipSpace();
         const item = argument(depth + 1);
         if (!item) return;
         return {
           kind: "row",
-          presentation: name === "mathbb" ? "blackboard" : "calligraphic",
+          presentation:
+            name === "mathbb" || name === "mathds"
+              ? "blackboard"
+              : name === "mathfrak"
+                ? "fraktur"
+                : name === "mathscr"
+                  ? "script"
+                  : "calligraphic",
           items: [item],
         };
+      }
+      if (name === "boxed" || name === "cancel" || name === "bcancel" || name === "xcancel") {
+        if (depth >= maxDepth) return;
+        skipSpace();
+        const item = argument(depth + 1);
+        if (!item) return;
+        return {
+          kind: "row",
+          presentation: name === "boxed" ? "boxed" : "cancel",
+          items: [item],
+        };
+      }
+      if (name === "cancelto") {
+        if (depth >= maxDepth) return;
+        skipSpace();
+        const val = argument(depth + 1);
+        skipSpace();
+        const body = val && argument(depth + 1);
+        if (!val || !body) return;
+        return {
+          kind: "row",
+          presentation: "overset",
+          annotation: val,
+          items: [{ kind: "row", presentation: "cancel", items: [body] }],
+        };
+      }
+      if (name === "sideset" || name === "sidesetr" || name === "sidesetl" || name === "sidesetn") {
+        if (depth >= maxDepth) return;
+        skipSpace();
+        const first = argument(depth + 1);
+        skipSpace();
+        const second = first && argument(depth + 1);
+        skipSpace();
+        const third = name === "sideset" ? second && argument(depth + 1) : undefined;
+        const parts = [first, second, third].filter((v): v is InkNode => Boolean(v));
+        if (parts.length) return { kind: "row", items: parts };
+      }
+      if (name === "stackrelthree") {
+        if (depth >= maxDepth) return;
+        skipSpace();
+        const top = argument(depth + 1);
+        skipSpace();
+        const mid = top && argument(depth + 1);
+        skipSpace();
+        const bot = mid && argument(depth + 1);
+        if (top && mid && bot) {
+          return {
+            kind: "row",
+            presentation: "underset",
+            annotation: bot,
+            items: [{ kind: "row", presentation: "overset", annotation: top, items: [mid] }],
+          };
+        }
       }
       if (name === "textcolor" && macros) {
         if (!skipBalanced("{", "}")) return;
@@ -558,28 +868,80 @@ export function parseMath(
         const body = group(depth + 1);
         return body;
       }
-      if (
-        macros &&
-        (name === "overline" ||
-          name === "underline" ||
-          name === "hat" ||
-          name === "widehat" ||
-          name === "tilde" ||
-          name === "widetilde" ||
-          name === "bar" ||
-          name === "vec")
-      ) {
+      if (name === "underline") {
         if (depth >= maxDepth) return;
         skipSpace();
         const item = argument(depth + 1);
         if (!item) return;
+        return { kind: "row", presentation: "underline", items: [item] };
+      }
+      if (Object.hasOwn(ACCENT_MARKS, name)) {
+        if (depth >= maxDepth) return;
+        skipSpace();
+        const item = argument(depth + 1);
+        if (!item) return;
+        if (name === "overline") return { kind: "row", presentation: "overline", items: [item] };
         return {
           kind: "row",
-          presentation: name === "underline" ? "underline" : "overline",
+          presentation: "accent",
+          accent: ACCENT_MARKS[name]!,
           items: [item],
         };
       }
-      if (macros && (name === "underbrace" || name === "overbrace")) {
+      if (name === "overset" || name === "underset" || name === "stackrel") {
+        if (depth >= maxDepth) return;
+        skipSpace();
+        const annotation = argument(depth + 1);
+        skipSpace();
+        const body = annotation && argument(depth + 1);
+        if (!annotation || !body) return;
+        return {
+          kind: "row",
+          presentation: name === "underset" ? "underset" : "overset",
+          annotation,
+          items: [body],
+        };
+      }
+      if (
+        name === "xrightarrow" ||
+        name === "xleftarrow" ||
+        name === "xRightarrow" ||
+        name === "xLeftarrow" ||
+        name === "xleftrightarrow"
+      ) {
+        if (depth >= maxDepth) return;
+        skipSpace();
+        if (source[pos] === "[") skipBalanced("[", "]");
+        skipSpace();
+        const above = group(depth + 1);
+        if (!above) return;
+        const arrowChar =
+          name === "xleftarrow"
+            ? "\u2190"
+            : name === "xRightarrow"
+              ? "\u21d2"
+              : name === "xLeftarrow"
+                ? "\u21d0"
+                : name === "xleftrightarrow"
+                  ? "\u2194"
+                  : "\u2192";
+        return {
+          kind: "row",
+          presentation: "overset",
+          annotation: above,
+          items: [glyph(arrowChar)],
+        };
+      }
+      if (name === "not") {
+        if (depth >= maxDepth) return;
+        skipSpace();
+        const next = argument(depth + 1);
+        if (!next) return glyph("\u2209");
+        if (next.kind === "symbol" && next.text.length === 1)
+          return { ...next, from, text: next.text + "\u0338" };
+        return { kind: "row", items: [glyph("/"), next] };
+      }
+      if (name === "underbrace" || name === "overbrace") {
         if (depth >= maxDepth) return;
         skipSpace();
         const body = group(depth + 1);
@@ -691,17 +1053,105 @@ export function parseMath(
         }
         return;
       }
-      if (name === "frac" || name === "dfrac" || name === "tfrac") {
-        const slot = () =>
-          macros && pos < end && /[0-9]/u.test(source[pos]!) ? argument(depth) : group(depth);
+      if (
+        name === "frac" ||
+        name === "dfrac" ||
+        name === "tfrac" ||
+        name === "cfrac" ||
+        name === "cfracleft" ||
+        name === "cfracright" ||
+        name === "nicefrac" ||
+        name === "binom" ||
+        name === "tbinom" ||
+        name === "dbinom"
+      ) {
+        if (name === "cfrac" && source[pos] === "[") skipBalanced("[", "]");
+        const slot = () => {
+          skipSpace();
+          return macros && pos < end && /[0-9]/u.test(source[pos]!)
+            ? argument(depth)
+            : group(depth);
+        };
         const top = slot();
         const bottom = top && slot();
-        if (top && bottom) return { kind: "frac", top, bottom };
+        if (top && bottom) {
+          const binom = name === "binom" || name === "tbinom" || name === "dbinom";
+          return { kind: "frac", top, bottom, ...(binom ? { binom: true } : {}) };
+        }
       } else if (name === "sqrt") {
+        skipSpace();
+        let index: InkNode | undefined;
+        if (source[pos] === "[") {
+          const opt = skipBalanced("[", "]");
+          if (!opt) return;
+          index = parseMath(source, opt.from, opt.to, macros, options);
+          if (!index) return;
+          skipSpace();
+        }
         const body = group(depth);
-        if (body) return { kind: "root", body };
+        if (body) return { kind: "root", body, ...(index ? { index } : {}) };
+      } else if (name === "root") {
+        skipSpace();
+        const ofAt = source.indexOf("\\of", pos);
+        if (ofAt > pos && ofAt < end) {
+          const index = parseMath(source, pos, ofAt, macros, options);
+          pos = ofAt + 3;
+          skipSpace();
+          const body = index && group(depth);
+          if (index && body) return { kind: "root", body, index };
+        }
+      } else if (
+        name === "unitone" ||
+        name === "unittwo" ||
+        name === "unitfrac" ||
+        name === "unitfracthree"
+      ) {
+        skipSpace();
+        const opt = source[pos] === "[" ? skipBalanced("[", "]") : undefined;
+        skipSpace();
+        const first = group(depth);
+        skipSpace();
+        const second = name === "unitfrac" || name === "unitfracthree" ? group(depth) : undefined;
+        if (first) {
+          const body: InkNode = second ? { kind: "frac", top: first, bottom: second } : first;
+          if (opt) {
+            const val = parseMath(source, opt.from, opt.to, macros, options);
+            if (val) return { kind: "row", items: [val, glyph("\u2009"), body] };
+          }
+          return body;
+        }
       } else if (Object.hasOwn(symbols, name)) {
         return { kind: "symbol", text: symbols[name]!, from, to: pos };
+      } else if (options?.allowProtectedChips && name) {
+        // Unknown math command in a mixed document: consume optional/braced arguments
+        // and keep it protected inline so surrounding math and prose stay editable.
+        let cursor = pos;
+        while (cursor < end) {
+          let next = cursor;
+          while (next < end && /[ \t]/u.test(source[next]!)) next++;
+          if (source[next] === "[") {
+            const saved = pos;
+            pos = next;
+            if (!skipBalanced("[", "]")) {
+              pos = saved;
+              break;
+            }
+            cursor = pos;
+          } else if (source[next] === "{") {
+            const saved = pos;
+            pos = next;
+            if (!skipBalanced("{", "}")) {
+              pos = saved;
+              break;
+            }
+            cursor = pos;
+          } else {
+            break;
+          }
+        }
+        pos = cursor;
+        options.onProtectedChip?.();
+        return glyph("\u2b1a", true);
       }
       return;
     }
@@ -734,7 +1184,11 @@ export function parseMath(
     const items: InkNode[] = [];
     let fences = 0;
     while (pos < end && source[pos] !== "}") {
-      if (source[pos] === "\r" || source[pos] === "\n") {
+      if (source[pos] === "\r" || source[pos] === "\n" || source[pos] === "\t") {
+        skipSpace();
+        continue;
+      }
+      if (macros && source[pos] === "%") {
         skipSpace();
         continue;
       }

@@ -15,6 +15,13 @@ export type InkRowPresentation =
   | "vector"
   | "blackboard"
   | "calligraphic"
+  | "fraktur"
+  | "script"
+  | "boxed"
+  | "cancel"
+  | "accent"
+  | "overset"
+  | "underset"
   | "overline"
   | "underbrace"
   | "overbrace"
@@ -51,6 +58,7 @@ export type InkNode =
       color?: string;
       scale?: number;
       level?: number;
+      accent?: string;
       annotation?: InkNode;
       items: InkNode[];
     }
@@ -70,8 +78,8 @@ export type InkNode =
       gaps?: number[];
       rows: InkNode[][];
     }
-  | { kind: "frac"; top: InkNode; bottom: InkNode }
-  | { kind: "root"; body: InkNode }
+  | { kind: "frac"; top: InkNode; bottom: InkNode; binom?: boolean }
+  | { kind: "root"; body: InkNode; index?: InkNode }
   | { kind: "script"; base: InkNode; sup?: InkNode; sub?: InkNode };
 
 export type InkAction =
@@ -253,6 +261,8 @@ export interface InkBlock {
     readonly cells: InkCell[][];
     readonly caption?: InkNode;
     readonly header: boolean;
+    readonly rules?: readonly ("none" | "thin" | "thick")[];
+    readonly borderless?: boolean;
   };
   readonly paragraph?: boolean;
 

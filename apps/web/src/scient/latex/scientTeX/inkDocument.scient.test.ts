@@ -848,3 +848,114 @@ it("supports table of contents, external and manual bibliographies, and empty ti
   expect(session.eligible).toBe(true);
   expect(session.paper.block(0).title).toEqual(["Untitled"]);
 });
+
+it("keeps unknown inline commands as protected chips while editing surrounding prose, and supports rich math, wrapped tables and TikZ figures", () => {
+  // 1. Inline protected chip keeps surrounding paragraph editable while strict eligible stays false.
+  const mixed = open("Before \\unknownmacro{arg} after.");
+  expect(mixed.eligible).toBe(false);
+  expect(mixed.canOpen).toBe(true);
+  const b0 = mixed.paper.block(0);
+  expect(b0.protectedBlock).toBeUndefined();
+  expect(b0.tree).toBeTruthy();
+  expect(b0.fields.some((f) => f.text.includes("Before"))).toBe(true);
+  expect(b0.fields.some((f) => f.text.includes("after"))).toBe(true);
+  const firstIdx = b0.fields.findIndex((f) => f.text.includes("Before"));
+  expect(
+    mixed.paper.replace(
+      mixed.paper.revision,
+      { block: 0, field: firstIdx, caret: 0 },
+      "X" + b0.fields[firstIdx]!.text,
+    ),
+  ).toBe(true);
+  expect(mixed.current().source).toContain("XBefore \\unknownmacro{arg} after.");
+  expect(mixed.paper.history(false)).toBe(true);
+  expect(mixed.current().source).toBe(mixed.initial);
+
+  // 2. Rich math constructs (\sqrt[3]{x}, \binom, \mathfrak, \boxed, \cancel, \overset, #? template).
+  const mathDoc = open(
+    "$\\sqrt[3]{x} + \\binom{n}{k} + \\mathfrak{g} + \\boxed{y} + \\cancel{z} + \\overset{a}{b} + \\coth t$",
+  );
+  expect(mathDoc.eligible).toBe(true);
+  expect(mathDoc.paper.block(0).protectedBlock).toBeUndefined();
+  const ins = open("Hello");
+  expect(
+    ins.paper.command!(ins.paper.revision, { block: 0, field: 0, caret: 5 }, 5, {
+      kind: "insertMath",
+      notation: "\\binom{#0}{#?}",
+      display: false,
+    }),
+  ).toBe(true);
+  expect(ins.current().source).toContain("$\\binom{}{}$");
+
+  // 3. Wrapped styled table with \renewcommand{\arraystretch}, \multicolumn, rules and editable cells.
+  const wrappedTable = open(
+    [
+      "\\begin{table}[ht]",
+      "{",
+      "\\renewcommand{\\arraystretch}{1.5}",
+      "\\begin{center}",
+      "\\begin{tabular}{|l|c|}",
+      "\\toprule",
+      "\\multicolumn{2}{|c|}{Header} \\\\",
+      "\\midrule",
+      "Alpha & Beta \\\\",
+      "\\bottomrule",
+      "\\end{tabular}",
+      "\\end{center}",
+      "}",
+      "\\caption{Wrapped table}",
+      "\\end{table}",
+    ].join("\r\n"),
+  );
+  const tb = wrappedTable.paper.block(0);
+  expect(tb.protectedBlock).toBeUndefined();
+  expect(tb.table?.cells.length).toBe(2);
+  expect(tb.table?.cells[0]![0]!.colSpan).toBe(2);
+  expect(tb.table?.rules?.[0]).toBe("thick");
+  const alphaField = tb.fields.findIndex((f) => f.text === "Alpha");
+  expect(alphaField).toBeGreaterThanOrEqual(0);
+  expect(
+    wrappedTable.paper.replace(
+      wrappedTable.paper.revision,
+      { block: 0, field: alphaField, caret: 5 },
+      "Alpha2",
+    ),
+  ).toBe(true);
+  expect(wrappedTable.current().source).toContain("Alpha2 & Beta");
+  expect(wrappedTable.paper.history(false)).toBe(true);
+  expect(wrappedTable.current().source).toBe(wrappedTable.initial);
+
+  // 4. Raw TikZ figure inside \begin{center} / \begin{subfigure} with % comments and editable caption.
+  const tikzFig = open(
+    [
+      "\\begin{figure}[htbp]",
+      "\\centering",
+      "% ===== (a) =====",
+      "\\begin{subfigure}{0.47\\textwidth}",
+      "\\centering",
+      "\\begin{tikzpicture}",
+      "\\draw (0,0) -- (1,1);",
+      "\\end{tikzpicture}",
+      "\\caption{Panel A}",
+      "\\end{subfigure}",
+      "\\caption{Main TikZ}",
+      "\\end{figure}",
+    ].join("\r\n"),
+  );
+  const fb = tikzFig.paper.block(0);
+  expect(fb.protectedBlock).toBeUndefined();
+  expect(fb.figureLayout?.panels).toHaveLength(1);
+  expect(tikzFig.artwork(0, "p0")).toMatchObject({ kind: "tikz" });
+  const mainCapIdx = fb.fields.findIndex((f) => f.text === "Main TikZ");
+  expect(mainCapIdx).toBeGreaterThanOrEqual(0);
+  expect(
+    tikzFig.paper.replace(
+      tikzFig.paper.revision,
+      { block: 0, field: mainCapIdx, caret: 9 },
+      "Main TikZ Edited",
+    ),
+  ).toBe(true);
+  expect(tikzFig.current().source).toContain("\\caption{Main TikZ Edited}");
+  expect(tikzFig.paper.history(false)).toBe(true);
+  expect(tikzFig.current().source).toBe(tikzFig.initial);
+});

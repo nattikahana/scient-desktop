@@ -179,7 +179,6 @@ it.each([
 });
 
 it.each([
-  "$\\sqrt[3]{x}$",
   "$\\fraction{x}{2}$",
   "$\\frac{x}$",
   "$\\frac{x}{y$",
@@ -194,6 +193,12 @@ it.each([
   "unclosed $x",
 ])("preserves the entire literal source for %s", (source) => {
   expect(parseLine(source)).toEqual(row(run(source, 0, false)));
+});
+
+it("parses indexed roots with exact UTF-16 source spans", () => {
+  expect(parseLine("$\\sqrt[3]{x}$")).toEqual(
+    row({ kind: "root", index: run("3", 7), body: run("x", 10) }),
+  );
 });
 
 it("bounds recursion and recovers at the next independent inline formula", () => {

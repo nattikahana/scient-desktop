@@ -4,7 +4,7 @@ import { latexHeadingSource } from "../latexHeadingSource";
 import { latexSourceArgument } from "../latexSourceSyntax";
 import type { LatexVisualSourceBlock } from "../latexVisualDocument";
 import type { LatexVisualSetup } from "./model";
-import { parseMath } from "./inkParse";
+import { parseMath, type ParseMathOptions } from "./inkParse";
 import type { InkBlock, InkNode, InkRowPresentation } from "../display";
 
 // A title lives outside the body. Only expose literal declarations with a
@@ -189,12 +189,13 @@ export function inkContext(
 
   for (const b of blocks) {
     if (b.node.type === "latexRawBlock") {
+      const trimmedRaw = b.source.trim();
       // Register labels inside raw blocks so cross-references in editable prose still resolve.
-      if (/\\begin\{table\b/u.test(b.source)) {
+      if (/^\\begin\{table\b/u.test(trimmedRaw)) {
         tableCounter++;
         const label = /\\label\{([^{}\\%\s]+)\}/u.exec(b.source);
         if (label) record(label[1]!, String(tableCounter), "table");
-      } else if (/\\begin\{figure\b/u.test(b.source)) {
+      } else if (/^\\begin\{figure\b/u.test(trimmedRaw)) {
         figureCounter++;
         const figNum = String(figureCounter);
         const subRe = /\\begin\{subfigure\}[\s\S]*?\\end\{subfigure\}/gu;
@@ -214,7 +215,13 @@ export function inkContext(
           if (!subLabels.has(lm[1]!)) record(lm[1]!, figNum, "figure");
         }
       } else {
-        const envMatch = /^\\begin\{([A-Za-z]+)\}/u.exec(b.source.trim());
+        // Also index any figures nested inside a proof/statement raw block.
+        for (const figMatch of b.source.matchAll(/\\begin\{figure\b[\s\S]*?\\end\{figure\}/gu)) {
+          figureCounter++;
+          const fl = /\\label\{([^{}\\%\s]+)\}/u.exec(figMatch[0]);
+          if (fl) record(fl[1]!, String(figureCounter), "figure");
+        }
+        const envMatch = /^\\begin\{([A-Za-z]+)\}/u.exec(trimmedRaw);
         const declaration = envMatch
           ? setup?.declarations.environments.get(envMatch[1]!)
           : undefined;
@@ -226,6 +233,20 @@ export function inkContext(
           const num = prefix + count;
           const label = statementBody(b.source, envMatch![1]!)?.label;
           if (label) record(label, num, "theorem");
+          statements.set(b.id, {
+            label: declaration.title + (num ? " " + num : ""),
+            italic: declaration.style === "plain",
+            end: false,
+            environment: envMatch![1]!,
+          });
+        } else if (envMatch && (envMatch[1] === "proof" || envMatch[1] === "abstract")) {
+          const env = envMatch[1];
+          statements.set(b.id, {
+            label: env === "abstract" ? "Abstract" : "Proof",
+            italic: false,
+            end: env === "proof" && !!setup?.declarations.defaultProofEnd,
+            environment: env,
+          });
         }
         for (const eqMatch of b.source.matchAll(
           /\\begin\{(equation|align|eqnarray|gather|subequations)\}[\s\S]*?\\end\{\1\}/gu,
@@ -432,6 +453,7 @@ export function inkProse(
   end = text.length,
   depth = 0,
   proof = false,
+  options?: ParseMathOptions,
 ): InkNode | null {
   if (depth >= 24 || start > end) return null;
   const items: InkNode[] = [];
@@ -439,7 +461,7 @@ export function inkProse(
   const fixed = (
     value: string,
     to: number,
-    options?: { reference?: boolean; chip?: boolean; footnote?: boolean },
+    opts?: { reference?: boolean; chip?: boolean; footnote?: boolean },
   ) => {
     items.push({
       kind: "symbol",
@@ -447,14 +469,19 @@ export function inkProse(
       from: at,
       to,
       prose: true,
-      ...(options?.reference ? { reference: true } : {}),
-      ...(options?.chip ? { chip: true } : {}),
-      ...(options?.footnote ? { footnote: true } : {}),
+      ...(opts?.reference ? { reference: true } : {}),
+      ...(opts?.chip ? { chip: true } : {}),
+      ...(opts?.footnote ? { footnote: true } : {}),
     });
     at = to;
   };
   while (at < end) {
     const ch = text[at]!;
+    if (ch === "%") {
+      const nl = text.indexOf("\n", at);
+      at = nl < 0 || nl >= end ? end : nl + 1;
+      continue;
+    }
     if (ch === "~") {
       fixed("\u00a0", at + 1);
       continue;
@@ -511,7 +538,7 @@ export function inkProse(
         // Skip single separator space after a switch command.
         if (inner < grp.to && text[inner] === " ") inner++;
       }
-      const body = inkProse(text, context, inner, grp.to, depth + 1, proof);
+      const body = inkProse(text, context, inner, grp.to, depth + 1, proof, options);
       if (!body) return null;
       if (pres || color || scale !== undefined) {
         items.push({
@@ -539,7 +566,7 @@ export function inkProse(
         const qed = /\\qedhere\s*$/u.exec(text.slice(from, last));
         if (qed) to = from + qed.index;
       }
-      const math = parseMath(text, from, to, context.setup?.math.macros ?? {});
+      const math = parseMath(text, from, to, context.setup?.math.macros ?? {}, options);
       if (!math) return null;
       items.push({ kind: "row", presentation: display ? "display" : "math", items: [math] });
       if (to !== last) fixed("\u25a1", last + close.length);
@@ -562,10 +589,102 @@ export function inkProse(
           mathStart = at + envMath[0].length;
           mathEnd = closeAt;
         }
-        const math = parseMath(text, mathStart, mathEnd, context.setup?.math.macros ?? {});
+        const math = parseMath(text, mathStart, mathEnd, context.setup?.math.macros ?? {}, options);
         if (!math) return null;
         items.push({ kind: "row", presentation: "display", items: [math] });
         at = closeAt + closeTag.length;
+        continue;
+      }
+      // Nested itemize / enumerate lists inside statements or proofs stay natively editable.
+      const envList = /^\\begin\{(itemize|enumerate)\}(?:\[[^\]]*\])?/u.exec(tail);
+      if (envList) {
+        const listEnv = envList[1]!;
+        const openTag = `\\begin{${listEnv}}`;
+        const closeTag = `\\end{${listEnv}}`;
+        const innerFrom = at + envList[0].length;
+        // Find depth-balanced closing tag and top-level \item positions.
+        let scan = innerFrom;
+        let nestedDepth = 1;
+        let closeAt = -1;
+        const itemStarts: { from: number; bodyFrom: number }[] = [];
+        while (scan < end && nestedDepth > 0) {
+          if (text.startsWith(openTag, scan)) {
+            nestedDepth++;
+            scan += openTag.length;
+            continue;
+          }
+          if (text.startsWith(closeTag, scan)) {
+            nestedDepth--;
+            if (nestedDepth === 0) {
+              closeAt = scan;
+              break;
+            }
+            scan += closeTag.length;
+            continue;
+          }
+          if (
+            nestedDepth === 1 &&
+            text.startsWith("\\item", scan) &&
+            !/[A-Za-z]/u.test(text[scan + 5] ?? "")
+          ) {
+            let bodyFrom = scan + 5;
+            while (bodyFrom < end && /[ \t]/u.test(text[bodyFrom]!)) bodyFrom++;
+            if (text[bodyFrom] === "[") {
+              const opt = latexSourceArgument(text, bodyFrom, "[", "]");
+              if (opt && opt.end <= end) {
+                bodyFrom = opt.end;
+                while (bodyFrom < end && /[ \t]/u.test(text[bodyFrom]!)) bodyFrom++;
+              }
+            }
+            itemStarts.push({ from: scan, bodyFrom });
+            scan = bodyFrom;
+            continue;
+          }
+          scan++;
+        }
+        if (closeAt < 0 || closeAt + closeTag.length > end) return null;
+        const listItems: InkNode[] = [];
+        for (let idx = 0; idx < itemStarts.length; idx++) {
+          const itemFrom = itemStarts[idx]!.bodyFrom;
+          const itemTo = idx + 1 < itemStarts.length ? itemStarts[idx + 1]!.from : closeAt;
+          const itemNode = inkProse(text, context, itemFrom, itemTo, depth + 1, proof, options);
+          if (!itemNode) return null;
+          listItems.push(itemNode);
+        }
+        if (listItems.length) {
+          items.push({
+            kind: "row",
+            presentation: listEnv === "enumerate" ? "orderedList" : "list",
+            items: listItems,
+          });
+          at = closeAt + closeTag.length;
+          continue;
+        }
+      }
+      // Inline TikZ / figure / center / tabular environments inside proofs stay protected as inline chips.
+      const envChip =
+        /^\\begin\{(tikzpicture|figure\*?|center|tabular|array)\}(?:\[[^\]]*\])?/u.exec(tail);
+      if (envChip) {
+        const closeTag = `\\end{${envChip[1]!}}`;
+        const closeAt = text.indexOf(closeTag, at + envChip[0].length);
+        if (closeAt < 0 || closeAt + closeTag.length > end) return null;
+        if (envChip[1] === "center") {
+          const inner = inkProse(
+            text,
+            context,
+            at + envChip[0].length,
+            closeAt,
+            depth + 1,
+            proof,
+            options,
+          );
+          if (inner) {
+            items.push(inner);
+            at = closeAt + closeTag.length;
+            continue;
+          }
+        }
+        fixed("\u2b1a", closeAt + closeTag.length, { chip: true });
         continue;
       }
       // Line break \\ or \\[6pt]
@@ -583,19 +702,54 @@ export function inkProse(
           continue;
         }
       }
-      if (/^\\[ #%&_${}]/u.test(tail)) {
-        fixed(text[at + 1]!, at + 2);
+      if (/^\\(?:\r?\n|[ \t#%&_${},;:!])/u.test(tail)) {
+        const c = text[at + 1]!;
+        if (c === "\r" || c === "\n") {
+          const step = c === "\r" && text[at + 2] === "\n" ? 3 : 2;
+          fixed(" ", at + step);
+        } else {
+          fixed(
+            c === "!"
+              ? ""
+              : c === ","
+                ? "\u2009"
+                : c === ";"
+                  ? "\u2004"
+                  : c === ":"
+                    ? "\u2005"
+                    : c === "\t"
+                      ? " "
+                      : c,
+            at + 2,
+          );
+        }
         continue;
       }
       // Word-level spacing / control commands without braces
-      const simpleWord = /^\\(noindent|par|quad|qquad|smallskip|medskip|bigskip)(?![A-Za-z])/u.exec(
-        tail,
-      );
+      const simpleWord =
+        /^\\(noindent|par|quad|qquad|smallskip|medskip|bigskip|centering|raggedright|raggedleft|newline|linebreak|pagebreak|qedhere|hline|toprule|midrule|bottomrule|addlinespace)(?![A-Za-z])/u.exec(
+          tail,
+        );
       if (simpleWord) {
         const cmd = simpleWord[1]!;
-        if (cmd === "noindent" || cmd === "par") {
+        if (
+          cmd === "noindent" ||
+          cmd === "par" ||
+          cmd === "centering" ||
+          cmd === "raggedright" ||
+          cmd === "raggedleft" ||
+          cmd === "hline" ||
+          cmd === "toprule" ||
+          cmd === "midrule" ||
+          cmd === "bottomrule" ||
+          cmd === "addlinespace"
+        ) {
           at += simpleWord[0].length;
-          if (cmd === "noindent" && text[at] === " ") at++;
+          if (text[at] === " ") at++;
+        } else if (cmd === "qedhere") {
+          fixed("\u25a1", at + simpleWord[0].length);
+        } else if (cmd === "newline" || cmd === "linebreak") {
+          fixed("\n", at + simpleWord[0].length);
         } else if (cmd === "quad") {
           fixed("\u2003", at + simpleWord[0].length);
         } else if (cmd === "qquad") {
@@ -633,22 +787,45 @@ export function inkProse(
           cursor = opt.end;
         }
       }
-      // Handle \hspace*{...}
-      if (name === "hspace" && text[cursor] === "*") cursor++;
+      // Handle \hspace*{...} and \vspace*{...}
+      if ((name === "hspace" || name === "vspace") && text[cursor] === "*") cursor++;
 
       const arg = latexSourceArgument(text, cursor);
-      if (!arg || arg.end > end) return null;
+      if (!arg || arg.end > end) {
+        // Standalone font-size switch without braces (e.g., \footnotesize text)
+        if (Object.hasOwn(FONT_SCALES, name)) {
+          at = cursor;
+          if (text[at] === " ") at++;
+          continue;
+        }
+        if (options?.allowProtectedChips) {
+          options.onProtectedChip?.();
+          fixed("\u2b1a", cursor, { chip: true });
+          continue;
+        }
+        return null;
+      }
 
       const style = marks.get(name);
       if (style) {
-        const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof);
+        const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
         if (!body) return null;
         items.push({ kind: "row", presentation: style, items: [body] });
+        at = arg.end;
+      } else if (Object.hasOwn(FONT_SCALES, name)) {
+        const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
+        if (!body) return null;
+        items.push({ kind: "row", scale: FONT_SCALES[name]!, items: [body] });
+        at = arg.end;
+      } else if (name === "mbox" || name === "text") {
+        const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
+        if (!body) return null;
+        items.push(body);
         at = arg.end;
       } else if (name === "textcolor") {
         const second = latexSourceArgument(text, arg.end);
         if (!second || second.end > end) return null;
-        const body = inkProse(text, context, second.from, second.to, depth + 1, proof);
+        const body = inkProse(text, context, second.from, second.to, depth + 1, proof, options);
         if (!body) return null;
         const resolved = context.colors[arg.value.trim()];
         items.push({
@@ -658,50 +835,66 @@ export function inkProse(
         });
         at = second.end;
       } else if (name === "url") {
-        const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof);
+        const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
         if (!body) return null;
         items.push({ kind: "row", presentation: "link", items: [body] });
         at = arg.end;
       } else if (name === "href") {
         const label = latexSourceArgument(text, arg.end);
         if (!label || label.end > end) return null;
-        const body = inkProse(text, context, label.from, label.to, depth + 1, proof);
+        const body = inkProse(text, context, label.from, label.to, depth + 1, proof, options);
         if (!body) return null;
         items.push({ kind: "row", presentation: "link", items: [body] });
         at = label.end;
       } else if (name === "footnote") {
-        const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof);
+        const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
         if (!body) return null;
         items.push({ kind: "row", presentation: "footnote", items: [body] });
         at = arg.end;
       } else if (name === "index" || name === "label") {
         fixed("", arg.end);
-      } else if (name === "hspace") {
+      } else if (name === "hspace" || name === "vspace") {
         fixed("", arg.end);
       } else if (name === "ref") {
         const number = context.numbers.get(arg.value);
-        if (!number) return null;
-        fixed(number, arg.end, { reference: true });
+        if (!number) {
+          if (!options?.allowProtectedChips) return null;
+          options.onProtectedChip?.();
+        }
+        fixed(number || "?", arg.end, { reference: true });
       } else if (name === "eqref") {
         const number = context.numbers.get(arg.value);
-        if (!number) return null;
-        fixed("(" + number + ")", arg.end, { reference: true });
+        if (!number) {
+          if (!options?.allowProtectedChips) return null;
+          options.onProtectedChip?.();
+        }
+        fixed("(" + (number || "?") + ")", arg.end, { reference: true });
       } else if (name === "subref") {
         const letter = context.subfigures.get(arg.value);
-        if (!letter) return null;
-        fixed("(" + letter + ")", arg.end, { reference: true });
+        if (!letter) {
+          if (!options?.allowProtectedChips) return null;
+          options.onProtectedChip?.();
+        }
+        fixed("(" + (letter || "?") + ")", arg.end, { reference: true });
       } else if (name === "pageref") {
-        if (!context.numbers.get(arg.value)) return null;
+        if (!context.numbers.get(arg.value)) {
+          if (!options?.allowProtectedChips) return null;
+          options.onProtectedChip?.();
+        }
         fixed("p.", arg.end, { reference: true });
-      } else if (name === "cite") {
-        const labels = arg.value.split(",").map((key) => context.citations.get(key.trim()));
-        if (!labels.every(Boolean)) return null;
+      } else if (name === "cite" || name === "citep" || name === "citet") {
+        const keys = arg.value.split(",").map((k) => k.trim());
+        const labels = keys.map((key) => context.citations.get(key));
+        if (!labels.every(Boolean)) {
+          if (!options?.allowProtectedChips) return null;
+          options.onProtectedChip?.();
+        }
+        const resolved = labels.map((v, i) => v || keys[i]!);
         const suffix = optArg ? ", " + optArg.value.trim() : "";
-        fixed("[" + labels.join(", ") + suffix + "]", arg.end, { reference: true });
+        fixed("[" + resolved.join(", ") + suffix + "]", arg.end, { reference: true });
       } else if (declared && !declared.optional && declared.args === 1) {
-        // Styled 1-arg prose macro (e.g. \newcommand{\station}[1]{\textsf{\textcolor{ink}{#1}}})
         const def = declared.def;
-        const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof);
+        const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
         if (!body) return null;
         const colorMatch = /\\(?:text)?color\{([A-Za-z][A-Za-z0-9-]*)\}/u.exec(def);
         const color = colorMatch ? context.colors[colorMatch[1]!] : undefined;
@@ -722,7 +915,6 @@ export function inkProse(
         });
         at = arg.end;
       } else if (declared && !declared.optional && declared.args >= 2) {
-        // Multi-argument declared drawing/pattern macro (e.g. \pattern{...}{...}{...}{...})
         let nextEnd = arg.end;
         let ok = true;
         for (let a = 1; a < declared.args; a++) {
@@ -735,14 +927,29 @@ export function inkProse(
           nextEnd = extra.end;
         }
         if (!ok) return null;
-        fixed("⬚", nextEnd, { chip: true });
+        fixed("\u2b1a", nextEnd, { chip: true });
+      } else if (options?.allowProtectedChips) {
+        let nextEnd = arg.end;
+        while (nextEnd < end) {
+          let look = nextEnd;
+          while (look < end && /[ \t]/u.test(text[look]!)) look++;
+          if (text[look] === "{") {
+            const extra = skipBalancedGroup(text, look, end);
+            if (!extra) break;
+            nextEnd = extra.end;
+          } else {
+            break;
+          }
+        }
+        options.onProtectedChip?.();
+        fixed("\u2b1a", nextEnd, { chip: true });
       } else {
         return null;
       }
       continue;
     }
     const from = at++;
-    while (at < end && !/[\\$~\n\r\t{}]/u.test(text[at]!)) at++;
+    while (at < end && !/[\\$%~\n\r\t{}]/u.test(text[at]!)) at++;
     items.push({ kind: "run", math: false, text: text.slice(from, at), from, to: at });
   }
   if (!items.length && start === end)

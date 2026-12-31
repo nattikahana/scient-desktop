@@ -177,10 +177,18 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
   const math = (tag: string) => document.createElementNS("http://www.w3.org/1998/Math/MathML", tag);
   function draw(n: InkNode, inMath = false): Element {
     if (n.kind === "symbol" && n.chip) {
-      const chip = document.createElement("span");
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.dataset.inkChip = "1";
+      chip.title = protectedContent;
       chip.style.cssText =
-        "display:inline-block;padding:0 4px;margin:0 2px;border:1px solid #cbd5e1;border-radius:3px;font-size:0.8em;background:#f8fafc;color:#475569;vertical-align:baseline";
+        "display:inline-block;padding:0 5px;margin:0 2px;border:1px solid #cbd5e1;border-radius:3px;font:12px/1.3 system-ui,-apple-system,sans-serif;background:#f8fafc;color:#475569;vertical-align:baseline;cursor:pointer";
       chip.textContent = n.text;
+      if (inMath) {
+        const wrap = math("mtext");
+        wrap.append(chip);
+        return wrap;
+      }
       return chip;
     }
     if (n.kind === "symbol" && n.prose && !n.reference) {
@@ -196,15 +204,56 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
         for (const item of n.items) group.append(draw(item, true));
         return group;
       }
-      if (style === "blackboard" || style === "calligraphic") {
+      if (
+        style === "blackboard" ||
+        style === "calligraphic" ||
+        style === "fraktur" ||
+        style === "script"
+      ) {
         const group = math("mrow");
-        group.setAttribute("mathvariant", style === "blackboard" ? "double-struck" : "script");
+        group.setAttribute(
+          "mathvariant",
+          style === "blackboard" ? "double-struck" : style === "fraktur" ? "fraktur" : "script",
+        );
         group.setAttribute(
           "style",
           style === "blackboard" ? "font-weight:bold" : "font-style:italic",
         );
         for (const item of n.items) group.append(draw(item, true));
         return group;
+      }
+      if (style === "boxed") {
+        const group = math("mrow");
+        group.setAttribute(
+          "style",
+          "border:1px solid currentColor;padding:1px 4px;display:inline-block",
+        );
+        for (const item of n.items) group.append(draw(item, true));
+        return group;
+      }
+      if (style === "cancel") {
+        const group = math("mrow");
+        group.setAttribute("style", "text-decoration:line-through");
+        for (const item of n.items) group.append(draw(item, true));
+        return group;
+      }
+      if (style === "accent") {
+        const over = math("mover");
+        over.setAttribute("accent", "true");
+        const body = math("mrow");
+        for (const item of n.items) body.append(draw(item, true));
+        const mark = math("mo");
+        mark.textContent = n.accent ?? "\u00af";
+        over.append(body, mark);
+        return over;
+      }
+      if (style === "overset" || style === "underset") {
+        const wrap = math(style === "overset" ? "mover" : "munder");
+        const body = math("mrow");
+        for (const item of n.items) body.append(draw(item, true));
+        const note = n.annotation ? draw(n.annotation, true) : math("mrow");
+        wrap.append(body, note);
+        return wrap;
       }
       if (style === "overline") {
         const over = math("mover");
@@ -392,10 +441,25 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
     }
     if (n.kind === "frac") {
       const r = math("mfrac");
+      if (n.binom) r.setAttribute("linethickness", "0");
       r.append(draw(n.top, true), draw(n.bottom, true));
+      if (n.binom) {
+        const group = math("mrow");
+        const open = math("mo");
+        open.textContent = "(";
+        const close = math("mo");
+        close.textContent = ")";
+        group.append(open, r, close);
+        return group;
+      }
       return r;
     }
     if (n.kind === "root") {
+      if (n.index) {
+        const r = math("mroot");
+        r.append(draw(n.body, true), draw(n.index, true));
+        return r;
+      }
       const r = math("msqrt");
       r.append(draw(n.body, true));
       return r;
@@ -489,8 +553,14 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
       "border-collapse:collapse;margin:auto;max-width:100%;color:inherit;font:inherit";
     if (b.table.caption) table.createCaption().append(draw(b.table.caption));
     const body = table.createTBody();
+    const rules = b.table.rules;
+    const borderless = b.table.borderless;
+    const ruleCss = (kind: "none" | "thin" | "thick" | undefined) =>
+      kind === "thick" ? "2px solid currentColor" : kind === "thin" ? "1px solid #8090a3" : "";
     for (const [r, row] of b.tree.rows.entries()) {
       const tr = body.insertRow();
+      const topRule = rules ? ruleCss(rules[r]) : "";
+      const bottomRule = rules ? ruleCss(rules[r + 1]) : "";
       for (const [j, part] of row.entries()) {
         const info = b.table.cells[r]![j]!;
         const cell = document.createElement(!r && b.table.header ? "th" : "td");
@@ -500,7 +570,11 @@ export function semanticRow(b: InkBlock, width: number, protectedContent: string
         cell.rowSpan = info.rowSpan;
         cell.setAttribute("aria-colindex", String(info.column + 1));
         cell.style.cssText =
-          "border:1px solid #8090a3;padding:4px 10px;text-align:" + info.alignment;
+          (borderless ? "border:none;" : "border:1px solid #8090a3;") +
+          (topRule ? "border-top:" + topRule + ";" : "") +
+          (bottomRule ? "border-bottom:" + bottomRule + ";" : "") +
+          "padding:4px 10px;text-align:" +
+          info.alignment;
         if (info.locked) {
           const button = document.createElement("button");
           button.type = "button";

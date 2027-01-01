@@ -18,6 +18,7 @@ import {
   numericCellRefuses,
   compileScientex,
   type LatexVisualDocument,
+  type LatexVisualSourceBlock,
 } from "../latexVisualDocument";
 import { mathSymbol, symbolChoices } from "./inkParse";
 import { unsafe } from "./inkFields";
@@ -199,17 +200,124 @@ export function createInkSession(
       ? prior
       : null;
   let bodyStart = documentStart(doc.source);
-  function describeDocument() {
-    return projected.map((b, i) =>
-      describe(
-        b,
-        doc.source.slice(b.to, projected[i + 1]?.from ?? b.to),
-        context,
+  const rawBlocks: (Entry | undefined)[] = [];
+  const lazyBlocks: (LatexVisualSourceBlock | undefined)[] = [];
+  const lazyGaps: (string | undefined)[] = [];
+  const lazyGapsBefore: (string | undefined)[] = [];
+  function loadLazyDocument() {
+    rawBlocks.length = 0;
+    lazyBlocks.length = 0;
+    lazyGaps.length = 0;
+    lazyGapsBefore.length = 0;
+    for (let i = 0; i < projected.length; i++) {
+      const b = projected[i]!;
+      rawBlocks.push(undefined);
+      lazyBlocks.push(b);
+      lazyGaps.push(doc.source.slice(b.to, projected[i + 1]?.from ?? b.to));
+      lazyGapsBefore.push(
         doc.source.slice(Math.max(i > 0 ? projected[i - 1]!.to : bodyStart, bodyStart), b.from),
-      ),
-    );
+      );
+    }
   }
-  const blocks = resume?.blocks.slice() ?? describeDocument();
+  function materializeAt(i: number): Entry | undefined {
+    const existing = rawBlocks[i];
+    if (existing) return existing;
+    const b = lazyBlocks[i];
+    if (!b) return undefined;
+    const entry = describe(b, lazyGaps[i]!, context, lazyGapsBefore[i]!);
+    rawBlocks[i] = entry;
+    lazyBlocks[i] = undefined;
+    lazyGaps[i] = undefined;
+    lazyGapsBefore[i] = undefined;
+    return entry;
+  }
+  function materializeAll() {
+    for (let i = 0; i < rawBlocks.length; i++) {
+      if (!rawBlocks[i]) materializeAt(i);
+    }
+  }
+  if (resume) {
+    for (const item of resume.blocks) {
+      rawBlocks.push(item);
+      lazyBlocks.push(undefined);
+      lazyGaps.push(undefined);
+      lazyGapsBefore.push(undefined);
+    }
+  } else {
+    loadLazyDocument();
+  }
+  const blocks: Entry[] = new Proxy(rawBlocks as Entry[], {
+    get(target, prop, receiver) {
+      if (typeof prop === "string") {
+        const idx = Number(prop);
+        if (Number.isInteger(idx) && idx >= 0 && idx < target.length) {
+          return materializeAt(idx);
+        }
+        if (prop === "splice") {
+          return (startAt: number, deleteCount?: number, ...items: Entry[]) => {
+            const count = deleteCount ?? target.length - startAt;
+            for (let k = startAt; k < Math.min(target.length, startAt + count); k++) {
+              materializeAt(k);
+            }
+            const undefs = items.map(() => undefined);
+            lazyBlocks.splice(startAt, count, ...undefs);
+            lazyGaps.splice(startAt, count, ...undefs);
+            lazyGapsBefore.splice(startAt, count, ...undefs);
+            return target.splice(startAt, count, ...items);
+          };
+        }
+        if (prop === "push") {
+          return (...items: Entry[]) => {
+            for (let k = 0; k < items.length; k++) {
+              lazyBlocks.push(undefined);
+              lazyGaps.push(undefined);
+              lazyGapsBefore.push(undefined);
+            }
+            return target.push(...items);
+          };
+        }
+        if (
+          prop === "slice" ||
+          prop === "map" ||
+          prop === "forEach" ||
+          prop === "some" ||
+          prop === "every" ||
+          prop === "findIndex" ||
+          prop === "entries"
+        ) {
+          return (...args: unknown[]) => {
+            materializeAll();
+            return (target[prop] as (...a: unknown[]) => unknown)(...args);
+          };
+        }
+      }
+      if (prop === Symbol.iterator) {
+        return () => {
+          materializeAll();
+          return target[Symbol.iterator]();
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+    set(target, prop, value, receiver) {
+      if (prop === "length") {
+        const nextLen = Number(value);
+        lazyBlocks.length = nextLen;
+        lazyGaps.length = nextLen;
+        lazyGapsBefore.length = nextLen;
+        return Reflect.set(target, prop, value, receiver);
+      }
+      if (typeof prop === "string") {
+        const idx = Number(prop);
+        if (Number.isInteger(idx) && idx >= 0) {
+          lazyBlocks[idx] = undefined;
+          lazyGaps[idx] = undefined;
+          lazyGapsBefore[idx] = undefined;
+        }
+      }
+      return Reflect.set(target, prop, value, receiver);
+    },
+  });
   let first = resume?.first ?? projected[0]?.from ?? 0;
   const eol = doc.source.includes("\r\n") ? "\r\n" : "\n";
   let sums = new Float64Array(0);
@@ -217,8 +325,17 @@ export function createInkSession(
     for (let j = i + 1; j < sums.length; j += j & -j) sums[j] = sums[j]! + delta;
   }
   function index() {
-    sums = new Float64Array(blocks.length + 1);
-    blocks.forEach((b, i) => shift(i, b.source.length + b.gap.length));
+    sums = new Float64Array(rawBlocks.length + 1);
+    for (let i = 0; i < rawBlocks.length; i++) {
+      const entry = rawBlocks[i];
+      if (entry) {
+        shift(i, entry.source.length + entry.gap.length);
+      } else {
+        const b = lazyBlocks[i]!;
+        const srcLen = macroOrigins.get(b)?.source.length ?? b.source.length;
+        shift(i, srcLen + (lazyGaps[i]?.length ?? 0));
+      }
+    }
   }
   index();
   function start(i: number) {
@@ -438,7 +555,11 @@ export function createInkSession(
     );
     first = prior?.first ?? projected[0]?.from ?? 0;
     blocks.length = 0;
-    for (const item of prior?.blocks ?? describeDocument()) blocks.push(item);
+    if (prior) {
+      for (const item of prior.blocks) blocks.push(item);
+    } else {
+      loadLazyDocument();
+    }
     if (prior) {
       // Bibliography data can arrive asynchronously while this side of
       // the transaction was detached. Refresh views without losing identity.

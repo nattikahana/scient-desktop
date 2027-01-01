@@ -22,12 +22,13 @@ import {
 } from "../display";
 import { type LatexTableCellLayout, latexVisualTablePresentation, tableRowRules } from "./tables";
 import { type LatexVisualSourceBlock } from "../latexVisualDocument";
-import { parseLine } from "./inkParse";
 import { type FieldRange } from "./fields";
 import {
   BlockState,
   listingTheme,
   cell,
+  registerCell,
+  parseFieldLine,
   makeDisplaySymbol,
   unwrapEnvironment,
   readListItems,
@@ -117,19 +118,23 @@ function readHeading(state: BlockState): InkNode | null {
   if (
     !h ||
     state.source.slice(h.end).trim() ||
-    !["section", "subsection", "subsubsection", "paragraph", "subparagraph"].includes(h.command)
+    !["chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"].includes(
+      h.command,
+    )
   )
     return null;
   state.heading = {
     level:
-      h.command === "paragraph"
-        ? 4
-        : h.command === "subparagraph"
-          ? 5
-          : Number(
-              state.node.attrs?.level ??
-                (h.command === "section" ? 1 : h.command === "subsection" ? 2 : 3),
-            ),
+      h.command === "chapter"
+        ? 1
+        : h.command === "paragraph"
+          ? 4
+          : h.command === "subparagraph"
+            ? 5
+            : Number(
+                state.node.attrs?.level ??
+                  (h.command === "section" ? 1 : h.command === "subsection" ? 2 : 3),
+              ),
     number: state.context.headings.get(state.block.id) ?? "",
     numbered: !h.starred,
     ...(state.context.headingSuccessors.get(state.block.id)
@@ -313,6 +318,10 @@ function readRaw(state: BlockState): InkNode | null | undefined {
     }
     if (/^\\begin\{verbatim\*?\}/u.test(state.source.trim()))
       return cell(state, state.source, 0, true);
+    if (/\\begin\{figure\*?\}/u.test(state.source)) {
+      const imgFig = readRawImageFigure(state);
+      if (imgFig) return imgFig;
+    }
     // Plain prose raw blocks (e.g. a paragraph containing an unknown inline macro):
     // keep editable prose around inline protected chips, while leaving pure unknown blocks protected.
     if (
@@ -403,8 +412,7 @@ function readDisplay(state: BlockState): InkNode | null | undefined {
       }
     }
     state.equationNumber = state.context.equationNumbers.get(state.block.id);
-    const macros = state.context.setup?.math.macros ?? {};
-    const parsed = parseLine(state.source, macros);
+    const parsed = parseFieldLine(state, state.source, 0);
     if (parsed.kind === "row" && parsed.equationNumber)
       state.equationNumber = parsed.equationNumber;
     // Verify the display math actually parsed (not left as literal text with backslashes).
@@ -417,7 +425,10 @@ function readDisplay(state: BlockState): InkNode | null | undefined {
     )
       return null;
     if (state.equationNumber) state.rich = true;
-    return cell(state, state.source, 0);
+    const hasRawText =
+      parsed.kind === "row" &&
+      parsed.items.some((n) => n.kind === "run" && !n.math && /[\\$~\t\r\n{}]/u.test(n.text));
+    return hasRawText ? cell(state, state.source, 0) : registerCell(state, parsed, state.source, 0);
   }
   if (state.node.type === "blockquote") {
     const env = state.source.startsWith("\\begin{quotation}") ? "quotation" : "quote";
@@ -465,6 +476,13 @@ function readScientific(state: BlockState): InkNode | null | undefined {
       ["fbox", "colorbox", "fcolorbox"].includes(String(attrs.environment))
     ) {
       return applyEmbedded(state, readBasicBox(state, state.source, 0, 0));
+    }
+    if (attrs.environment === "displayquote") {
+      const range = unwrapEnvironment(state, "displayquote");
+      if (!range) return null;
+      state.callout = { kind: "quote" };
+      state.rich = true;
+      return cell(state, state.source.slice(range.from, range.to), range.from, true);
     }
     if (layoutKind === "direction") {
       const env = String(attrs.environment ?? "");
@@ -837,11 +855,66 @@ function readText(state: BlockState): InkNode | null | undefined {
   }
 }
 
+function figureCaptionRange(source: string): FieldRange | null {
+  const match = /\\caption\*?\s*(?:\[[^\]]*\]\s*)?(?=\{)/u.exec(source);
+  if (!match) return null;
+  const arg = latexSourceArgument(source, match.index + match[0].length);
+  if (!arg) return null;
+  return { from: arg.from, to: arg.to, original: arg.value };
+}
+
+function readRawImageFigure(state: BlockState): InkNode | null {
+  const src = state.source;
+  if (
+    !/^\s*\\begin\{figure\*?\}/u.test(src) ||
+    !/\\end\{figure\*?\}\s*$/u.test(src) ||
+    /\\begin\{(?:tikzpicture|pgfpicture|subfigure|subtable|tabular|tabularx|longtable)\b/u.test(src)
+  )
+    return null;
+  const graphics = [
+    ...src.matchAll(/\\includegraphics\*?\s*(?:\[([^\]]*)\])?\s*\{([^{}\r\n]+)\}/gu),
+  ];
+  if (graphics.length !== 1) return null;
+  const match = graphics[0]!;
+  const opts = match[1] ?? "";
+  const imgPath = match[2]!.trim();
+  if (!imgPath || /[\\{}%#$:\0]/u.test(imgPath)) return null;
+  const wMatch = /\bwidth\s*=\s*(\d*(?:\.\d+)?)\s*\\(?:linewidth|textwidth|columnwidth)\b/u.exec(
+    opts,
+  );
+  const widthPct = wMatch
+    ? `${Math.max(20, Math.min(100, Math.round(Number(wMatch[1] || "1") * 100)))}%`
+    : undefined;
+  state.panelArtworks = new Map([
+    [
+      "p0",
+      {
+        kind: "image",
+        path: imgPath,
+        alt: "",
+        options: opts,
+        width: widthPct ?? "",
+      },
+    ],
+  ]);
+  const cap = figureCaptionRange(src);
+  const captionNode = cap ? cell(state, cap.original, cap.from, true) : undefined;
+  state.figureLayout = {
+    panels: [{ id: "p0", ...(widthPct ? { width: widthPct } : {}) }],
+    ...(captionNode ? { caption: captionNode } : {}),
+  };
+  state.rich = true;
+  return captionNode ? { kind: "row", items: [captionNode] } : { kind: "row", items: [] };
+}
+
 function readFigure(state: BlockState): InkNode | null | undefined {
   const attrs = state.node.attrs;
-  if (attrs?.kind === "figure" && attrs.raw === state.source && attrs.path && attrs.editable) {
-    const cap = attrs.sourceMeta?.captionRange as FieldRange | null;
-    if (!cap || state.source.slice(cap.from, cap.to) !== cap.original) return null;
+  if (attrs?.kind === "figure" && attrs.raw === state.source && attrs.path) {
+    const metaCap = attrs.sourceMeta?.captionRange as FieldRange | null;
+    const cap =
+      metaCap && state.source.slice(metaCap.from, metaCap.to) === metaCap.original
+        ? metaCap
+        : figureCaptionRange(state.source);
     state.figure = true;
     const wMatch =
       /\\includegraphics\s*\[[^\]]*\bwidth\s*=\s*(\d*(?:\.\d+)?)\s*\\(?:linewidth|textwidth|columnwidth)\b/u.exec(
@@ -850,7 +923,11 @@ function readFigure(state: BlockState): InkNode | null | undefined {
     state.figureWidth = wMatch
       ? Math.max(20, Math.min(100, Math.round(Number(wMatch[1] || "1") * 100)))
       : 80;
-    return cell(state, cap.original, cap.from);
+    return cap ? cell(state, cap.original, cap.from) : { kind: "row", items: [] };
+  }
+  if (state.node.type === "latexRawBlock" && /\\begin\{figure\*?\}/u.test(state.source)) {
+    const imgFig = readRawImageFigure(state);
+    if (imgFig) return imgFig;
   }
   if (
     attrs?.kind === "figureLayout" &&
@@ -1056,9 +1133,13 @@ function readTable(state: BlockState): InkNode | null {
 function read(state: BlockState): InkNode | null {
   if (
     state.context.title?.declarations.includes(state.block.id) ||
-    (state.node.attrs?.kind === "switch" && /^\\nocite\s*\{[^{}]+\}\s*$/u.test(state.source))
+    (state.node.attrs?.kind === "title" && !state.source.trim()) ||
+    (state.node.attrs?.kind === "switch" &&
+      /^\\(?:nocite\s*\{[^{}]+\}|(?:this)?pagestyle\s*\{[^{}]+\}|vspace\*?\s*\{[^{}]+\}|raggedbottom|flushbottom|smallskip|medskip|bigskip|vfill|sloppy|fussy|allowdisplaybreaks(?:\[\d\])?|onecolumn|twocolumn|noindent|frontmatter|mainmatter|backmatter|appendix|listoffigures|listoftables)\s*$/u.test(
+        state.source.trim(),
+      ))
   ) {
-    // These declarations print through a later title or bibliography.
+    // These declarations print through a later title, bibliography, or page layout.
     state.spacing = 0.05;
     return { kind: "row", items: [] };
   }

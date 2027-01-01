@@ -182,6 +182,71 @@ export function projectBlockMacros(doc: LatexVisualDocument, preamble: string) {
     cursor = to;
   }
   if (!calls.length) return doc.blocks;
+  // Fast path: splice isolated macro calls directly into doc.blocks without recompiling
+  // the entire document. Fall back to full-document compilation if any call straddles a block.
+  {
+    const fastOutput: LatexVisualSourceBlock[] = [];
+    let blkIdx = 0;
+    let fastOk = true;
+    for (const call of calls) {
+      while (blkIdx < doc.blocks.length && doc.blocks[blkIdx]!.to <= call.from) {
+        fastOutput.push(doc.blocks[blkIdx++]!);
+      }
+      const firstBlk = doc.blocks[blkIdx];
+      if (!firstBlk || firstBlk.from !== call.from) {
+        fastOk = false;
+        break;
+      }
+      let lastBlkIdx = blkIdx;
+      while (lastBlkIdx + 1 < doc.blocks.length && doc.blocks[lastBlkIdx + 1]!.from < call.to) {
+        lastBlkIdx++;
+      }
+      if (doc.blocks[lastBlkIdx]!.to !== call.to) {
+        fastOk = false;
+        break;
+      }
+      const expandedText = virtual.slice(call.start, call.end);
+      const subDoc = compileScientex(expandedText, 0, doc.setup);
+      if (subDoc.generated || !subDoc.blocks.length) {
+        fastOk = false;
+        break;
+      }
+      const nextPhysFrom = doc.blocks[lastBlkIdx + 1]?.from ?? call.to;
+      const tailGap = source.slice(call.to, nextPhysFrom);
+      for (const [k, block] of subDoc.blocks.entries()) {
+        const isLast = k === subDoc.blocks.length - 1;
+        const mapped: LatexVisualSourceBlock = {
+          ...block,
+          id: k ? firstBlk.id + ":m:" + k : firstBlk.id,
+          from: call.from,
+          to: isLast ? call.to : call.from,
+        };
+        macroOrigins.set(mapped, {
+          call,
+          bindings: call.bindings.flatMap(({ offset, argument, text }) => {
+            const local = offset - block.from;
+            if (
+              local < 0 ||
+              local + text.length > block.source.length ||
+              block.source.slice(local, local + text.length) !== text
+            )
+              return [];
+            return [{ offset: local, argument, text }];
+          }),
+          source: isLast ? source.slice(call.from, call.to) : "",
+          invocation: source.slice(call.from, call.to),
+          gap: isLast ? tailGap : expandedText.slice(block.to, subDoc.blocks[k + 1]!.from),
+          prologue: call.prologue,
+        });
+        fastOutput.push(mapped);
+      }
+      blkIdx = lastBlkIdx + 1;
+    }
+    if (fastOk) {
+      while (blkIdx < doc.blocks.length) fastOutput.push(doc.blocks[blkIdx++]!);
+      return fastOutput;
+    }
+  }
   virtual += source.slice(cursor);
   const projected = compileScientex(virtual, 0, doc.setup);
   if (projected.generated) return doc.blocks;

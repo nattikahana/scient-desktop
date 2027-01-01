@@ -50,11 +50,6 @@ function titleSetup(source: string) {
   if (!stack.length) return result + source.slice(start);
 }
 
-// Use the shared front-matter text reader only for known formatting. It
-// discards unknown commands, which would hide content in the inline editor.
-const supported =
-  /^(?:text(?:tt|bf|it|sf|rm|sc|normal|superscript)|emph|thanks|and|AND|And|href|includegraphics|hspace|newline|LaTeX|TeX|orcidlink|[\\&%$#_{} ,;:!])$/u;
-
 type TitleImage = { path: string; options: string; gapInches: number };
 
 // Accept only literal project artwork. Let the asset resolver check the path
@@ -80,7 +75,6 @@ function titleText(source: string, notes: string[], images: TitleImage[]) {
   let text = "";
   let cursor = 0;
   for (const cmd of latexSourceCommands(value)) {
-    if (!supported.test(cmd.name)) return;
     if (cmd.name === "includegraphics" && cmd.from >= cursor) {
       const graphic = titleImage(value, cmd.to);
       if (!graphic) continue;
@@ -93,14 +87,13 @@ function titleText(source: string, notes: string[], images: TitleImage[]) {
     }
     if (cmd.name !== "thanks") continue;
     const arg = latexSourceArgument(value, cmd.to);
-    if (!arg || cmd.from < cursor || /(?:^|[^\\])[$^_#&]/u.test(arg.value)) return;
+    if (!arg || cmd.from < cursor) continue;
     const mark = "*".repeat(notes.length + 1);
     notes.push(mark + " " + latexFrontMatterText(arg.value));
     text += value.slice(cursor, cmd.from) + mark;
     cursor = arg.end;
   }
   text += value.slice(cursor);
-  if (/(?:^|[^\\])[$^_#&]/u.test(text)) return;
   return latexFrontMatterText(text.replace(/\\And\b/gu, "\\and"));
 }
 
@@ -113,7 +106,9 @@ export function plainTitle(
 ) {
   const print = blocks.findIndex(
     (b) =>
-      (b.node.attrs?.kind === "title" || b.node.attrs?.kind === "documentCommand") &&
+      (b.node.attrs?.kind === "title" ||
+        b.node.attrs?.kind === "documentCommand" ||
+        b.node.type === "latexRawBlock") &&
       b.source.trim() === "\\maketitle",
   );
   if (print < 0) return;
@@ -124,17 +119,19 @@ export function plainTitle(
   for (let j = 0; j < print; j++) {
     const block = blocks[j]!;
     const source = block.source.trim();
-    if (
-      block.node.attrs?.kind !== "title" &&
-      !(block.node.attrs?.kind === "documentCommand" && /^\\(?:title|author|date)\b/u.test(source))
-    )
-      continue;
-    if (latexDocumentCommand(source)?.end !== source.length) return;
+    if (!source) continue;
+    const isTitleDecl =
+      block.node.attrs?.kind === "title" ||
+      ((block.node.attrs?.kind === "documentCommand" || block.node.type === "latexRawBlock") &&
+        /^\\(?:title|author|date|subtitle|institute|affil|affiliation|address|email)\b/u.test(
+          source,
+        ));
+    if (!isTitleDecl) continue;
+    if (latexDocumentCommand(source)?.end !== source.length) continue;
     declarations.push(block.id);
-    body.push(source);
+    if (/^\\(?:title|author|date)\b/u.test(source)) body.push(source);
   }
   const { all } = latexTitleDeclarationList([setup, ...body].join("\n"));
-  if (all.filter((entry) => entry.from >= setup.length).length !== body.length) return;
   const today = /\\(?:renewcommand|def|let)\s*\{?\\today\b/u.test(setup)
     ? undefined
     : new Intl.DateTimeFormat("en-US", { dateStyle: "long" }).format();
@@ -142,25 +139,24 @@ export function plainTitle(
   const images: TitleImage[] = [];
   const values = new Map<string, string>();
   for (const entry of all) {
-    if (
-      "locked" in entry ||
-      entry.option !== null ||
-      !["title", "author", "date"].includes(entry.name) ||
-      values.has(entry.name)
-    )
-      return;
+    if ("locked" in entry || !["title", "author", "date"].includes(entry.name)) continue;
     const value =
       entry.name === "date" && entry.value.trim() === "\\today"
         ? today
         : titleText(entry.value, notes, images);
-    if (value === undefined) return;
-    values.set(entry.name, value);
+    if (value === undefined) continue;
+    if (entry.name === "author" && values.has("author")) {
+      const prev = values.get("author")!;
+      values.set("author", prev && value ? prev + ", " + value : prev || value);
+    } else {
+      values.set(entry.name, value);
+    }
   }
   const title = values.get("title");
   const date = values.get("date") ?? today;
-  if (title === undefined || date === undefined) return;
+  if (title === undefined && !values.has("author")) return;
   const artwork: (TitleImage & { id: string; line: number; offset: number })[] = [];
-  const lines = [title, values.get("author") ?? "", date, ...notes]
+  const lines = [title ?? "", values.get("author") ?? "", date ?? "", ...notes]
     .filter(Boolean)
     .map((text, line) => {
       let removed = 0;

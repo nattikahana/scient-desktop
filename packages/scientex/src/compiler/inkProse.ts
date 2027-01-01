@@ -218,6 +218,7 @@ export function inkContext(
   const labelsList: { key: string; number: string; kind: string }[] = [];
   const citationsList: { key: string; number: string }[] = [];
   const counters = [0, 0, 0];
+  let chapterCounter = 0;
   let appendix = false;
   let eqCounter = 0;
   let eqPrefix = "";
@@ -550,13 +551,37 @@ export function inkContext(
     headingSuccessors.set(b.id, levelAfter >= 1 && levelAfter <= 5 ? levelAfter : 0);
     const info = latexHeadingSource(b.source);
     if (!info || info.starred) continue;
+    if (info.command === "chapter") {
+      chapterCounter++;
+      counters.fill(0);
+      const number =
+        appendix && chapterCounter <= 26
+          ? String.fromCharCode(64 + chapterCounter)
+          : String(chapterCounter);
+      headings.set(b.id, number);
+      headingsList.push({
+        level: 1,
+        number,
+        label: b.source.slice(info.title.from, info.title.to).trim(),
+      });
+      const key = info.label?.value;
+      if (key) record(key, number, "heading");
+      continue;
+    }
     const level = ["section", "subsection", "subsubsection"].indexOf(info.command);
     if (level < 0) continue;
     counters[level] = counters[level]! + 1;
     counters.fill(0, level + 1);
     const parts = counters.slice(0, level + 1).map(String);
-    if (appendix && counters[0]! > 0 && counters[0]! <= 26)
+    if (chapterCounter > 0) {
+      const chapStr =
+        appendix && chapterCounter <= 26
+          ? String.fromCharCode(64 + chapterCounter)
+          : String(chapterCounter);
+      parts.unshift(chapStr);
+    } else if (appendix && counters[0]! > 0 && counters[0]! <= 26) {
       parts[0] = String.fromCharCode(64 + counters[0]!);
+    }
     const number = parts.join(".");
     headings.set(b.id, number);
     headingsList.push({
@@ -654,7 +679,18 @@ export function existingStatementStyle(env: string, setup?: LatexVisualSetup, nu
   if (
     !setup?.declarations.environments.has(env) &&
     !setup?.declarations.unsupported.has(env) &&
-    (SCIENTIFIC_ENVIRONMENTS.has(env) || env === "thm" || env === "notation")
+    (SCIENTIFIC_ENVIRONMENTS.has(env) ||
+      env === "thm" ||
+      env === "notation" ||
+      env === "observation" ||
+      env === "fact" ||
+      env === "conjecture" ||
+      env === "assumption" ||
+      env === "axiom" ||
+      env === "exercise" ||
+      env === "question" ||
+      env === "solution" ||
+      env === "problem")
   ) {
     // Imported text can precede its definitions. Keep the visible
     // environment editable without synthesizing counters or declarations.
@@ -1466,12 +1502,12 @@ export function inkProse(
       at = arg.end;
       return true;
     }
-    if (name === "textcolor") {
+    if (name === "textcolor" || name === "colorbox") {
       const second = latexSourceArgument(text, arg.end);
       if (!second || second.end > end) return false;
       const body = inkProse(text, context, second.from, second.to, depth + 1, proof, options);
       if (!body) return false;
-      const resolved = context.colors[arg.value.trim()];
+      const resolved = name === "textcolor" ? context.colors[arg.value.trim()] : undefined;
       items.push({
         kind: "row",
         ...(resolved ? { color: resolved } : {}),

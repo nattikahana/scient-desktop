@@ -142,8 +142,12 @@ const symbols: Readonly<Record<string, string>> = {
   ldotp: ".",
   vcentcolon: ":",
   coloneq: "\u2254",
+  coloneqq: "\u2254",
+  defeq: "\u2254",
+  eqdef: "\u225d",
   Coloneq: "\u2a74",
   eqcolon: "\u2255",
+  eqqcolon: "\u2255",
   Eqcolon: "\u2255",
   Eqqcolon: "\u2255",
   logof: "\u2310",
@@ -861,14 +865,62 @@ export function parseMath(
     return { kind: "row", items };
   }
 
+  function remapAtomic(node: InkNode, atomFrom: number, atomTo: number): InkNode {
+    switch (node.kind) {
+      case "run":
+        return { ...node, from: atomFrom, to: atomTo };
+      case "symbol":
+        return { ...node, from: atomFrom, to: atomTo };
+      case "row":
+        return {
+          ...node,
+          items: node.items.map((item) => remapAtomic(item, atomFrom, atomTo)),
+          ...(node.annotation
+            ? { annotation: remapAtomic(node.annotation, atomFrom, atomTo) }
+            : {}),
+        };
+      case "frac":
+        return {
+          ...node,
+          top: remapAtomic(node.top, atomFrom, atomTo),
+          bottom: remapAtomic(node.bottom, atomFrom, atomTo),
+        };
+      case "script":
+        return {
+          ...node,
+          base: remapAtomic(node.base, atomFrom, atomTo),
+          ...(node.sup ? { sup: remapAtomic(node.sup, atomFrom, atomTo) } : {}),
+          ...(node.sub ? { sub: remapAtomic(node.sub, atomFrom, atomTo) } : {}),
+        };
+      case "root":
+        return {
+          ...node,
+          body: remapAtomic(node.body, atomFrom, atomTo),
+          ...(node.index ? { index: remapAtomic(node.index, atomFrom, atomTo) } : {}),
+        };
+      case "grid":
+        return {
+          ...node,
+          rows: node.rows.map((row) => row.map((c) => remapAtomic(c, atomFrom, atomTo))),
+        };
+      default:
+        return node;
+    }
+  }
+
   function expandMacro0(
+    macroName: string,
     def: string,
+    atomFrom: number,
+    atomTo: number,
+    depth: number,
     glyph: (text: string, chip?: boolean) => InkNode,
   ): InkNode | undefined {
     const trimmed = def
       .trim()
       .replace(/^\{([\s\S]*)\}$/u, "$1")
       .trim();
+    if (!trimmed) return glyph("");
     const op = /^\\operatorname\*?\{([^{}\\%]+)\}$/u.exec(trimmed);
     if (op) return glyph(op[1]!);
     const styled = /^\\(mathrm|text|textsf|mathsf|mathbf|textbf|mathtt)\{([^{}\\%]+)\}$/u.exec(
@@ -880,14 +932,29 @@ export function parseMath(
     const cal = /^\\mathcal\{([A-Z])\}$/u.exec(trimmed);
     if (cal) return glyph(CALLIGRAPHIC[cal[1]!] ?? cal[1]!);
     const m = /^\\([A-Za-z]+)(?:([_^])(?:\{\\([A-Za-z]+)\}|([0-9=+-])))?$/u.exec(trimmed);
-    if (!m || !Object.hasOwn(symbols, m[1]!)) return;
-    const base = glyph(symbols[m[1]!]!);
-    if (!m[2]) return base;
-    const script = m[4] ?? (m[3] && Object.hasOwn(symbols, m[3]) ? symbols[m[3]] : undefined);
-    if (!script) return;
-    return m[2] === "_"
-      ? { kind: "script", base, sub: glyph(script) }
-      : { kind: "script", base, sup: glyph(script) };
+    if (m && Object.hasOwn(symbols, m[1]!)) {
+      const base = glyph(symbols[m[1]!]!);
+      if (!m[2]) return base;
+      const script = m[4] ?? (m[3] && Object.hasOwn(symbols, m[3]) ? symbols[m[3]] : undefined);
+      if (script) {
+        return m[2] === "_"
+          ? { kind: "script", base, sub: glyph(script) }
+          : { kind: "script", base, sup: glyph(script) };
+      }
+    }
+    if (depth >= 4 || trimmed.length > 160 || !macros) return;
+    // Prevent self-recursion by masking the current macro name in the child parse.
+    const nextMacros: Record<string, DocumentMathMacro> = { ...macros };
+    delete nextMacros[macroName];
+    // Handle superscript/subscript-only macros like \newcommand{\T}{^{\!\mathsf{T}\!}} or \newcommand{\inv}{^{-1}}.
+    if ((trimmed[0] === "^" || trimmed[0] === "_") && trimmed.length > 1) {
+      const wrapped = "{}" + trimmed;
+      const parsed = parseMath(wrapped, 0, wrapped.length, nextMacros, options);
+      if (parsed) return remapAtomic(parsed, atomFrom, atomTo);
+      return;
+    }
+    const parsed = parseMath(trimmed, 0, trimmed.length, nextMacros, options);
+    if (parsed) return remapAtomic(parsed, atomFrom, atomTo);
   }
 
   // Math whitespace before a script is not a separate base. Preserve
@@ -1115,7 +1182,8 @@ export function parseMath(
         name === "bm" ||
         name === "boldsymbol" ||
         name === "pmb" ||
-        name === "mathbfit"
+        name === "mathbfit" ||
+        name === "mathbold"
       ) {
         if (depth >= maxDepth) return;
         skipSpace();
@@ -1310,18 +1378,61 @@ export function parseMath(
       const macro = macros && Object.hasOwn(macros, name) ? macros[name] : undefined;
       if (macro && !macro.optional) {
         if (macro.args === 0) {
-          return expandMacro0(macro.def, glyph);
+          return expandMacro0(name, macro.def, from, pos, depth, glyph);
         }
         if (macro.args === 1) {
           const def = macro.def.trim();
-          if (/^\\(?:bm|mathbf)\{#1\}$/u.test(def)) {
+          if (/^\{?#1\}?$/u.test(def)) {
+            if (depth >= maxDepth) return;
+            skipSpace();
+            return argument(depth + 1);
+          }
+          if (/^\\(?:bm|mathbf|boldsymbol|pmb|mathbold)\{#1\}$/u.test(def)) {
             if (depth >= maxDepth) return;
             skipSpace();
             const item = argument(depth + 1);
             if (!item) return;
             return { kind: "row", presentation: "vector", items: [item] };
           }
-          if (/^\\(?:textsf|textcolor|textbf|textit|mathrm)\b/u.test(def) && def.includes("#1")) {
+          const accentWrap =
+            /^\\(hat|widehat|tilde|widetilde|bar|vec|dot|ddot|check|breve|acute|grave|overline|underline)\{#1\}$/u.exec(
+              def,
+            );
+          if (accentWrap) {
+            if (depth >= maxDepth) return;
+            skipSpace();
+            const item = argument(depth + 1);
+            if (!item) return;
+            const wrapName = accentWrap[1]!;
+            if (wrapName === "overline" || wrapName === "underline")
+              return { kind: "row", presentation: wrapName, items: [item] };
+            const mark = ACCENT_MARKS[wrapName];
+            if (mark) return { kind: "row", presentation: "accent", accent: mark, items: [item] };
+          }
+          const styleWrap = /^\\(mathbb|mathds|mathcal|mathfrak|mathscr)\{#1\}$/u.exec(def);
+          if (styleWrap) {
+            if (depth >= maxDepth) return;
+            skipSpace();
+            const item = argument(depth + 1);
+            if (!item) return;
+            const wrapName = styleWrap[1]!;
+            return {
+              kind: "row",
+              presentation:
+                wrapName === "mathbb" || wrapName === "mathds"
+                  ? "blackboard"
+                  : wrapName === "mathfrak"
+                    ? "fraktur"
+                    : wrapName === "mathscr"
+                      ? "script"
+                      : "calligraphic",
+              items: [item],
+            };
+          }
+          if (
+            /^\\(?:textsf|textcolor|textbf|textit|mathrm|textsl|texttt|text)\b/u.test(def) &&
+            def.includes("#1")
+          ) {
             if (depth >= maxDepth) return;
             skipSpace();
             const item = textArg(depth + 1) ?? argument(depth + 1);
@@ -1372,6 +1483,20 @@ export function parseMath(
             };
             selectionScopes.set(wrapper, [{ from, to: pos, operatorEnd }]);
             return wrapper;
+          }
+          const parenFence = /^\{?(?:\\left\s*)?([([])\s*#1\s*(?:\\right\s*)?([\])])\}?$/u.exec(
+            def,
+          );
+          if (parenFence) {
+            if (depth >= maxDepth) return;
+            skipSpace();
+            const arg = group(depth + 1);
+            if (!arg) return;
+            return {
+              kind: "row",
+              stretchFences: true,
+              items: [glyph(parenFence[1]!), arg, glyph(parenFence[2]!)],
+            };
           }
           const symFence =
             /^\{?(?:\\left)?\\(lceil|lfloor|llbracket|langle)\s*#1\s*(?:\\right)?\\(rceil|rfloor|rrbracket|rangle)\}?$/u.exec(

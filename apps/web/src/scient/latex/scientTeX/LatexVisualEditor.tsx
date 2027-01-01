@@ -1,15 +1,12 @@
 import { createContext, useContext, useEffect, useState, type Ref } from "react";
 import { T, useGT } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import { useAssetUrlState } from "~/assets/assetUrls";
-import type { MarkdownCiteHandler } from "~/scient/markdownEditor/markdownCitation";
 import type { MarkdownPersistenceLease } from "../../markdownEditor/persistence/markdownPersistenceRegistry";
 import type { LatexInputState } from "../latexDocumentInputs";
 import { readLatexGraphicsPhysicalSize } from "../latexGraphicsImage";
 import { LatexDocumentPreparation } from "../latexOpeningPresentation";
-import type { LatexSourcePageAnchors } from "../latexPageAnchors";
 import { LatexResultFileDigests, latexPlacedImageUrl } from "../latexResultFileDigests";
 import type {
   LatexEditorSourceSnapshot,
@@ -20,7 +17,7 @@ import type { LatexVisualNavigation } from "../latexSourceNavigation";
 import type { LatexSourceOwner, ResolveLatexSourceOwner } from "../latexSourceSelection";
 import type { SourceOwner, SourceSessionHistory } from "../sourceSessionHistory";
 import { FigureImage } from "../FigureImage";
-import { compileGraphic } from "./graphic";
+import { figureCandidates, figureLayout, renderPdfFigure } from "./figurePreview";
 import { InkEditor } from "./InkEditor";
 import type { ReferenceFileCallbacks } from "./References";
 import { useDocumentOpening } from "./useDocumentOpening";
@@ -37,21 +34,6 @@ interface LatexVisualWorkspace {
 const LatexGraphicsPathsContext = createContext<readonly string[]>([]);
 const LatexRootContext = createContext<string | null>(null);
 
-function normalizeFigurePath(sourceRelativePath: string, figurePath: string): string | null {
-  if (/^(?:[A-Za-z][A-Za-z0-9+.-]*:|[A-Za-z]:[\\/]|[\\/])/u.test(figurePath)) return null;
-  const directory = sourceRelativePath.replaceAll("\\", "/").split("/").slice(0, -1);
-  const segments = [...directory, ...figurePath.replaceAll("\\", "/").split("/")];
-  const normalized: string[] = [];
-  for (const segment of segments) {
-    if (!segment || segment === ".") continue;
-    if (segment === "..") {
-      if (normalized.length === 0) return null;
-      normalized.pop();
-    } else normalized.push(segment);
-  }
-  return normalized.length > 0 ? normalized.join("/") : null;
-}
-
 function LatexFigureImage(props: {
   readonly fitPreview?: boolean;
   readonly alt: string;
@@ -62,22 +44,8 @@ function LatexFigureImage(props: {
 }) {
   const rootRelativePath = useContext(LatexRootContext);
   const searchPaths = useContext(LatexGraphicsPathsContext);
-  const candidates =
-    rootRelativePath === null
-      ? []
-      : [
-          ...new Set(
-            ["", ...searchPaths]
-              .map((base) =>
-                normalizeFigurePath(
-                  rootRelativePath,
-                  `${base}${base && !base.endsWith("/") ? "/" : ""}${props.path}`,
-                ),
-              )
-              .filter((value): value is string => value !== null),
-          ),
-        ];
-  const identity = JSON.stringify(candidates);
+  const candidates = figureCandidates(rootRelativePath, props.path, searchPaths);
+  const identity = JSON.stringify([props.workspace.environmentId, props.workspace.cwd, candidates]);
   const [attempt, setAttempt] = useState({ identity, index: 0 });
   const candidateIndex = attempt.identity === identity ? attempt.index : 0;
   const relativePath = candidates[candidateIndex] ?? null;
@@ -95,15 +63,31 @@ function LatexFigureImage(props: {
     asset._tag === "Success"
       ? latexPlacedImageUrl(asset.url, relativePath === null ? undefined : digests?.[relativePath])
       : null;
+  const pdfUrl = relativePath && /\.pdf$/iu.test(relativePath) ? imageUrl : null;
+  const [pdfPreview, setPdfPreview] = useState<{
+    source: string;
+    url: string;
+    width: number;
+    height: number;
+  } | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [intrinsic, setIntrinsic] = useState<{ url: string; width: number; height: number } | null>(
     null,
   );
-  if (
+  const advanceCandidate =
     candidateIndex + 1 < candidates.length &&
-    (asset._tag === "Failure" || (imageUrl !== null && failedUrl === imageUrl))
-  )
-    setAttempt({ identity, index: candidateIndex + 1 });
+    (asset._tag === "Failure" || (imageUrl !== null && failedUrl === imageUrl));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advance to next fallback image candidate asynchronously when current candidate fails
+  useEffect(() => {
+    if (!advanceCandidate) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) setAttempt({ identity, index: candidateIndex + 1 });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [advanceCandidate, identity, candidateIndex]);
   const previewIdentity = JSON.stringify([
     props.workspace.environmentId,
     props.workspace.cwd,
@@ -119,6 +103,7 @@ function LatexFigureImage(props: {
     const retry = () => {
       setTimedOutIdentity(null);
       setFailedUrl(null);
+      setAttempt({ identity, index: 0 });
       asset.refresh();
     };
     element.addEventListener("scient-latex-preview-fallback", fallback);
@@ -128,7 +113,36 @@ function LatexFigureImage(props: {
       element.removeEventListener("scient-latex-preview-retry", retry);
     };
   };
-  const authored = compileGraphic(props.width, props.options);
+  const request = timedOut || failedUrl === pdfUrl ? null : pdfUrl;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- PDF raster and blob lifetime follow the authorized file URL.
+  useEffect(() => {
+    if (!request) return;
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+    void renderPdfFigure(
+      request,
+      AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+    ).then(
+      ({ blob, width, height }) => {
+        if (controller.signal.aborted) return;
+        objectUrl = URL.createObjectURL(blob);
+        setPdfPreview({ source: request, url: objectUrl, width, height });
+      },
+      () => {
+        if (!controller.signal.aborted) setFailedUrl(request);
+      },
+    );
+    return () => {
+      controller.abort();
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+        setPdfPreview((current) => (current?.url === objectUrl ? null : current));
+      }
+    };
+  }, [request]);
+  const pdf = pdfPreview?.source === request ? pdfPreview : null;
+  const authored = figureLayout(props.width, props.options, pdf);
+  const previewUrl = pdfUrl ? (pdf?.url ?? null) : imageUrl;
   const graphics = props.fitPreview
     ? {
         ...authored,
@@ -144,7 +158,7 @@ function LatexFigureImage(props: {
   } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the image physical size over the environment connection, aborted when the URL changes
   useEffect(() => {
-    if (trimIdentity === "null" || !imageUrl) return;
+    if (trimIdentity === "null" || !imageUrl || pdfUrl) return;
     const controller = new AbortController();
     void readLatexGraphicsPhysicalSize(imageUrl, controller.signal).then(
       (size) => {
@@ -161,7 +175,7 @@ function LatexFigureImage(props: {
       },
     );
     return () => controller.abort();
-  }, [imageUrl, trimIdentity]);
+  }, [imageUrl, trimIdentity, pdfUrl]);
   const failed =
     asset._tag === "Failure" ||
     (failedUrl !== null && (imageUrl === null || failedUrl === imageUrl)) ||
@@ -171,18 +185,19 @@ function LatexFigureImage(props: {
     <FigureImage
       graphics={graphics}
       attachPreview={attachPreview}
-      imageUrl={imageUrl}
+      imageUrl={pdfUrl ? (pdf?.url ?? null) : imageUrl}
       alt={props.alt || props.path}
       intrinsic={
-        intrinsic?.url === imageUrl ? { width: intrinsic.width, height: intrinsic.height } : null
+        pdf ??
+        (intrinsic?.url === imageUrl ? { width: intrinsic.width, height: intrinsic.height } : null)
       }
-      size={physical?.url === imageUrl ? physical.size : null}
+      size={pdf ?? (physical?.url === imageUrl ? physical.size : null)}
       failed={failed}
-      loaded={loadedUrl === imageUrl}
-      onReady={() => setLoadedUrl(imageUrl)}
+      loaded={loadedUrl === previewUrl}
+      onReady={() => setLoadedUrl(previewUrl)}
       onError={() => setFailedUrl(imageUrl)}
       onMeasure={(size) => {
-        if (imageUrl) setIntrinsic({ url: imageUrl, ...size });
+        if (!pdf && imageUrl) setIntrinsic({ url: imageUrl, ...size });
       }}
     />
   );
@@ -205,6 +220,9 @@ export type LatexVisualOpenResult =
     };
 
 export interface LatexVisualEditorProps {
+  readonly compiledBibliography?: string | undefined;
+  readonly bibliographyBuildTime?: number | null | undefined;
+  readonly citationOpener?: import("../source/useLatexCitationOpener").LatexCitationOpener | null;
   stableOpening?: boolean;
   onOpenResult?: ((result: LatexVisualOpenResult) => void) | undefined;
   /** Confirms accepted reference edits through their owning file sessions. */
@@ -224,12 +242,8 @@ export interface LatexVisualEditorProps {
   readonly fileRevision: string;
   readonly source: string;
   readonly sourceSnapshot: LatexEditorSourceSnapshot;
-  readonly compiledBibliography?: string | null;
   /** The project's assembly is incomplete: a reference shows its key until it is not. */
   readonly projectIncomplete?: boolean;
-  readonly missingPreambleInput?: string | undefined;
-  /** Where the pages of the last build that compiled this exact source begin. */
-  readonly pageAnchors?: LatexSourcePageAnchors | null;
   readonly rootRelativePath?: string | null;
   readonly disabled: boolean;
   /** Only owner-approved changes reach the display. */
@@ -255,8 +269,6 @@ export interface LatexVisualEditorProps {
   readonly resolveSourceOwner?: ResolveLatexSourceOwner;
   readonly onRevealSource?: ((owner: LatexSourceOwner) => void) | undefined;
   readonly sourceNavigationTarget?: LatexVisualNavigation | null | undefined;
-  readonly citationSource?: (ScopedThreadRef & { cwd: string }) | undefined;
-  readonly onCite?: MarkdownCiteHandler | undefined;
   readonly onOpenFileSource?: (path: string, line?: number) => void;
   readonly referenceFiles?: ReferenceFileCallbacks | undefined;
   readonly sourceError?: string | null;
@@ -326,12 +338,12 @@ export function LatexVisualEditor(props: LatexVisualEditorProps) {
       onJournalResolved={() =>
         setRecoveryPrepared((current) => (current === recoveryPrepared ? null : current))
       }
-      renderFigure={(image, paths) => (
+      renderFigure={(image, paths, inline) => (
         <LatexRootContext value={props.rootRelativePath ?? props.relativePath ?? null}>
           <LatexGraphicsPathsContext value={paths}>
             <LatexFigureImage
               {...image}
-              fitPreview
+              fitPreview={!inline}
               workspace={{
                 draftKey: props.draftKey,
                 environmentId: props.environmentId ?? null,

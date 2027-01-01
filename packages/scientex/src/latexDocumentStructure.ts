@@ -356,21 +356,6 @@ export function isLatexTitleBlockCommand(name: string): boolean {
   return TITLE_BLOCK_COMMANDS.has(name);
 }
 
-/**
- * Front matter a class prints only in a running head or a page footer, or not at all
- * (acmart's CCS XML). Visual shows it as a small locked piece where it stands.
- */
-export const LATEX_RUNNING_FRONT_MATTER = new Set([
-  "preprint",
-  "titlerunning",
-  "authorrunning",
-  "shorttitle",
-  "received",
-  "CCSXML",
-  // Beamer's `\subject` is the PDF's metadata: it prints nowhere.
-  "subject",
-]);
-
 export function latexCounterLabel(value: number, style: string): string {
   if (style === "alph" || style === "Alph") {
     // Standard LaTeX alphabetic counters are defined for 1–26.

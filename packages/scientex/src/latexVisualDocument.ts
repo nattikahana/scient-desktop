@@ -53,13 +53,7 @@ import {
   SOURCE_ONLY_INLINE_COMMANDS,
   minipageRowRanges,
 } from "./compiler/boundaries";
-import {
-  asciiSignatures,
-  latexVisualNodeSignature,
-  FIGURE_APPEARANCE,
-  retainedSource,
-  comparableNode,
-} from "./compiler/compare";
+import { latexVisualNodeSignature, FIGURE_APPEARANCE, comparableNode } from "./compiler/compare";
 import { textGraphemes, escapeText, LATEX_EM_DASH } from "./compiler/tokens";
 import {
   parseInline,
@@ -132,7 +126,6 @@ import {
   latexAttachingCommandEnd,
 } from "./latexDocumentStructure";
 import {
-  latexFieldPieceSource,
   type LatexFieldReading,
   type LatexFieldPiece,
   latexFieldPiecesEdit,
@@ -179,7 +172,6 @@ import {
   type FieldRange,
   inlineSourceUnits,
   commandFullRange,
-  type LatexInlineEditingScope,
   type InlineSourceUnit,
 } from "./compiler/fields";
 import {
@@ -308,7 +300,6 @@ import {
   prepareLatexParagraphDirectionSetup,
 } from "./latexParagraphDirectionSetup";
 import { latexWrappingPatches } from "./latexWrappingPatches";
-import { compileCellFormatting } from "./compiler/tables";
 import { createScientexCompiler } from "./compiler/document";
 
 export { latexVisualLayoutProfile, type LatexVisualLayoutProfile } from "./latexVisualLayout";
@@ -390,7 +381,7 @@ function isLockedLatexNote(node: JSONContent): boolean {
 }
 
 /** A locked atom or note: cut, pasted and dragged whole, never changed inside. */
-export function isLatexMovablePiece(node: JSONContent): boolean {
+function isLatexMovablePiece(node: JSONContent): boolean {
   return guardedAtom(node) || isLockedLatexNote(node);
 }
 
@@ -402,11 +393,11 @@ function movablePieces(nodes: readonly JSONContent[]): string[] {
 }
 
 /** A locked note or Beamer piece: an edit never changes one inside. */
-export function isLatexRetainedPiece(node: JSONContent): boolean {
+function isLatexRetainedPiece(node: JSONContent): boolean {
   return isLockedLatexNote(node) || isProtectedLatexBeamerNode(node);
 }
 
-export interface LatexVisualDocumentChange {
+interface LatexVisualDocumentChange {
   readonly source: string;
   readonly edit: LatexSourceEdit;
   readonly structural: boolean;
@@ -427,235 +418,6 @@ function declarationPatches(
         }
       : patch,
   );
-}
-
-/** An explicit raw-block edit retains the block's original ownership and stale-range guard. */
-export function latexVisualBlockSourceEdit(
-  source: string,
-  block: Pick<LatexVisualSourceBlock, "from" | "to" | "source">,
-  replacement: string,
-): LatexSourceEdit | null {
-  if (source.slice(block.from, block.to) !== block.source) return null;
-  const patch = latexOwnedSourcePatch(source, block.from, block.to, replacement);
-  return { source, patches: patch ? [patch] : [] };
-}
-
-/** Use the same occurrence order and reading setup as the checked piece writer.
- * Some display pieces cannot be mapped as inline text runs. Never pick the first
- * textual match when their spelling occurs more than once. */
-export function latexPieceSourceSpan(
-  projection: LatexVisualDocument,
-  blockIndex: number,
-  occurrence: number,
-  raw: string,
-) {
-  const block = projection.blocks[blockIndex];
-  if (!block || !raw || isLatexBodyDefinition(block.node)) return null;
-  const atoms = lockedAtoms(block.sourceNode ?? block.node);
-  if (atoms[occurrence]?.attrs?.raw !== raw) return null;
-  const definitions = projection.blocks
-    .slice(0, blockIndex)
-    .flatMap((item) => (isLatexBodyDefinition(item.node) ? [item.source + "\u0000"] : []))
-    .join("");
-  const spans = blockLockedSpans(block, blockReadingSetups(projection)[blockIndex]!, definitions);
-  if (spans) return spans[occurrence] ?? null;
-  const copies = atomCopies(block, atoms, occurrence);
-  if (copies.length !== 1) return null;
-  const from = block.from + copies[0]!;
-  return { from, to: from + raw.length };
-}
-
-/**
- * The explicit edit of one locked atom: the `occurrence`-th in its block, in document
- * order, replaced by `replacement`. Null unless the atom still holds exactly `original`.
- * A `{}` keeps text after it from joining a control word before it.
- */
-export function latexSourcePieceEdit(
-  source: string,
-  projection: LatexVisualDocument,
-  blockIndex: number,
-  occurrence: number,
-  original: string,
-  replacement: string,
-): LatexSourceEdit | null {
-  const block = projection.blocks[blockIndex];
-  if (
-    !block ||
-    source !== projection.source ||
-    source.slice(block.from, block.to) !== block.source ||
-    isLatexBodyDefinition(block.node)
-  )
-    return null;
-  // The live node and the node read from the source must hold the same atoms.
-  const raws = (node: JSONContent) => lockedAtoms(node).map((atom) => atom.attrs?.raw);
-  if (
-    block.sourceNode &&
-    JSON.stringify(raws(block.sourceNode)) !== JSON.stringify(raws(block.node))
-  )
-    return null;
-  const definitions = projection.blocks
-    .slice(0, blockIndex)
-    .flatMap((item) => (isLatexBodyDefinition(item.node) ? [`${item.source}\u0000`] : []))
-    .join("");
-  const setup = blockReadingSetups(projection)[blockIndex]!;
-  const atoms = lockedAtoms(block.sourceNode ?? block.node);
-  const atom = atoms[occurrence];
-  if (!atom || atom.attrs?.raw !== original) return null;
-  if (replacement === original) return { source, patches: [] };
-  const located = blockLockedSpans(block, setup, definitions);
-  // Where equal bytes elsewhere hide the atom's place, every copy that may be it is tried:
-  // the edit is written only when exactly one result reads as before.
-  const copies = located ? [] : atomCopies(block, atoms, occurrence);
-  if (copies.length > 8) return null;
-  const spans = located
-    ? [located[occurrence]!]
-    : copies.map((at) => lockedSpan(atom, block.from + at));
-  let found: LatexOwnedSourcePatch | null = null;
-  for (const span of spans) {
-    if (source.slice(span.from, span.to) !== original) continue;
-    const before = source.slice(0, span.from);
-    const after = source.slice(span.to);
-    // TeX reads a letter after a control word as part of its name and skips spaces there.
-    const word = /\\[A-Za-z]+$/u;
-    const leading =
-      replacement && word.test(before) && /^[\p{L}\p{M}]/u.test(replacement) ? "{}" : "";
-    const joined = word.test(before + replacement) && /^[\p{L}\p{M}\s]/u.test(after) ? "{}" : "";
-    const written = leading + replacement + joined;
-    const patch = latexOwnedSourcePatch(source, span.from, span.to, written);
-    if (!patch) return { source, patches: [] };
-    if (!readsAsBefore(projection, blockIndex, atom, written, setup(), patch)) continue;
-    if (found) return null;
-    found = patch;
-  }
-  return found && { source, patches: [found] };
-}
-
-/**
- * Block offsets of the copies of an atom's bytes that may hold it: the k-th atom with
- * these bytes is at the k-th copy or later, leaving a copy for each later one.
- */
-function atomCopies(
-  block: LatexVisualSourceBlock,
-  atoms: readonly JSONContent[],
-  occurrence: number,
-): number[] {
-  const raw = String(atoms[occurrence]!.attrs?.raw ?? "");
-  const equal = atoms.filter((atom) => atom.attrs?.raw === raw);
-  const before = atoms.slice(0, occurrence).filter((atom) => atom.attrs?.raw === raw).length;
-  const places = atomPlaces(block.source, maskLatexSource(block.source, { literals: true }), raw);
-  return places.slice(before, places.length - (equal.length - before - 1));
-}
-
-/** Inline content as comparable units: graphemes, atoms and block breaks. */
-function readingUnits(nodes: readonly JSONContent[], atom?: JSONContent): string[] {
-  return nodes.flatMap((node): string[] => {
-    if (node === atom) return ["\u0000atom"];
-    // ASCII needs no grapheme iterator. Use the same signatures as mixed
-    // runs so inserting a Unicode character can still merge adjacent text.
-    if (
-      node.type === "text" &&
-      !node.marks?.length &&
-      !node.attrs &&
-      !node.content?.length &&
-      node.text &&
-      /^[\x00-\x7f]+$/u.test(node.text)
-    ) {
-      const units: string[] = [];
-      for (const text of node.text)
-        units.push(
-          /\s/u.test(text)
-            ? " "
-            : (asciiSignatures[text.charCodeAt(0)] ??
-                latexVisualNodeSignature({ type: "text", text })),
-        );
-      return units;
-    }
-    if (node.type === "text")
-      return Array.from(textGraphemes.segment(node.text ?? ""), ({ segment }) =>
-        /^\s+$/u.test(segment) ? " " : latexVisualNodeSignature({ ...node, text: segment }),
-      );
-    return node.content
-      ? [...readingUnits(node.content, atom), `\u0000break:${node.type}`]
-      : [latexVisualNodeSignature(node)];
-  });
-}
-
-/** TeX's reading of spaces: runs collapse, and none starts or ends a block. */
-function collapsedSpaces(units: readonly string[]): string[] {
-  const result: string[] = [];
-  for (const unit of units) {
-    const edge = result.length === 0 || result.at(-1)!.startsWith("\u0000break:");
-    if (unit === " " && (edge || result.at(-1) === " ")) continue;
-    if (unit.startsWith("\u0000break:") && result.at(-1) === " ") result.pop();
-    result.push(unit);
-  }
-  if (result.at(-1) === " ") result.pop();
-  return result;
-}
-
-/**
- * Whether replacing one atom with `written` leaves everything else reading as before:
- * every other block is unchanged and the edited block reads as its content before and
- * after the atom, with the replacement read on its own in between.
- */
-function readsAsBefore(
-  projection: LatexVisualDocument,
-  blockIndex: number,
-  atom: JSONContent,
-  written: string,
-  setup: LatexVisualSetup,
-  patch: LatexOwnedSourcePatch,
-): boolean {
-  const result = applyDocumentSourcePatches(projection.source, [patch]);
-  const next = projectLatexVisualDocument(result, 0, projection.setup ?? result);
-  const shift = patch.replacement.length - (patch.end - patch.start);
-  if (next.blocks.length !== projection.blocks.length) return false;
-  const same = next.blocks.every((block, index) => {
-    if (index === blockIndex) return true;
-    const previous = projection.blocks[index]!;
-    return (
-      block.source === previous.source &&
-      block.from === previous.from + (index > blockIndex ? shift : 0) &&
-      latexVisualNodeSignature(block.node) ===
-        latexVisualNodeSignature(previous.sourceNode ?? previous.node)
-    );
-  });
-  if (!same) return false;
-  const previous = projection.blocks[blockIndex]!;
-  const edited = next.blocks[blockIndex]!;
-  const node = previous.sourceNode ?? previous.node;
-  // A structure's `raw` and a list's source offsets are its source, which the patch changes;
-  // its children are compared below.
-  const attrs = (block: JSONContent) => {
-    const omitted =
-      block.type === "latexScientific" ? "raw" : isListNode(block) ? "sourceMeta" : null;
-    return JSON.stringify(
-      Object.fromEntries(Object.entries(block.attrs ?? {}).filter(([key]) => key !== omitted)),
-    );
-  };
-  if (
-    edited.from !== previous.from ||
-    edited.node.type !== node.type ||
-    attrs(edited.node) !== attrs(node)
-  )
-    return false;
-  const inserted = parseInline(written, setup);
-  if (!inserted) return false;
-  const marks = atom.marks ?? [];
-  const units = readingUnits([node], atom);
-  const at = units.indexOf("\u0000atom");
-  const expected = [
-    ...units.slice(0, at),
-    ...readingUnits(
-      inserted.map((child) =>
-        marks.length ? { ...child, marks: [...marks, ...(child.marks ?? [])] } : child,
-      ),
-    ),
-    ...units.slice(at + 1),
-  ];
-  const before = collapsedSpaces(expected);
-  const after = collapsedSpaces(readingUnits([edited.node]));
-  return before.length === after.length && before.every((unit, index) => unit === after[index]);
 }
 
 import type { LatexVisualLayoutUpdate } from "./settingsView";
@@ -908,7 +670,7 @@ export function updateLatexVisualLayoutSource(
   return { source: changed, edit: { source, patches: declarationPatches(source, stages) } };
 }
 
-export function isSupportedLatexInlineCommand(name: string): boolean {
+function isSupportedLatexInlineCommand(name: string): boolean {
   return (
     (INLINE_ATOMS.has(name) || name === LATEX_SOURCE_PIECE) &&
     !SOURCE_ONLY_INLINE_COMMANDS.has(name)
@@ -916,7 +678,7 @@ export function isSupportedLatexInlineCommand(name: string): boolean {
 }
 
 /** Atoms whose bytes only an explicit source edit may change. */
-export function isLatexLockedAtom(node: {
+function isLatexLockedAtom(node: {
   type?: string | { name: string } | undefined;
   attrs?: Record<string, unknown> | null | undefined;
 }): boolean {
@@ -1116,12 +878,6 @@ function carryDefinitionContext(
   });
 }
 
-export function visualDefinitionReading(doc: LatexVisualDocument) {
-  if (!doc.setup || doc.generated || doc.setup.standaloneFragment || doc.setup.opaque) return null;
-  const { names, bodyFrom } = definitionContext(doc, doc.setup);
-  return { names, bodyFrom };
-}
-
 /** Exact assembled UTF-16 position, read-only. Unknown effects stop lookup. */
 export function visualDefinitionAt(doc: LatexVisualDocument, at: number, name: string) {
   if (!doc.setup || doc.generated || doc.setup.standaloneFragment || !Number.isSafeInteger(at))
@@ -1298,38 +1054,6 @@ function patchedBlockquote(
     if (value !== child.source) patches.push(replaceField(child, value));
   }
   return opening + applyPatches(body, patches) + ending;
-}
-
-/**
- * Where a title block's text field stands in the document: the `piece` of the declaration at
- * `index` among those the block was read from, its Elsevier `frontmatter` or the document.
- */
-export function latexFrontMatterPieceRange(
-  documentSource: string,
-  index: number,
-  piece: number,
-): { from: number; to: number } | null {
-  const begin = findDelimiter(documentSource, "\\begin{document}", 0);
-  const preamble = begin < 0 ? documentSource : documentSource.slice(0, begin);
-  const fields = latexFrontMatterFields(preamble);
-  const masked = maskLatexSource(documentSource, { literals: true });
-  const opening = ["elsarticle", "cas-sc", "cas-dc"].includes(fields.documentClass)
-    ? masked.indexOf("\\begin{frontmatter}")
-    : -1;
-  const closing = opening < 0 ? -1 : masked.indexOf("\\end{frontmatter}", opening);
-  const base = closing < 0 ? 0 : opening + "\\begin{frontmatter}".length;
-  const source = documentSource.slice(base, closing < 0 ? undefined : closing);
-  const own = frontMatterOwnNames(source, base ? preamble : "");
-  const declaration = latexTitleDeclarationList(source, own).all[index];
-  if (!declaration || "switch" in declaration || "locked" in declaration) return null;
-  const range = latexFieldPieceSource(
-    declaration.value,
-    fieldReading(own, fields, declaration.name),
-    piece,
-  );
-  return range
-    ? { from: base + declaration.from + range.from, to: base + declaration.from + range.to }
-    : null;
 }
 
 /** A keyword list or CCS concept drawn as pieces, after one of its text fields changes. */
@@ -1532,11 +1256,6 @@ function bibliographyEntrySource(
 
 type TableAlignment = "left" | "center" | "right";
 
-export function latexVisualTableFormatting(node: JSONContent) {
-  const rows = tableRows(node.attrs?.rows);
-  return rows ? compileCellFormatting(preservedTableCells(node, rows)) : [];
-}
-
 /** The one comment at the end of `source`, from its `%`; null for any other comment. */
 function latexTrailingComment(source: string): string | null {
   const ranges = source.includes("%") ? latexCommentRanges(source) : [];
@@ -1677,13 +1396,8 @@ function serializeFigureLayout(node: JSONContent): string | null {
   return result;
 }
 
-export function latexVisualScientificSource(environment: string): string | null {
-  if (!SCIENTIFIC_ENVIRONMENTS.has(environment)) return null;
-  return `\\begin{${environment}}\n\n\\end{${environment}}`;
-}
-
 /** The plain title field cannot round-trip formulas or citation commands. */
-export function protectedStatementTitle(source: string) {
+function protectedStatementTitle(source: string) {
   return (
     hasLiveCommand(source, "cite") ||
     (/[\\$]/u.test(source) &&
@@ -1857,6 +1571,7 @@ function patchPageLayoutStructure(
       layout.fontSize !== algorithm.layout.fontSize ||
       layout.floating !== algorithm.layout.floating ||
       typeof layout.captioned !== "boolean" ||
+      typeof layout.interval !== "number" ||
       !Number.isInteger(layout.interval) ||
       layout.interval < 0 ||
       layout.interval > 100 ||
@@ -2304,7 +2019,7 @@ const STARRED_CITATIONS: ReadonlySet<string> = new Set([
  * notes and the separators between keys stay as they were. Notes are in the
  * citation's own order (postnote alone, or prenote then postnote).
  */
-export function latexCitationSource(
+function latexCitationSource(
   raw: string,
   next: { name?: string; notes?: readonly string[]; keys?: readonly string[] },
 ): string | null {
@@ -2367,7 +2082,7 @@ export function latexCitationSource(
 }
 
 /** Commands whose argument names a label the person can choose in Visual. */
-export const LATEX_REFERENCE_COMMANDS: ReadonlySet<string> = new Set([
+const LATEX_REFERENCE_COMMANDS: ReadonlySet<string> = new Set([
   "eqref",
   "ref",
   "subref",
@@ -2383,7 +2098,7 @@ export const LATEX_REFERENCE_COMMANDS: ReadonlySet<string> = new Set([
  * A reference Visual can retarget: its argument is one literal key with a
  * known span. A list of targets or a comment in the argument stays protected.
  */
-export function latexReferenceRetargetable(raw: string): boolean {
+function latexReferenceRetargetable(raw: string): boolean {
   const name = /^\\([A-Za-z]+)/u.exec(raw)?.[1];
   if (!name || !LATEX_REFERENCE_COMMANDS.has(name)) return false;
   const range = referenceArgumentRange(raw, name);
@@ -2565,33 +2280,6 @@ function editedField(
 /** A plain-text field edit, keeping the source spelling of the text it leaves unchanged. */
 function patchedPlainFieldSource(source: string, text: string): string | null {
   return fieldPatch(source, text ? [{ type: "text", text }] : [], () => escapeText(text));
-}
-
-/**
- * A footnote after its field changes, or null when its text cannot change
- * exactly: the field then keeps its previous value.
- */
-export function latexFootnoteSource(
-  raw: string,
-  argument: string,
-  change: LatexFieldChange | null = null,
-): string | null {
-  if (!/^\\footnote(?![A-Za-z*])/u.test(raw)) return null;
-  // A numbered note keeps its number: the text follows `[2]`.
-  const note = latexNoteSource(raw, 0);
-  const previous = note?.text
-    ? { ...note.text, source: raw.slice(note.text.from, note.text.to), next: note.end }
-    : requiredArgument(raw, "\\footnote".length);
-  if (!previous || previous.next !== raw.length) return null;
-  // Whitespace typed at an edge changes the edges: the field's bytes are the note's text.
-  const [before, after] = [sourceEdges(previous.source), sourceEdges(argument)];
-  if (
-    (before.lead !== after.lead || before.trail !== after.trail) &&
-    latexTableInlineContent(argument) !== null
-  )
-    return raw.slice(0, previous.from) + argument + raw.slice(previous.to);
-  const patched = editedField(previous.source, argument, change, () => argument);
-  return patched === null ? null : raw.slice(0, previous.from) + patched + raw.slice(previous.to);
 }
 
 type InlineMark = NonNullable<JSONContent["marks"]>[number];
@@ -3267,33 +2955,6 @@ function canonicalTableBody(
   return `${eol}${serializedRows.join(eol)}${eol}`;
 }
 
-export type LatexVisualTablePreset = "plain" | "booktabs" | "grid" | "stretch";
-
-/** An empty table, or one holding `cells` (LaTeX, one row each) with no header row. */
-export function latexVisualTableSource(
-  rowCount: number,
-  columnCount: number,
-  preset: LatexVisualTablePreset,
-  cells?: readonly (readonly string[])[],
-): string {
-  const safeRows = Math.max(1, Math.min(20, Math.trunc(rowCount)));
-  const safeColumns = Math.max(1, Math.min(12, Math.trunc(columnCount)));
-  const rows =
-    cells ?? Array.from({ length: safeRows }, () => Array.from({ length: safeColumns }, () => ""));
-  const kind = preset === "stretch" ? "stretch" : "fixed";
-  const style = preset === "stretch" ? "booktabs" : preset;
-  const alignments = Array.from({ length: rows[0]!.length }, () => "left" as const);
-  const { opening, ending } = canonicalTableWrapper(alignments, kind, style);
-  return [
-    "\\begin{table}[htbp]",
-    "\\centering",
-    opening,
-    canonicalTableBody(rows, style, !cells, "\n").trim(),
-    ending,
-    "\\end{table}",
-  ].join("\n");
-}
-
 export function latexVisualTableCellsClipboard(
   node: JSONContent,
   firstRow: number,
@@ -3445,6 +3106,7 @@ function tableMetadataPatches(node: JSONContent, source: string) {
   const eol = sourceLineEnding(source);
   if (addCaption) {
     const at = meta.longtable ? meta.bodyFrom : meta.outerInsertAt;
+    if (typeof at !== "number") return null;
     if (!Number.isInteger(at) || at < 0 || at > source.length) return null;
     const reference = addLabel ? `\\label{${label}}` : "";
     patches.push({
@@ -3454,7 +3116,8 @@ function tableMetadataPatches(node: JSONContent, source: string) {
       outsideExpansion: true,
     });
   } else if (addLabel) {
-    const at = meta.captionRange?.to + 1;
+    if (!meta.captionRange) return null;
+    const at = meta.captionRange.to + 1;
     if (!Number.isInteger(at) || at < 0 || at > source.length) return null;
     patches.push({ from: at, to: at, value: `\\label{${label}}`, outsideExpansion: true });
   }
@@ -3561,6 +3224,7 @@ function patchFigurePreviewFields(
   original: NonNullable<JSONContent["attrs"]>,
 ): string | null | undefined {
   const meta = original.sourceMeta;
+  if (!meta) return null;
   if (meta.centered && node.attrs?.figureAlignment !== original.figureAlignment) return null;
   const locked = meta.captionLocked === true;
   const removeCaption = node.attrs?.captionRemoved === true;
@@ -3587,15 +3251,15 @@ function patchFigurePreviewFields(
     meta.labelRange?.original === original.label;
   const label = keptLabel ? original.label : safeLatexLabel(node.attrs?.label ?? "");
   const caption = node.attrs?.caption;
-  if (path === null || label === null || typeof caption !== "string") return null;
+  if (path === null || typeof label !== "string" || typeof caption !== "string") return null;
   // A label written inside the caption is part of the caption's text: renaming it is a source edit.
   if (meta.labelInCaption && label !== original.label) return null;
   type Field = [FieldRange | null, string, boolean];
   const fields: Field[] = [
-    [meta.pathRange, path, false],
-    [meta.labelRange, label, false],
+    [meta.pathRange ?? null, path, false],
+    [meta.labelRange ?? null, label, false],
   ];
-  if (!removeCaption && !locked) fields.push([meta.captionRange, caption, true]);
+  if (!removeCaption && !locked) fields.push([meta.captionRange ?? null, caption, true]);
   const patches: FieldPatch[] = [];
   const removed: string[] = removeCaption ? ["caption"] : [];
   let captionAdded = false;
@@ -3704,7 +3368,7 @@ function spliceFigureAppearance(
   // Adding or removing a label; renaming one is a field patch.
   const labelChanged =
     label !== null && label !== original.label && (label === "" || original.label === "");
-  if (labelChanged && original.sourceMeta.labelInCaption) return null;
+  if (labelChanged && original.sourceMeta?.labelInCaption) return null;
   if (!labelChanged && FIGURE_APPEARANCE.every((key) => node.attrs?.[key] === original[key]))
     return undefined;
   const patches: FieldPatch[] = [];
@@ -3816,7 +3480,7 @@ function serializeFigurePreview(node: JSONContent): string | null {
   const original = typeof raw === "string" ? parseFigurePreview(raw, undefined, alias) : null;
   // An image macro owns its formatting. Only splice verified fields into its original call.
   if (alias && !original?.attrs?.sourceMeta?.imageAlias) return null;
-  if (original?.attrs?.editable && original.attrs.sourceMeta) {
+  if (typeof raw === "string" && original?.attrs?.editable && original.attrs.sourceMeta) {
     const fields = patchFigurePreviewFields(node, raw, original.attrs);
     if (fields !== undefined) return fields;
     if (alias) return null;
@@ -4083,8 +3747,13 @@ function serializeBibliography(node: JSONContent, raw: string): string | null {
   if (!items || widestLabel === null) return null;
   if (attrs.sourceMeta?.bibliographySource === true) {
     const original = parseBibliographyPreview(raw)?.attrs;
-    if (!original?.editable) return null;
-    const retained = original.sourceMeta.entries as BibliographyEntry[];
+    if (
+      !original?.editable ||
+      !original.sourceMeta?.entries ||
+      typeof original.sourceMeta.header !== "string"
+    )
+      return null;
+    const retained = original.sourceMeta.entries;
     const keys = new Set<string>();
     const eol = sourceLineEnding(raw);
     const entries: string[] = [];
@@ -4357,6 +4026,7 @@ function serializeTablePreview(node: JSONContent, raw: string): string | null {
     for (const row of addedRows) {
       lines.push(`${row.map((cell) => serializeTableCellValue(cell)).join(" & ")} \\\\`);
     }
+    if (typeof sourceMeta.insertAt !== "number") return null;
     replacements.push(insertField(sourceMeta.insertAt, `${eol}${lines.join(eol)}`));
   }
   return applyPatches(raw, replacements);
@@ -4451,14 +4121,6 @@ function shownPieces(value: unknown): unknown {
   );
 }
 
-/** Whether two nodes print alike as TeX reads them (a run of spaces is one) from the same retained source. */
-export function latexVisualPrintsAlike(a: JSONContent, b: JSONContent): boolean {
-  return (
-    roundTripSignature(a) === roundTripSignature(b) &&
-    JSON.stringify(retainedSource(a)) === JSON.stringify(retainedSource(b))
-  );
-}
-
 function prose(text: string) {
   return text
     .replace(/---/gu, LATEX_EM_DASH)
@@ -4519,7 +4181,8 @@ function roundTripSignature(node: JSONContent): string {
       return { attrs: { ...attrs, tex } };
     }
     if (type !== "latexRichPreview") return {};
-    const result = { ...attrs };
+    // Comparison replaces source strings with normalized structures.
+    const result: Record<string, unknown> = { ...attrs };
     if (attrs.kind === "bibliography") {
       if (Array.isArray(attrs.items))
         result.items = attrs.items.map((item: unknown) =>
@@ -4687,7 +4350,7 @@ function adoptLatexNode(
   };
 }
 
-export function adoptLatexVisualContent(
+function adoptLatexVisualContent(
   source: string,
   content: JSONContent,
   parsed = projectLatexVisualDocument(source),
@@ -5035,14 +4698,6 @@ function addedTitleBlock(
     : null;
 }
 
-/** Read authored wrapper boundaries without adding editor metadata to the source. */
-export function latexInlineEditingScopes(
-  source: string,
-): readonly LatexInlineEditingScope[] | null {
-  const scopes: LatexInlineEditingScope[] = [];
-  return inlineSourceUnits(source, { scopes }) ? scopes : null;
-}
-
 function matchesUnits(units: readonly InlineSourceUnit[] | null, keys: readonly string[]) {
   return units?.length === keys.length && units.every((unit, index) => unit.key === keys[index]);
 }
@@ -5108,7 +4763,7 @@ function latexKeptOnly(
  * The content a prose edit counts its units in, without its wrappers' numbers: those follow the
  * source, and the editor's copy may still hold the ones before its edit was read again.
  */
-export const latexProseEditBase = (content: readonly JSONContent[]) =>
+const latexProseEditBase = (content: readonly JSONContent[]) =>
   latexVisualNodeSignature({ content: content.map(latexWithoutWrapperRuns) });
 
 function inlineEditorUnits(nodes: readonly JSONContent[]): JSONContent[] {
@@ -5123,11 +4778,7 @@ function inlineEditorUnits(nodes: readonly JSONContent[]): JSONContent[] {
 }
 
 /** Exact supported prose offsets, retaining authored wrappers and physical whitespace. */
-export function latexVisualInlineSourceRange(
-  block: LatexVisualSourceBlock,
-  from: number,
-  to: number,
-) {
+function latexVisualInlineSourceRange(block: LatexVisualSourceBlock, from: number, to: number) {
   if (from < 0 || to < from) return null;
   return latexVisualInlineSourceMapper(block)?.(from, to) ?? null;
 }
@@ -5496,7 +5147,7 @@ function listParagraphWriter(blocks: readonly LatexVisualSourceBlock[]) {
  * A copied or pasted heading from its authored source (short title, label
  * separator), patched to the heading as shown; null when that cannot be proved.
  */
-export function latexAuthoredHeadingSource(node: JSONContent): string | null {
+function latexAuthoredHeadingSource(node: JSONContent): string | null {
   const source = node.attrs?.latexSource;
   if (typeof source !== "string") return serializeLatexVisualBlock(node);
   const authored = parseHeading(source);
@@ -5617,7 +5268,7 @@ function serializeLosslessList(
     return [] as { item: JSONContent; index: number }[];
   });
   const owners = (node.content ?? []).map((item, index) => {
-    const matches = (byOffset.get(item.attrs?.sourceMeta?.from) ?? []).filter((at) =>
+    const matches = (byOffset.get(item.attrs?.sourceMeta?.from ?? -1) ?? []).filter((at) =>
       owns(item, meta.items[at]!),
     );
     for (const at of matches) descendantsByOwner[at]!.push({ item, index });
@@ -6048,11 +5699,11 @@ function modernizesLegacyFonts(block: { readonly node: JSONContent; readonly sou
 }
 
 /** The whitespace at a field source's edges, which its field shows as nothing. */
-export function latexInlineFieldEdges(source: string): LatexInlineFieldEdges {
+function latexInlineFieldEdges(source: string): LatexInlineFieldEdges {
   return sourceEdges(source);
 }
 
-export interface LatexInlineFieldEdges {
+interface LatexInlineFieldEdges {
   readonly lead: string;
   readonly trail: string;
 }
@@ -6093,7 +5744,7 @@ function edgeSpacePatch(
   return core === null ? null : lead + core + trail;
 }
 
-export function patchLatexInlineSource(
+function patchLatexInlineSource(
   source: string,
   edited: JSONContent,
   hidden?: LatexInlineFieldEdges,
@@ -6812,6 +6463,12 @@ function patchRichTextBlock(block: LatexVisualSourceBlock, next: JSONContent): s
   )
     return null;
   if (kind === "abstract") return patchDisjointFields(block.source, patches);
+  if (
+    typeof old !== "string" ||
+    typeof meta.openingTo !== "number" ||
+    typeof meta.endingFrom !== "number"
+  )
+    return null;
   const title = next.attrs?.title;
   if (typeof title !== "string") return null;
   if (
@@ -6820,7 +6477,7 @@ function patchRichTextBlock(block: LatexVisualSourceBlock, next: JSONContent): s
       patches,
       block.source,
       meta.openingTo,
-      meta.titleRange,
+      meta.titleRange ?? null,
       title,
       !title && meta.titleRange ? optionalArgumentRange(block.source, old.length + 8) : null,
     )
@@ -7107,14 +6764,6 @@ interface LatexLockedSpan {
  * wrapper's bytes are its marks', written like any wrapper's. */
 const guardedAtom = (node: JSONContent) =>
   isLatexLockedAtom(node) && !algorithmAtom(node) && !isLatexEmptyWrapper(node);
-
-/** Whether only an explicit source edit may change this atom's bytes. */
-export function isLatexGuardedAtom(node: {
-  type?: string | { name: string } | undefined;
-  attrs?: Record<string, unknown> | null | undefined;
-}): boolean {
-  return guardedAtom(node as JSONContent);
-}
 
 /** Collect in source order without building a list for each subtree. */
 function matchingNodes(
@@ -7415,7 +7064,7 @@ function lockedCaptionSpans(block: LatexVisualSourceBlock): LatexLockedSpan[] {
     (node) =>
       node.type === "latexRichPreview" &&
       node.attrs?.kind === "figure" &&
-      node.attrs.sourceMeta?.captionLocked,
+      node.attrs.sourceMeta?.captionLocked === true,
     true,
   );
   const spans: LatexLockedSpan[] = [];

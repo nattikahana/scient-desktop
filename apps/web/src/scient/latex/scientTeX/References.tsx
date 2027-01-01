@@ -4,7 +4,7 @@ import { ReferenceSearch, ReferenceList } from "../LatexReferencesPanel";
 import { moveFocus } from "../../writing/menuCommand";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { useAtomValue } from "@effect/atom-react";
@@ -59,6 +59,10 @@ function linkedEntries(file: BibliographyDocument) {
   return parsed;
 }
 
+export interface BibliographyCatalog {
+  entries: BibliographyDetails[];
+  unsaved: boolean;
+}
 export interface BibliographyDetails {
   bibtex?: BibliographyEntry | undefined;
   key: string;
@@ -259,7 +263,7 @@ export function LatexReferencesPanel(props: {
   onDraftChange: (pending: boolean) => void;
   onSaved: () => void;
   loadDetails: boolean;
-  onCatalogChange: (entries: BibliographyDetails[]) => void;
+  onCatalogChange: (catalog: BibliographyCatalog) => void;
   draftKey: string;
   onOpenSource: (id: string, path: string, offset?: number) => void;
   fileCallbacks?: ReferenceFileCallbacks | undefined;
@@ -278,41 +282,62 @@ export function LatexReferencesPanel(props: {
   const [removeConfirm, setRemoveConfirm] = useState(false);
   const [containerIndex, setContainerIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  const paths = bibliographyPaths(props.setupSource, props.rootRelativePath);
+  // oxlint-disable-next-line t3code/no-manual-memo -- a caret move must not scan the entire manuscript for linked files
+  const paths = useMemo(
+    () => bibliographyPaths(props.setupSource, props.rootRelativePath),
+    [props.setupSource, props.rootRelativePath],
+  );
   // Selection and formula focus refresh the parent with new callbacks. Cache
   // only the parse of the main text, never its writer or a checked revision.
   const mainSource = props.documents[0]?.source;
-  const mainIndex = mainSource === undefined ? null : manualBibliography(mainSource);
+  // oxlint-disable-next-line t3code/no-manual-memo -- reuse the manual bibliography parse while only the active field changes
+  const mainIndex = useMemo(
+    () => (mainSource === undefined ? null : manualBibliography(mainSource)),
+    [mainSource],
+  );
   const updateFile = useStableCallback((file: BibliographyDocument) =>
     setFiles((current) => ({ ...current, [file.id]: file })),
   );
   // A supplied document is parsed once: the manual parse that admits it also indexes it.
-  const indexed = [
-    ...props.documents.flatMap((document) => {
-      const manual =
-        mainIndex && document.source === mainSource
-          ? mainIndex
-          : manualBibliography(document.source);
-      if (manual.containers.length === 0) return [];
-      return [
-        { document, parsed: document.kind === "bibtex" ? bibtexEntries(document.source) : manual },
-      ];
-    }),
-    // BibliographyFile publishes every file as kind "bibtex".
-    ...paths.slice(0, 24).flatMap((path) => {
-      const document = files[`bib:${path}`];
+  // Recomputing the list of linked paths after a prose edit need not rebuild
+  // the file catalog. Keep live document writers outside the cache.
+  const linkedKey = JSON.stringify(paths.slice(0, 24));
+  // oxlint-disable-next-line t3code/no-manual-memo -- cache per published file revision and ordered paths
+  const linked = useMemo(() => {
+    const names: string[] = JSON.parse(linkedKey);
+    const indexed = names.flatMap((path) => {
+      const document = files["bib:" + path];
       return document ? [{ document, parsed: linkedEntries(document) }] : [];
-    }),
-  ];
+    });
+    return {
+      indexed,
+      candidates: indexed.flatMap(({ document, parsed }) =>
+        parsed.entries.map((entry, ordinal) => ({ document, entry, ordinal })),
+      ),
+    };
+  }, [linkedKey, files]);
+  const supplied = props.documents.flatMap((document) => {
+    const manual =
+      mainIndex && document.source === mainSource ? mainIndex : manualBibliography(document.source);
+    if (manual.containers.length === 0) return [];
+    return [
+      { document, parsed: document.kind === "bibtex" ? bibtexEntries(document.source) : manual },
+    ];
+  });
+  const indexed = supplied.length ? [...supplied, ...linked.indexed] : linked.indexed;
   const documents = indexed.map(({ document }) => document);
-  const candidates = indexed.flatMap(({ document, parsed }) =>
-    parsed.entries.map((entry, ordinal) => ({ document, entry, ordinal })),
-  );
+  const candidates = supplied.length
+    ? indexed.flatMap(({ document, parsed }) =>
+        parsed.entries.map((entry, ordinal) => ({ document, entry, ordinal })),
+      )
+    : linked.candidates;
   const catalogChanged = props.onCatalogChange;
-  const publishedCatalog = useRef<{
-    listener: typeof catalogChanged;
-    entries: BibliographyDetails[];
-  } | null>(null);
+  const publishedCatalog = useRef<
+    | (BibliographyCatalog & {
+        listener: typeof catalogChanged;
+      })
+    | null
+  >(null);
   // The catalog is published only when its listener or entries changed.
   const publishCatalog = useEffectEvent((..._changes: readonly unknown[]) => {
     const entries = candidates.map(({ document, entry }) => ({
@@ -321,9 +346,12 @@ export function LatexReferencesPanel(props: {
       path: document.path,
       bibtex: entry.kind === "bibtex" && !document.error ? entry : undefined,
     }));
+    // The file can be dirty even after deleting its last entry.
+    const unsaved = documents.some((document) => document.unsaved);
     const previous = publishedCatalog.current;
     if (
       previous?.listener === catalogChanged &&
+      previous.unsaved === unsaved &&
       previous.entries.length === entries.length &&
       entries.every(
         (entry, index) =>
@@ -334,8 +362,8 @@ export function LatexReferencesPanel(props: {
       )
     )
       return;
-    publishedCatalog.current = { listener: catalogChanged, entries };
-    catalogChanged(entries);
+    publishedCatalog.current = { listener: catalogChanged, entries, unsaved };
+    catalogChanged({ entries, unsaved });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the entry catalog to the parent through its imperative callback
   useEffect(() => publishCatalog(candidates, catalogChanged), [candidates, catalogChanged]);
@@ -563,9 +591,12 @@ export function LatexReferencesPanel(props: {
       : mainIndex && target.source === mainSource
         ? mainIndex.containers
         : manualBibliography(target.source).containers;
-  const filtered = candidates.filter(({ document, entry }) =>
-    `${entry.key} ${entry.body} ${document.path}`.toLowerCase().includes(query.toLowerCase()),
-  );
+  const needle = props.open ? query.toLowerCase() : "";
+  const filtered = needle
+    ? candidates.filter(({ document, entry }) =>
+        `${entry.key} ${entry.body} ${document.path}`.toLowerCase().includes(needle),
+      )
+    : candidates;
   const entryExtraFields = draft
     ? [...new Set([...extraFields, ...draft.entry.fields.map((field) => field.name)])].filter(
         (name) => !mainFields.includes(name),

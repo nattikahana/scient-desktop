@@ -28,6 +28,7 @@ import {
   withLatexLiteralPlace,
 } from "../latexLiteral";
 import {
+  editableFragmentLimit,
   type LatexVisualSetup,
   type LatexVisualDocument,
   type LatexVisualSourceBlock,
@@ -169,6 +170,7 @@ export function createScientexCompiler(
         replacement,
         created,
         counterSnapshot,
+        environment,
         dimension,
       } of run.statements) {
         if (name === null) continue;
@@ -181,7 +183,7 @@ export function createScientexCompiler(
             ))
         )
           return null;
-        if (place?.names.meaning(name, place.at + span.to).kind === "builtin") {
+        if (!environment && place?.names.meaning(name, place.at + span.to).kind === "builtin") {
           commands.delete(name);
           leaky.delete(name);
           continue;
@@ -196,6 +198,17 @@ export function createScientexCompiler(
           (created && visualInterpretsCommand(name, dimension))
         )
           return null;
+        if (environment) {
+          if (
+            commands.has(name) ||
+            setup.declarations.environments.has(name) ||
+            setup.beamer?.frames.has(name)
+          )
+            return null;
+          commands.set(name, null);
+          leaky.add(name);
+          continue;
+        }
         const presentation = PRESENTATION_NAMES.test(name);
         if (counterSnapshot) {
           commands.set(name, null);
@@ -855,7 +868,11 @@ export function createScientexCompiler(
       let group: LatexVisualSourceBlock[] = [];
       const flush = () => {
         if (!group.length) return;
-        if (columns === 1) composed.push(...group);
+        // An oversized column wrapper would turn an entire paper into one
+        // non-editable block. Keep its independently owned children in reading
+        // order so they can paginate and unsupported material stays local.
+        if (columns === 1 || group.at(-1)!.to - group[0]!.from > editableFragmentLimit)
+          composed.push(...group);
         else {
           const from = group[0]!.from,
             to = group.at(-1)!.to;

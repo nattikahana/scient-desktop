@@ -27,15 +27,16 @@ export function FigureImage({
   onError: () => void;
   onMeasure: (size: Size) => void;
 }) {
+  const scaledWidth = graphics.scale && intrinsic ? intrinsic.width * graphics.scale : undefined;
   const style: CSSProperties = {
-    width: graphics.width,
+    width: scaledWidth ?? graphics.width,
     height: graphics.keepAspectRatio ? undefined : graphics.height,
     maxHeight: graphics.keepAspectRatio ? graphics.height : undefined,
     // An automatic width lets max-height constrain the box without stretching the photo.
     ...(graphics.keepAspectRatio && graphics.height && intrinsic
       ? {
           width: "auto",
-          maxWidth: graphics.width,
+          maxWidth: scaledWidth ? "min(" + scaledWidth + "px, 100%)" : graphics.width,
           aspectRatio: `${intrinsic.width} / ${intrinsic.height}`,
         }
       : {}),

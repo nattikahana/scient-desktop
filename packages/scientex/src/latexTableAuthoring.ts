@@ -210,20 +210,6 @@ export function latexTableColumns(
 
 export type LatexTableRule = "hline" | "cline" | "toprule" | "midrule" | "bottomrule";
 
-/** TeX's default rule widths; booktabs leaves space on both sides of its rules. */
-export function latexTableRulePresentation(rule?: LatexTableRule, written?: string) {
-  const booktabs = rule === "toprule" || rule === "midrule" || rule === "bottomrule";
-  const points = rule === "toprule" || rule === "bottomrule" ? 0.8 : rule === "midrule" ? 0.5 : 0.4;
-  const length = written && /^\s*(\d*\.?\d+)\s*(pt|bp|mm|cm|in|em|ex)\s*$/u.exec(written);
-  const unit = length ? length[2]! : "pt";
-  const scale = unit === "pt" ? "96px / 72.27" : unit === "bp" ? "96px / 72" : "1" + unit;
-  return {
-    width: `calc(${length ? length[1] : points} * ${scale})`,
-    before: booktabs ? "0.4ex" : undefined,
-    after: booktabs ? "0.65ex" : undefined,
-  };
-}
-
 const SIZES = ["tiny", "scriptsize", "footnotesize", "small", "normalsize"];
 const FLOAT_ENVIRONMENTS = ["table", "table*", "sidewaystable", "sidewaystable*"];
 const WRAPPER_ENVIRONMENTS = signatures({

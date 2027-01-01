@@ -885,6 +885,13 @@ export function parseLatexAlgorithm(source: string, options?: Algorithm2eOptions
       source.slice(at),
     );
   if (fontSize) at += fontSize[0].length;
+  // A local paragraph reset precedes the step list in spaced documents.
+  // Advance the source cursor so segment offsets still address the original.
+  const reset =
+    /^\\setlength\s*\{\\parskip\}\s*\{0(?:pt|em|ex|mm|cm|in)\}\s*(?=\\begin\{algorithmic\})/u.exec(
+      source.slice(at),
+    );
+  if (reset) at += reset[0].length;
   const inner = /^\\begin\{algorithmic\}(?:\[(\d+)\])?/u.exec(source.slice(at));
   let dialect: AlgorithmDialect, rows: Row[], from: number, to: number, interval: number;
   if (inner) {

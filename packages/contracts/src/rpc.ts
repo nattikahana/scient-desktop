@@ -396,6 +396,8 @@ import {
   ProjectSearchEntriesResult,
   ProjectWriteFileError,
   ProjectWriteFileInput,
+  ProjectWriteFileBatchInput,
+  ProjectWriteFileBatchResult,
   ProjectPodcastTextInput,
   ProjectPodcastJobInput,
   PodcastJobState,
@@ -895,6 +897,7 @@ export const WS_METHODS = {
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
+  projectsWriteFileBatch: "projects.writeFileBatch",
   projectsSubscribePodcastJobs: "projects.subscribePodcastJobs",
   projectsPodcastText: "projects.podcastText",
   projectsPodcastJob: "projects.podcastJob",
@@ -2351,6 +2354,12 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsWriteFileBatchRpc = Rpc.make(WS_METHODS.projectsWriteFileBatch, {
+  payload: ProjectWriteFileBatchInput,
+  success: ProjectWriteFileBatchResult,
+  error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsSubscribePodcastJobsRpc = Rpc.make(WS_METHODS.projectsSubscribePodcastJobs, {
   payload: ProjectSubscribePodcastJobsInput,
   success: PodcastJobEvent,
@@ -3643,6 +3652,7 @@ export const WsRepositoryRpcGroup = RpcGroup.make(
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
+  WsProjectsWriteFileBatchRpc,
   WsProjectsSubscribePodcastJobsRpc,
   WsProjectsPodcastTextRpc,
   WsProjectsPodcastJobRpc,

@@ -171,8 +171,8 @@ export function retainedSource(value: JSONContent): unknown {
     ["latexRichPreview", "latexScientific", "latexInlineCommand"].includes(value.type ?? "")
       ? (value.attrs?.raw ?? null)
       : null,
-    // ProseMirror coalesces adjacent text runs with equal marks. Their
-    // contents are compared above and they carry no retained command bytes.
+    // Adjacent text runs with equal marks can coalesce. Their contents
+    // are compared above and they carry no retained command bytes.
     value.content?.filter((child) => child.type !== "text").map(retainedSource) ?? [],
   ];
 }

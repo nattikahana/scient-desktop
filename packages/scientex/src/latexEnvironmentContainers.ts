@@ -792,12 +792,14 @@ function wrapperKey(node: JSONContent): string | null | undefined {
   const { opening, closing } = node.attrs?.layout ?? {};
   const range =
     kind === LATEX_ENVIRONMENT_CONTAINER
-      ? Number.isInteger(opening) &&
+      ? typeof opening === "number" &&
+        typeof closing === "number" &&
+        Number.isInteger(opening) &&
         Number.isInteger(closing) &&
         opening > 0 &&
         closing > 0 &&
         opening + closing <= raw.length
-        ? { from: opening as number, to: raw.length - (closing as number) }
+        ? { from: opening, to: raw.length - closing }
         : null
       : group?.layout.kind === "contentGroup"
         ? group

@@ -530,10 +530,8 @@ function unaccountedSource(
         !!latexHeadingSource(String(attrs.latexSource ?? ""))?.shortTitle,
       )
     ) {
-      blank(
-        "\\" + attrs.latexCommand,
-        (at) => !/[A-Za-z@]/u.test(raw[at + attrs.latexCommand.length + 1] ?? ""),
-      );
+      const command = attrs.latexCommand;
+      blank("\\" + command, (at) => !/[A-Za-z@]/u.test(raw[at + command.length + 1] ?? ""));
     }
     if (item.type === "latexInlineCommand" && name === LATEX_SOURCE_PIECE) return blank(itemRaw);
     if (item.type === "latexInlineCommand" && name === "proseMacro") {

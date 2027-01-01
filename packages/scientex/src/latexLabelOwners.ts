@@ -1,4 +1,3 @@
-import type { JSONContent } from "./nodes";
 import { latexLabelFacts } from "./latexLabelAuthoring";
 import {
   latexSourceArgument as argument,
@@ -185,12 +184,4 @@ function moved(
     if (patch.end <= token.from) shift += patch.replacement.length - (patch.end - patch.start);
   }
   return token.from + shift;
-}
-
-const isLabel = (node: JSONContent) =>
-  node.type === "latexInlineCommand" && node.attrs?.name === "label";
-
-/** Inline content without its labels, as the text around them reads. */
-export function latexWithoutLabels(content: readonly JSONContent[]): JSONContent[] {
-  return content.filter((node) => !isLabel(node));
 }

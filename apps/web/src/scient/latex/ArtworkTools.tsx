@@ -13,7 +13,7 @@ export function ArtworkTools({
   children: ReactNode;
 }) {
   const panel = useContext(LocalArtworkContext);
-  return panel && root.current?.contains(panel.target)
+  return panel && root.current && panel.target.contains(root.current)
     ? createPortal(children, panel.outlet)
     : null;
 }

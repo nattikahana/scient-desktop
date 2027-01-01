@@ -1,4 +1,3 @@
-import { liveEnabled } from "./scientTeXSchedule";
 import type { SourceSpan, VisualProjectDocument, VisualProjectFile } from "./latexProjectVisual";
 import type { LatexEditorSourceSnapshot } from "./latexSourceEditPlan";
 
@@ -27,7 +26,7 @@ interface PhysicalRange extends Range {
 const repeatedPaths = new WeakMap<SourceSpan[], ReadonlySet<string>>();
 
 export function publishProjectSpans(spans: SourceSpan[]) {
-  if (spans.length < 64 || !liveEnabled()) return;
+  if (spans.length < 64) return;
   // The assembler appends in source order. Protect those coordinates even before
   // the first binary search. Do not pay to group all files on ordinary edits.
   const first = new Map<string, number>();

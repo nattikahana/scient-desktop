@@ -1145,7 +1145,6 @@ describe("the LaTeX surface on a document session", () => {
     const prose = screen.container.querySelector<HTMLElement>('[data-testid="visual-editor"]')!;
     const focus = vi.fn(() => prose.focus());
     ref.current = focus;
-    prose.classList.add("ProseMirror");
     prose.textContent = "Heading";
     prose.tabIndex = -1;
     prose.focus();
@@ -1354,6 +1353,22 @@ describe("the LaTeX surface on a document session", () => {
     const key = new KeyboardEvent("keydown", { ...hebrew, cancelable: true });
     await act(() => textbox.element().dispatchEvent(key));
     expect(replay).toHaveBeenCalledTimes(2);
+    expect(draft()).toBe(BASE);
+
+    // Menu commands dispatch beforeinput directly, with no keyboard shortcut.
+    const menu = vi.fn(() => false);
+    await act(() => visual.props!.liveHistory!(menu));
+    for (const inputType of ["historyUndo", "historyRedo"]) {
+      const event = new InputEvent("beforeinput", {
+        inputType,
+        bubbles: true,
+        composed: true,
+        cancelable: true,
+      });
+      await act(() => textbox.element().dispatchEvent(event));
+      expect(event.defaultPrevented).toBe(true);
+    }
+    expect(menu.mock.calls).toEqual([[false], [true]]);
     expect(draft()).toBe(BASE);
   });
 });

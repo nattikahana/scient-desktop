@@ -1,12 +1,33 @@
 import type { VisualProject } from "./latexProjectContext";
-import type { VisualProjectFile } from "./latexProjectVisual";
+import { publishProjectSpans } from "./latexProjectRanges";
+import { SOURCE_LIMIT, type VisualProjectFile } from "./latexProjectVisual";
 import type { LatexVisualEditRequest } from "./latexSourceEditPlan";
 import { latexPreambleEnd } from "./latexSourceSyntax";
-import { literalPatch } from "./scientTeXFragment";
-import { hasStableAssembly } from "./scientTeXMapping";
+import { validateDocumentSourcePatches } from "@scientfactory/scient-document";
 
-// After the owner accepts a literal edit, only the end of a single contiguous
-// root span moves. Preserve any unassembled tail after \end{document}.
+function literalPatch(edit: LatexVisualEditRequest["edit"]) {
+  const [p] = edit.patches;
+  if (
+    edit.physical ||
+    edit.root ||
+    edit.patches.length !== 1 ||
+    !p ||
+    p.expected === undefined ||
+    p.expected === p.replacement ||
+    p.replacement.length > 8192 ||
+    /[^\p{L}\p{M}\p{N} .,!?'"():+-]/u.test(p.expected + p.replacement)
+  )
+    return null;
+  try {
+    validateDocumentSourcePatches(edit.source, edit.patches);
+    return p;
+  } catch {
+    return null;
+  }
+}
+
+// Only a literal paragraph inside a unique contiguous file can use this path.
+// Keep physical coordinates separate from assembled offsets and include seams.
 export function publishParagraph(
   project: VisualProject,
   request: LatexVisualEditRequest,
@@ -16,7 +37,8 @@ export function publishParagraph(
   const { document, context } = project;
   const { paragraph, expectedTarget, snapshot, edit } = request;
   const { source } = document;
-  const [span] = document.spans;
+  const [span, other] = document.spans.filter((item) => item.path === expectedTarget?.path);
+  const root = document.paths[0] === expectedTarget?.path;
   if (
     !paragraph ||
     !expectedTarget ||
@@ -28,27 +50,29 @@ export function publishParagraph(
     before.owner.editVersion !== expectedTarget.editVersion ||
     before.revision !== expectedTarget.revision ||
     after.owner?.documentId !== expectedTarget.documentId ||
-    snapshot.rootSource !== before.contents ||
+    (root && snapshot.rootSource !== before.contents) ||
     snapshot.source !== source ||
     edit.source !== source ||
     snapshot.setupSource !== source ||
     context.setupSource !== source ||
-    !hasStableAssembly(document) ||
+    document.incomplete ||
+    document.changesIncludes ||
+    document.missing.length ||
+    document.errors.length ||
     context.uncertain ||
     context.changesIncludes ||
     context.paths.length ||
     context.missing.length ||
     context.owned.length ||
-    document.paths.length !== 1 ||
-    document.spans.length !== 1 ||
     !span ||
-    span.path !== expectedTarget.path ||
-    span.path !== document.paths[0] ||
+    other ||
+    (root && (document.spans.length !== 1 || span.from !== 0 || span.to !== source.length)) ||
+    (!root &&
+      (!document.paths.includes(expectedTarget.path) ||
+        span.to - span.from !== before.contents.length)) ||
     span.occurrence !== expectedTarget.occurrence ||
     span.sourceFrom !== 0 ||
-    span.from !== 0 ||
-    span.to !== source.length ||
-    !before.contents.startsWith(source)
+    !before.contents.startsWith(source.slice(span.from, span.to))
   )
     return null;
 
@@ -62,12 +86,14 @@ export function publishParagraph(
     !Number.isSafeInteger(to) ||
     patch.start < from ||
     patch.end > to ||
-    patch.start !== expectedTarget.start ||
-    patch.end !== expectedTarget.end ||
+    from < span.from ||
+    to > span.to ||
+    patch.start - span.from !== expectedTarget.start ||
+    patch.end - span.from !== expectedTarget.end ||
     from <= latexPreambleEnd(source) ||
     !/\r?\n\r?\n$/u.test(source.slice(Math.max(0, from - 4), from)) ||
     !/^\r?\n\r?\n/u.test(source.slice(to, to + 4)) ||
-    !/^[a-zA-Z0-9 .,!?'"():+-]+$/u.test(source.slice(from, to))
+    !/^[\p{L}\p{M}\p{N} .,!?'"():+-]+$/u.test(source.slice(from, to))
   )
     return null;
   const next = source.slice(0, patch.start) + patch.replacement + source.slice(patch.end);
@@ -75,11 +101,24 @@ export function publishParagraph(
   if (
     !text ||
     text.trim() !== text ||
-    after.contents !== next + before.contents.slice(source.length)
+    after.contents !==
+      before.contents.slice(0, expectedTarget.start) +
+        patch.replacement +
+        before.contents.slice(expectedTarget.end)
   )
     return null;
+  const delta = next.length - source.length;
+  if (!root && next.length + (snapshot.rootSource?.length ?? SOURCE_LIMIT) >= SOURCE_LIMIT)
+    return null;
+  const at = document.spans.indexOf(span);
+  const spans = document.spans.map((item, index) => {
+    if (index < at) return item;
+    if (index === at) return { ...item, to: item.to + delta };
+    return { ...item, from: item.from + delta, to: item.to + delta };
+  });
+  publishProjectSpans(spans);
   return {
-    document: { ...document, source: next, spans: [{ ...span, to: next.length }] },
+    document: { ...document, source: next, spans },
     context: { ...context, setupSource: next },
   };
 }

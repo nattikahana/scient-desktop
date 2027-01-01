@@ -73,25 +73,6 @@ export function unboundedInlineLatexLiteral(source: string, from = 0) {
   );
 }
 
-/**
- * Inline code may change its delimiter only where verbatim reading works: in running text,
- * not in a heading, a mark's command argument or an algorithm row's argument.
- */
-export function inlineLatexLiteralOutsideArguments(
-  position: { depth: number; node: (depth: number) => { type: { name: string } } },
-  node: { marks: readonly unknown[] },
-) {
-  if (node.marks.length) return false;
-  for (let depth = position.depth; depth >= 0; depth--)
-    if (
-      !["doc", "paragraph", "bulletList", "orderedList", "listItem", "latexScientific"].includes(
-        position.node(depth).type.name,
-      )
-    )
-      return false;
-  return true;
-}
-
 const balancedBraces = (text: string) => {
   let depth = 0;
   for (const character of text) {

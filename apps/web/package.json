@@ -11,7 +11,7 @@
     "i18n:generate": "gt generate",
     "preview": "vp preview",
     "test:scientex-packages": "node scripts/test-scientex-packages.mjs",
-    "test:performance": "vp test bench --run --project \"unit*\" --project \"browser*\" --fileParallelism=false --maxWorkers=1 src/scient/latex/latexWordCount.bench.ts src/scient/latex/mathReadingPreview.browser.bench.ts src/scient/markdownEditor/prosemirror/performance.browser.bench.ts",
+    "test:performance": "vp test bench --run --project \"unit*\" --project \"browser*\" --fileParallelism=false --maxWorkers=1 src/scient/latex/inkPerformance.browser.bench.ts src/scient/markdownEditor/prosemirror/performance.browser.bench.ts",
     "templates:previews": "node scripts/render-template-previews.ts",
     "i18n:translate": "gt translate"
   },

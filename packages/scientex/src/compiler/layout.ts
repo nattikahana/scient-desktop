@@ -62,7 +62,7 @@ function layoutBlock(
 ): JSONContent {
   return {
     type: "latexScientific",
-    attrs: { environment, title: "", raw, layout },
+    attrs: { environment, title: "", raw, layout: { ...layout } },
     content: body.content.content ?? [{ type: "paragraph" }],
   };
 }
@@ -133,7 +133,12 @@ export function createLayoutReader(compileScientex: CompileSource) {
       );
       return {
         type: "latexScientific",
-        attrs: { environment: "macroLayout", title: "", raw: source, layout: template.layout },
+        attrs: {
+          environment: "macroLayout",
+          title: "",
+          raw: source,
+          layout: { ...template.layout },
+        },
         content,
       };
     }

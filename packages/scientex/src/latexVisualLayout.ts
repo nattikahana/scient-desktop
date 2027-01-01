@@ -27,6 +27,8 @@ export interface LatexVisualLayoutProfile {
   readonly baseFontPt: 10 | 11 | 12;
   readonly fontSizePt: number;
   readonly fontFamily: string;
+  readonly microtype?: boolean;
+  readonly ruledTitle?: boolean;
   readonly marginTopIn: number;
   readonly marginRightIn: number;
   readonly marginBottomIn: number;
@@ -200,6 +202,9 @@ export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfi
     } else readGeometry(match[3] ?? "");
     lastGeometry = match.index;
   }
+  // The arxiv article package supplies its own text area and compact type.
+  // Preserve explicit geometry, including individual side overrides.
+  const preprint = packages.has("arxiv");
   let paper: keyof typeof LATEX_PAPER_SIZES = "letter";
   for (const [key, value] of geometry) {
     const name = key === "paper" ? value.replace(/paper$/u, "") : key.replace(/paper$/u, "");
@@ -224,7 +229,8 @@ export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfi
     (Math.floor(((paperHeightIn - 3.5) * TEX_POINTS_PER_INCH) / baselinePt) * baselinePt +
       baseFontPt) /
     TEX_POINTS_PER_INCH;
-  const hasGeometry = packages.has("geometry") || topLevel(/\\geometry\s*\{/gu).length > 0;
+  const hasGeometry =
+    preprint || packages.has("geometry") || topLevel(/\\geometry\s*\{/gu).length > 0;
   const horizontalSpace =
     standardClass && !hasGeometry ? paperWidthIn - standardWidth : paperWidthIn * 0.3;
   const verticalSpace =
@@ -241,6 +247,7 @@ export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfi
   const horizontal = (first: string, second: string, total: number, fallback: number) => {
     const a = latexLengthInches(geometry.get(first) ?? "");
     const b = latexLengthInches(geometry.get(second) ?? "");
+    if (preprint) return [a ?? 1, b ?? 1] as const;
     return [
       a ?? (b === null ? fallback : total - b),
       b ?? (a === null ? total - fallback : total - a),
@@ -309,7 +316,7 @@ export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfi
   [marginLeftIn, marginRightIn] = fitMargins(marginLeftIn, marginRightIn, paperWidthIn);
   [marginTopIn, marginBottomIn] = fitMargins(marginTopIn, marginBottomIn, paperHeightIn);
 
-  let spread = 1;
+  let spread = preprint ? 11 / 12 : 1;
   let columnGapPt = 10,
     columnRulePt = 0;
   for (const match of topLevel(/\\setlength\s*\{\\(columnsep|columnseprule)\}\s*\{([^{}]+)\}/gu)) {
@@ -318,8 +325,9 @@ export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfi
     if (match[1] === "columnsep") columnGapPt = value * fontSizePt;
     else columnRulePt = value * fontSizePt;
   }
-  let paragraphIndentEm = packages.has("parskip") ? 0 : baseFontPt === 10 ? 1.5 : 17 / fontSizePt;
-  let paragraphGapEm = packages.has("parskip") ? baselinePt / fontSizePt / 2 : 0;
+  let paragraphIndentEm =
+    preprint || packages.has("parskip") ? 0 : baseFontPt === 10 ? 1.5 : 17 / fontSizePt;
+  let paragraphGapEm = preprint || packages.has("parskip") ? baselinePt / fontSizePt / 2 : 0;
   for (const match of topLevel(
     /\\(?:linespread|setstretch)\s*\{([^{}]+)\}|\\(onehalfspacing|doublespacing|singlespacing)\b|\\setlength\s*\{\\(parindent|parskip)\}\s*\{([^{}]+)\}|\\(parindent|parskip)\s*=\s*(-?[\d.]+\s*(?:pt|cm|mm|in|em))\b/gu,
   )) {
@@ -351,7 +359,11 @@ export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfi
     }
   }
   let fontFamily = '"KaTeX_Main", "Cambria", "Times New Roman", serif';
-  if (["times", "mathptmx", "newtxtext", "tgtermes"].some((name) => packages.has(name)))
+  if (packages.has("lmodern")) fontFamily = '"Latin Modern Roman", ' + fontFamily;
+  if (
+    (preprint && !packages.has("lmodern")) ||
+    ["times", "mathptmx", "newtxtext", "tgtermes"].some((name) => packages.has(name))
+  )
     fontFamily = '"TeX Gyre Termes", "Times New Roman", serif';
   if (["palatino", "mathpazo", "newpxtext", "tgpagella"].some((name) => packages.has(name)))
     fontFamily = '"TeX Gyre Pagella", "Palatino Linotype", "Palatino", serif';
@@ -426,6 +438,8 @@ export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfi
     baseFontPt,
     fontSizePt,
     fontFamily,
+    microtype: packages.has("microtype"),
+    ...(preprint ? { ruledTitle: true } : {}),
     marginTopIn,
     marginRightIn,
     marginBottomIn,
@@ -437,11 +451,11 @@ export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfi
     columnRulePt,
     indentAfterHeading: packages.has("indentfirst"),
     textAlign: topLevel(/\\(?:raggedright|RaggedRight)\b/gu).length > 0 ? "left" : "justify",
-    sectionSizePt: baseFontPt === 12 ? 17.28 : 14.4,
-    subsectionSizePt: baseFontPt === 12 ? 14.4 : 12,
+    sectionSizePt: preprint ? 12 : baseFontPt === 12 ? 17.28 : 14.4,
+    subsectionSizePt: preprint ? 11 : baseFontPt === 12 ? 14.4 : 12,
     subsubsectionSizePt: fontSizePt,
     titleSizePt: baseFontPt === 12 ? 20.74 : 17.28,
-    authorSizePt: baseFontPt === 12 ? 14.4 : 12,
+    authorSizePt: preprint ? fontSizePt : baseFontPt === 12 ? 14.4 : 12,
     lists,
     twoSided,
     bindingOffsetIn,
@@ -477,22 +491,4 @@ export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfi
     profileCache.set(preamble, profile);
   }
   return rememberLayout(source, end, profile);
-}
-
-/** The standard Computer Modern setup substitutes unsupported explicit sizes; scalable fonts keep them. */
-export function resolvedLatexFontSize(points: number, source: string): number {
-  const preamble = source.slice(
-    0,
-    source.indexOf("\\begin{document}") < 0 ? source.length : source.indexOf("\\begin{document}"),
-  );
-  if (
-    /\\(?:setmainfont|babelfont)\b|\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{[^{}]*\b(?:fontspec|fix-cm|lmodern|newtxtext|newpxtext|tgtermes|tgpagella)\b/u.test(
-      preamble,
-    )
-  )
-    return points;
-  const sizes = [5, 6, 7, 8, 9, 10, 10.95, 12, 14.4, 17.28, 20.74, 24.88];
-  return sizes.reduce((nearest, size) =>
-    Math.abs(points - size) < Math.abs(points - nearest) ? size : nearest,
-  );
 }

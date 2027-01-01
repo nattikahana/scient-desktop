@@ -498,22 +498,6 @@ export interface LatexDocumentNames {
 
 const namesCache = new Map<string, LatexDocumentNames>();
 
-/**
- * Where TeX runs each offset of `text`, asked in increasing or any order: standing at the top
- * level, local inside a group that ends, or stored (an argument, a replacement, a branch or an
- * environment the text defines) and not certainly run where it stands.
- */
-export function latexRunPlace(text: string): (offset: number) => LatexRunPlace {
-  const { segments, arities, environments } = readDocument("", text);
-  let where = contexts(segments[1], arities, environments);
-  let last = 0;
-  return (offset) => {
-    if (offset < last) where = contexts(segments[1], arities, environments);
-    last = offset;
-    return where(offset);
-  };
-}
-
 /** The spans of the definition sites in `text`: what they mention is not called there. */
 export function latexDefinitionSpans(text: string): (readonly [number, number])[] {
   return readDocument("", text).sites.map((site) => [site.at, site.end] as const);

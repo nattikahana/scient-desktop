@@ -51,14 +51,6 @@ export function latexListOption(text: string) {
   return { key, value: key === "label" ? value?.replace(/^\{(.*)\}$/su, "$1") : value };
 }
 
-export function latexListSpacingKey(key: string) {
-  return (
-    key === "align" ||
-    Object.hasOwn(spacingFlags, key) ||
-    (listLengths.has(key) && key !== "parskip")
-  );
-}
-
 function enumitemOptions(source: string) {
   let start = 1;
   let resume = false;

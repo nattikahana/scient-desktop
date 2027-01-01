@@ -137,3 +137,66 @@ it("reuses only verified plain Ink paragraphs, including shifted repeated text a
   expect(reused).toEqual([true, true, true, true, false]);
   expect(f.read().document.source).toContain(paragraph + "\r\n\r\nSome newer text.\r\n\r\nA $y$.");
 });
+
+it.each([false, true])(
+  "publishes a unique included paragraph and falls back for repeated chapters (repeated=%s)",
+  (repeated) => {
+    const child = "chapter.tex";
+    const root = file(
+      [
+        "\\documentclass{article}",
+        "\\begin{document}",
+        "\\input{chapter}",
+        repeated ? "\\input{chapter}" : "",
+        "Tail.",
+        "\\end{document}",
+      ].join("\r\n"),
+      2,
+    );
+    const chapter = (text: string, version: number) => ({
+      ...file(text, version),
+      owner: { documentId: child, editVersion: version },
+    });
+    function build(value: ReturnType<typeof chapter>) {
+      const files = new Map([
+        [path, root],
+        [child, value],
+      ]);
+      return assembleLatexProject(path, files, { absent: { has: (name) => !files.has(name) } });
+    }
+    const before = chapter("First.\r\n\r\n" + paragraph + "\r\n\r\nLast.", 3);
+    const after = chapter(before.contents.replace("ordinary", "longer updated"), 4);
+    const project = build(before);
+    const { source, spans } = project.document;
+    const from = source.indexOf(paragraph);
+    const start = from + 5;
+    const offset = before.contents.indexOf("ordinary");
+    const request = {
+      snapshot: createLatexEditorSourceSnapshot(source, root.contents, project.context.setupSource),
+      paragraph: { from, to: from + paragraph.length },
+      edit: {
+        source,
+        patches: [{ start, end: start + 8, expected: "ordinary", replacement: "longer updated" }],
+      },
+      expectedTarget: {
+        path: child,
+        documentId: child,
+        occurrence: spans.find((s) => s.path === child)!.occurrence,
+        revision: "disk",
+        editVersion: 3,
+        start: offset,
+        end: offset + 8,
+      },
+    };
+    const local = publishParagraph(project, request, before, after);
+    expect(local).toEqual(repeated ? null : build(after));
+    expect(
+      publishParagraph(
+        project,
+        { ...request, expectedTarget: { ...request.expectedTarget, start: offset + 1 } },
+        before,
+        after,
+      ),
+    ).toBeNull();
+  },
+);

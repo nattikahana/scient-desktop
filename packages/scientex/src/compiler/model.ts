@@ -11,6 +11,9 @@ import { latexBeamerSetup } from "../latexBeamer";
 import { latexExamSetup } from "../latexExamLists";
 import { type LatexLetterValues } from "../latexLetterValues";
 
+/** Largest ordinary fragment the editor can recompile on a keystroke. */
+export const editableFragmentLimit = 16_000;
+
 /** A source-owned block. The node payload is also the wire format used by Visual. */
 export interface ScientexBlock {
   readonly id: string;

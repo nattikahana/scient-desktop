@@ -46,11 +46,13 @@ export function SessionSurfaces({
   content,
 }: {
   connections: ReturnType<typeof useWorkspaceSurfaces>;
-  content: Record<keyof WorkspaceSurfaces, ReactNode>;
+  content: Omit<Record<keyof WorkspaceSurfaces, ReactNode>, "document"> & {
+    document?: ReactNode;
+  };
 }) {
   return (
     <>
-      {createPortal(content.document, hosts.document, "document")}
+      {content.document != null ? createPortal(content.document, hosts.document, "document") : null}
       {createPortal(content.tools, hosts.tools, "tools")}
       {createPortal(content.references, hosts.references, "references")}
       {createPortal(content.status, hosts.status, "status")}

@@ -1,35 +1,5 @@
 import type { CSSProperties, Ref } from "react";
 
-/** The first Visual document is a window onto one editable paragraph.
- * Offsets count UTF-16 units in the displayed field. IDs are opaque. */
-interface TextTarget {
-  readonly revision: string;
-  readonly objectId: string;
-  readonly occurrenceId: string;
-  readonly field: "text";
-}
-
-export interface ParagraphView extends TextTarget {
-  readonly kind: "paragraph";
-  readonly text: string;
-  readonly actions: readonly ["replaceText"];
-}
-
-export interface ReplaceText extends TextTarget {
-  readonly kind: "replaceText";
-  readonly from: number;
-  readonly to: number;
-  readonly text: string;
-  readonly composing: boolean;
-}
-
-/** A new view acknowledges a draft. Only the session can confirm a write. */
-export interface ParagraphPort {
-  open(position: number): ParagraphView | null;
-  replace(edit: ReplaceText): ParagraphView | null;
-  close(): boolean;
-}
-
 export interface ChangedObject {
   readonly objectId: string;
   readonly occurrenceId: string;
@@ -41,131 +11,13 @@ export interface DocumentChange {
   readonly changed: readonly ChangedObject[] | "all";
 }
 
-/** The identifier follows one mounted occurrence across layout and local edits. */
-export interface FormulaReading {
-  readonly id: string;
-  readonly display: boolean;
-  readonly locked: boolean;
-  readonly empty: boolean;
-}
-
-export interface FormulaView extends FormulaReading {
-  readonly numbered: boolean;
-  readonly referenceLabel: string | null;
-  readonly actions: {
-    readonly toggleNumbering: boolean;
-    readonly editLabel: boolean;
-    readonly changeStructure: boolean;
-    readonly changePlacement: boolean;
-  };
-}
-
-/** Field identifiers are scoped to the mounted table. Only span owners draw cells. */
-export interface TableCellView {
-  readonly id: string;
-  readonly column: number;
-  readonly rowSpan: number;
-  readonly colSpan: number;
-  readonly locked: boolean;
-  readonly alignment: string;
-  readonly justified: boolean;
-  readonly style: Readonly<Record<string, string | number | undefined>>;
-}
-
-export interface TableRowView {
-  readonly id: string;
-  readonly size?: string | undefined;
-  readonly cells: readonly TableCellView[];
-}
-export interface TableBandView {
-  readonly rows: readonly TableRowView[];
-  readonly rule: boolean;
-}
-export interface TableView {
-  readonly rows: readonly TableRowView[];
-  readonly columns: readonly { readonly id: string; readonly width: string | undefined }[];
-  readonly header: boolean;
-  readonly kind: string;
-  readonly style: string;
-  readonly floating: boolean;
-  readonly mixed: boolean;
-  readonly trimLeft: boolean;
-  readonly trimRight: boolean;
-  readonly dimensions: Readonly<Record<string, string | number | undefined>>;
-  readonly caption: {
-    readonly id: string;
-    readonly below: boolean;
-    readonly present: boolean;
-    readonly editable: boolean;
-    readonly number: string | null;
-  };
-  readonly notes: readonly { readonly label: string | null; readonly text: string }[];
-  readonly bands: {
-    readonly head: TableBandView;
-    readonly foot: TableBandView;
-    readonly lastFoot: TableBandView;
-  } | null;
-}
-
-export interface TableOptions {
-  readonly alignment: "left" | "center" | "right";
-  readonly width: string;
-  readonly wrapping: "natural" | "fixed" | "flexible";
-  readonly flexible: boolean;
-  readonly multipage: boolean;
-  readonly canPaginate: boolean;
-  readonly canRestructure: boolean;
-  readonly placement: string | null;
-}
-
 export interface GraphicLayout {
+  readonly scale?: number | undefined;
   readonly width: string | undefined;
   readonly height: string | undefined;
   readonly trim: readonly number[] | null | undefined;
   readonly clip: boolean | undefined;
   readonly keepAspectRatio: boolean | undefined;
-}
-
-export type ProseRun =
-  | { kind: "break" }
-  | { kind: "text"; text: string }
-  | { kind: "formula"; id: string }
-  | {
-      kind: "reference";
-      id: string;
-      label: string;
-      text: string;
-      accessibleName: string;
-      disabled: boolean;
-    }
-  | {
-      kind: "group";
-      children: readonly ProseRun[];
-      tag?: "strong" | "em" | "u" | "code";
-      style?: string | undefined;
-      direction?: { name: string; dir: string; lang: string | null } | undefined;
-      color?: string | undefined;
-      fontSize?: string | undefined;
-      fontWeight?: string | undefined;
-      fontStyle?: string | undefined;
-    };
-
-export interface FieldPiece {
-  readonly text: string;
-  readonly editable: boolean;
-  readonly edit?:
-    | { readonly base: string; readonly same: readonly (readonly [number, number, number])[] }
-    | undefined;
-}
-
-export interface TitleField {
-  readonly name: string;
-  readonly index: number;
-  readonly protected?: boolean;
-  readonly breaks: boolean;
-  readonly mark?: string | undefined;
-  readonly markAfter?: boolean | undefined;
-  readonly pieces: readonly FieldPiece[];
 }
 
 export type OutlineItem = {
@@ -193,26 +45,6 @@ export interface PaperView {
   onDrop: (event: DragEvent) => void;
 }
 
-export interface Reading {
-  readonly runs: readonly ProseRun[];
-  draw(id: string, complete: (markup: string | null) => void): () => void;
-}
-export type DisplayBlock = { readonly id: string } & (
-  | { readonly kind: "paragraph"; readonly text: string }
-  | { readonly kind: "reading"; readonly reading: Reading }
-  | {
-      readonly kind: "table";
-      readonly table: TableView;
-      readonly columns: number;
-      readonly cells: ReadonlyMap<string, Reading>;
-    }
-  | { readonly kind: "protected" }
-);
-export interface FieldDocument {
-  readonly blocks: readonly DisplayBlock[];
-  readonly paragraphs: ParagraphPort;
-  reveal(id: string): void;
-}
 /** Each connection lives for one host. Disconnect on removal or service replacement.
  * Native editing, history and all file operations belong to the session. */
 export type SurfaceConnection = (host: HTMLDivElement | null) => (() => void) | undefined;
@@ -228,7 +60,7 @@ export interface ScientTeXWorkspace {
   retry: () => void;
   workspace: Ref<HTMLDivElement>;
   ownerId: string;
-  reveal: (event: MouseEvent) => void;
+  reveal?: ((event: MouseEvent) => void) | undefined;
   closeSearch: (() => void) | undefined;
   editing: (active: boolean) => void;
   outline: {
@@ -238,9 +70,6 @@ export interface ScientTeXWorkspace {
   } | null;
   paper: PaperView;
   references: boolean;
-  dock: Ref<HTMLDivElement>;
-  dockVisible: boolean;
-  colors: CSSProperties;
   readonly surfaces: WorkspaceSurfaces;
 }
 

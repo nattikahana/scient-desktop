@@ -436,6 +436,8 @@ export interface LatexBodyStatement {
   readonly dimension?: boolean;
   /** Expansion of a literal counter number, kept opaque at its uses. */
   readonly counterSnapshot?: string;
+  /** One of the two control sequences stored by a new environment. */
+  readonly environment?: boolean;
 }
 
 /** A defined name, `\name` or `{\name}`; `@` is a letter inside `\makeatletter`. */
@@ -451,6 +453,30 @@ function definedName(source: string, from: number, letters: boolean) {
   }
   const token = word.exec(source.slice(at));
   return token ? { name: token[1]!, end: at + token[0].length } : null;
+}
+
+// Both halves of a new environment store tokens. Neither half runs at
+// declaration time. Keep both control sequences opaque until their use.
+function environmentDefinition(source: string, at: number) {
+  const head = /^\\newenvironment(?![A-Za-z@])\s*\*?\s*\{([A-Za-z]+)\}/u.exec(source.slice(at));
+  if (!head) return null;
+  const name = head[1]!;
+  let cursor = skipSpace(source, at + head[0].length);
+  if (source[cursor] === "[") {
+    const arity = /^\[([0-9])\]/u.exec(source.slice(cursor));
+    if (!arity) return null;
+    cursor = skipSpace(source, cursor + arity[0].length);
+    if (source[cursor] === "[") {
+      if (arity[1] === "0") return null;
+      const end = optionalArgumentEnd(source, cursor);
+      if (end === null) return null;
+      cursor = end;
+    }
+  }
+  const opening = group(source, cursor);
+  const closing = opening && group(source, opening.end);
+  if (!opening || !closing) return null;
+  return { name, end: closing.end };
 }
 
 /** One definition or counter change at `at` that is not literal enough for `latexBodyDefinitionRun`. */
@@ -586,8 +612,16 @@ export function latexBodyStatementRun(
       letters = !letters;
       at += switched[0].length;
     } else {
-      const literal = letters ? null : latexBodyDefinitionRun(masked, at);
-      if (literal) {
+      const environment =
+        !letters && masked.startsWith("\\newenvironment", at)
+          ? environmentDefinition(masked, at)
+          : null;
+      const literal = letters || environment ? null : latexBodyDefinitionRun(masked, at);
+      if (environment) {
+        for (const name of [environment.name, "end" + environment.name])
+          statements.push({ name, definition: null, created: true, environment: true });
+        at = environment.end;
+      } else if (literal) {
         for (const definition of literal.definitions)
           statements.push({ name: definition.name, definition });
         at = literal.end;

@@ -47,24 +47,6 @@ export function optionalMathDefinition(body: string, fallback: string, args: num
   return null;
 }
 
-export function withOptionalForms(macros: Readonly<Record<string, DocumentMathMacro>>) {
-  const forms: Record<string, DocumentMathMacro> = { ...macros };
-  forms.allowbreak ??= { def: "\\kern0pt", args: 0, expand: false, captureSelection: true };
-  for (const [name, macro] of Object.entries(macros)) {
-    if (!macro.optional || Object.hasOwn(macros, optionalPrefix + name)) continue;
-    const def =
-      macro.optional === "evaluation"
-        ? "#2#1\\rvert"
-        : macro.def.replace("#1", "#2").replace(/\{[A-Za-z0-9]+\}/u, "{#1}");
-    forms[optionalPrefix + name] = { def, args: 2, captureSelection: true, expand: false };
-  }
-  return forms;
-}
-
-function formOf(value: unknown) {
-  return value && typeof value === "object" && "optional" in value ? value.optional : null;
-}
-
 export function validMathOption(form: unknown, option: string) {
   // A multi-token value would change what \ifx consumes. Keep it in Source.
   return form === "evaluation"
@@ -86,25 +68,4 @@ export function unsupportedMathOption(
       !option || !validMathOption(form, option.value) || !latexSourceArgument(source, option.end)
     );
   });
-}
-
-export function optionalMathInput(source: string, macros?: Readonly<Record<string, unknown>>) {
-  if (!macros || !source.includes("[")) return source;
-  for (const { name, from, to } of latexSourceCommands(source).toReversed()) {
-    const form = formOf(macros[name]);
-    if (!form || Object.hasOwn(macros, optionalPrefix + name)) continue;
-    const option = latexSourceArgument(source, to, "[", "]");
-    if (!option || !validMathOption(form, option.value) || !latexSourceArgument(source, option.end))
-      continue;
-    source =
-      source.slice(0, from) +
-      "\\" +
-      optionalPrefix +
-      name +
-      "{" +
-      option.value +
-      "}" +
-      source.slice(option.end);
-  }
-  return source;
 }

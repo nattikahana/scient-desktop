@@ -6,6 +6,7 @@ export function compileGraphic(width: string, options = "") {
   return {
     width: latexGraphicsLength(width || graphics?.width || "") ?? undefined,
     height: graphics?.height ? (latexGraphicsLength(graphics.height) ?? undefined) : undefined,
+    scale: width ? undefined : graphics?.scale,
     trim: graphics?.trim,
     keepAspectRatio: graphics?.keepAspectRatio,
     clip: graphics?.clip,

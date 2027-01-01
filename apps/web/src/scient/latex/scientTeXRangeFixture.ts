@@ -10,9 +10,13 @@ import {
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 const root = "paper.tex";
-export function rangeFixture(body: string) {
+export function rangeFixture(body: string, declarations = "") {
   const initial =
-    "\\documentclass{article}\r\n\\begin{document}\r\n" + body + "\r\n\\end{document}";
+    "\\documentclass{article}\r\n" +
+    declarations +
+    "\\begin{document}\r\n" +
+    body +
+    "\r\n\\end{document}";
   const writes: number[] = [];
   function assemble(contents: string) {
     const owner = { documentId: root, editVersion: writes.length };
@@ -49,5 +53,10 @@ export function rangeFixture(body: string) {
     };
   }
   const read = () => current;
-  return { initial, doc, read, write, writes };
+  function editSource(start: number, end: number, replacement: string) {
+    const source = current.document.source;
+    writes.push(start);
+    current = assemble(source.slice(0, start) + replacement + source.slice(end));
+  }
+  return { initial, doc, read, write, writes, editSource };
 }

@@ -122,7 +122,7 @@ export function signaturePackages(setup: LatexVisualSetup): ReadonlySet<string> 
   return loaded;
 }
 
-// A TeX drawing inside math is not a MathLive formula. Keep its delimiters
+// A drawing inside math needs its own preview. Keep its delimiters
 // and arguments together so that Source can still open the original call.
 const picture = /\\(?:tikz(?![A-Za-z])|begin\s*\{(?:tikzpicture|pgfpicture)\})/u;
 

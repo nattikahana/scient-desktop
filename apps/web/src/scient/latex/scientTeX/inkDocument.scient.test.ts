@@ -57,11 +57,19 @@ it("preserves cell ownership for repeated table values and embedded math", () =>
   expect(paper.replace(1, { block: 0, field: 2, caret: 4 }, "Last")).toBe(true);
   expect(f.current().source).toBe(f.initial.replace("{2}", "{27}").replace("Twin & $", "Last & $"));
 });
+it("preserves the scope of compact script arguments during typing", () => {
+  const f = open("$x^2$");
+  expect(f.paper.replace(0, { block: 0, field: 1, caret: 2 }, "23")).toBe(true);
+  expect(f.current().source).toContain("$x^{23}$");
+  f.paper.history(false);
+  expect(f.current().source).toContain("$x^2$");
+});
+
 it("withholds unknown syntax and refuses structural or stale changes", () => {
   const f = open("Plain\r\n\r\n$\\unknown{x}$\r\n\r\n$x^2$");
   expect(f.paper.block(1).tree).toBeNull();
   expect(f.paper.replace(0, { block: 0, field: 0, caret: 2 }, "\\input{foo}")).toBe(false);
-  expect(f.paper.replace(0, { block: 2, field: 1, caret: 2 }, "23")).toBe(false);
+  expect(f.paper.replace(0, { block: 2, field: 1, caret: 2 }, "2}")).toBe(false);
   const other = createInkSession(f.doc, f.current(), {
     read: f.read,
     write: f.write,
@@ -152,6 +160,13 @@ it.each([false, true])(
     expect(session.paper.transform!(0, { block: i, field: 6, caret: 1 }, 1, "joinNext")).toBe(
       false,
     );
+    expect(version).toBe(0);
+    expect(
+      session.paper.replaceFields!(0, [
+        { point: { block: i, field: 0, caret: 0 }, text: "Updated " },
+        { point: { block: session.paper.length - 1, field: 0, caret: 0 }, text: "Last." },
+      ]),
+    ).toBe(false);
     expect(version).toBe(0);
     expect(session.paper.replace(0, { block: i, field: 5, caret: 2 }, "27")).toBe(!repeated);
     if (!repeated) {
@@ -346,7 +361,10 @@ it("rejects stale, nonliteral and comment-crossing clipboard edits and preserves
     b = { ...a, block: 1 },
     c = { ...a, block: 2 },
     p = f.paper;
-  expect(p.selection!(0, a, c)).toBeNull();
+  expect(p.selection!(0, a, c)).toBe("tart\n\nEnd\n\nT");
+  expect(p.clipboard!(0, a, c)?.markup).toBeUndefined();
+  expect(p.replaceSelection!(0, a, c, "")).toBe(false);
+  expect(f.current().source).toBe(f.initial);
   expect(p.replaceSelection!(0, a, b, "X\\input{file}")).toBe(false);
   expect(p.replaceSelection!(0, a, b, "a\nb\nc\nd")).toBe(true);
   expect(p.replaceSelection!(0, a, b, "stale")).toBe(false);
@@ -415,6 +433,54 @@ it.each([
   },
 );
 
+it("shares a Source command deletion and its inverse across Visual and Source", () => {
+  const f = rangeFixture(
+    "First\r\n\r\n\\begin{longtable}{cc}\r\n$\\Prob{X_t=\\station{A}}$ & $\\Prob{X_t=\\station{B}}$\\\\\r\n\\end{longtable}",
+    "\\usepackage{amsmath,amssymb,longtable,xcolor}\r\n" +
+      "\\definecolor{ink}{HTML}{18405A}\r\n" +
+      "\\newcommand{\\Prob}[1]{\\mathbb{P}\\!\\left(#1\\right)}\r\n" +
+      "\\newcommand{\\station}[1]{\\textsf{\\textcolor{ink}{#1}}}\r\n",
+  );
+  const identity = { documentId: "paper.tex", path: "paper.tex", editVersion: 0 };
+  const lease = {
+    documentId: identity.documentId,
+    target: { relativePath: identity.path },
+    getSnapshot: () => ({ draftSource: f.read().document.source, editVersion: f.writes.length }),
+    getPendingInput: () => null,
+  } as unknown as MarkdownPersistenceLease;
+  const history = new SourceSessionHistory(lease);
+  const session = createInkSession(compileScientTeX(f.initial), f.read().editorSnapshot, {
+    read: f.read,
+    write: f.write,
+    reveal: () => {},
+    history,
+    identity,
+  });
+  history.registerHistory(session.paper.history);
+  expect(session.paper.replace(0, { block: 0, field: 0, caret: 6 }, "First!")).toBe(true);
+  const old = lease.getSnapshot();
+  const at = old.draftSource.indexOf("\\Prob{X");
+  f.editSource(at, at + "\\Prob".length, "");
+  history.accepted(lease, old, f.read().document.source);
+  expect(
+    session.adopt(
+      f.read().editorSnapshot,
+      { ...identity, editVersion: 1 },
+      { ...identity, editVersion: 2 },
+    ),
+  ).toBe(true);
+  expect(f.writes).toHaveLength(2);
+  const edited = old.draftSource.replace("\\Prob{X", "{X");
+  expect(session.current().source).toBe(edited);
+  expect(history.replay(false)).toBe(true);
+  expect(f.read().document.source).toBe(old.draftSource);
+  expect(session.paper.history(true)).toBe(true);
+  expect(f.read().document.source).toBe(edited);
+  expect(session.paper.history(false)).toBe(true);
+  expect(history.replay(false)).toBe(true);
+  expect(f.read().document.source).toBe(f.initial);
+});
+
 it("passes custom geometry and size through display values and declines multi-column layouts", () => {
   const setup = (options: string) => {
     const source =
@@ -463,12 +529,18 @@ it("publishes literal title lines without granting write access to declarations 
   expect(t.paper.block(0).fields).toHaveLength(0);
   expect(t.paper.replace(0, { block: 0, field: 0, caret: 0 }, "bad")).toBe(false);
   expect(t.paper.block(1).fields[0]?.text).toBe("Write here.");
+  const generated = title("\\title{A}\\date{\\today}");
+  expect(generated.paper.block(0).title).toEqual([
+    "A",
+    new Intl.DateTimeFormat("en-US", { dateStyle: "long" }).format(),
+  ]);
+  expect(generated.paper.block(0).fields).toHaveLength(0);
+  expect(title("\\title{A}").paper.block(0).title).toEqual(generated.paper.block(0).title);
   for (const pre of [
-    "\\title{Untimed}",
+    "\\title{A}\\date{\\unknown}",
     "\\title{A $x$}\\date{}",
     "\\title{First}\\title{Second}\\date{}",
-    "\\title{A}\\author{A\\and B}\\date{}",
-    "\\title{A}\\date{\\today}",
+    "\\title{A}\\author{A\\unknown B}\\date{}",
   ]) {
     expect(title(pre).eligible, pre).toBe(false);
   }
@@ -583,7 +655,7 @@ it("supports heading, list, inline code, clear formatting, math and table comman
   // Heading conversion, numbered toggle, and back to paragraph
   expect(p.transform!(p.revision, { block: 0, field: 0, caret: 0 }, 0, "heading1")).toBe(true);
   expect(f.current().source).toContain("\\section{Hello world}");
-  expect(p.block(0).heading).toEqual({ level: 1, number: "1", numbered: true });
+  expect(p.block(0).heading).toEqual({ level: 1, number: "1", numbered: true, startsPage: true });
   expect(p.canUndo).toBe(true);
   expect(
     p.transform!(p.revision, { block: 0, field: 0, caret: 0 }, 0, "toggleHeadingNumbered"),
@@ -1422,4 +1494,244 @@ it("phase 5: unwraps multirow table cells, direction blocks, twocolumn titles an
   expect(s.source()).toContain("\\multirow{5}{*}{\\footnotesize{Thm.X~\\ref{N1}}}");
   expect(s.paper.history(false)).toBe(true);
   expect(s.source()).toBe(source);
+});
+
+it("keeps commands, transforms and clipboard on the same live revision across undo", () => {
+  const f = open("Study result.\r\n\r\nStudy result.");
+  const { paper } = f;
+  const start = { block: 1, field: 0, caret: 0 };
+  const end = { ...start, caret: 5 };
+  const cite = { kind: "insertCitation", key: "first, second" } as const;
+  const initial = paper.revision;
+  expect(paper.command!(initial, end, 4, cite)).toBe(false);
+  expect(
+    paper.command!(initial, end, 5, { kind: "insertReference", command: "ref", key: "bad key" }),
+  ).toBe(false);
+  expect(paper.revision).toBe(initial);
+  expect(paper.command!(initial, end, 5, cite)).toBe(true);
+  expect(f.current().source).toBe(
+    f.initial.replace(
+      "Study result.\r\n\r\nStudy",
+      "Study result.\r\n\r\nStudy\\cite{first, second}",
+    ),
+  );
+  expect(paper.clipboard!(initial, start, end)).toBeNull();
+  expect(paper.transform!(initial, start, 5, "bold")).toBe(false);
+  expect(paper.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+  expect(paper.command!(initial, end, 5, cite)).toBe(false);
+  expect(paper.clipboard!(paper.revision, start, end)).not.toBeNull();
+  expect(paper.transform!(paper.revision, start, 5, "bold")).toBe(true);
+  expect(f.current().source).toBe(f.initial.replace("\r\n\r\nStudy", "\r\n\r\n\\textbf{Study}"));
+});
+
+it("validates every field before publishing a bulk edit", () => {
+  const f = open("First\r\n\r\nLast");
+  const changes = ["Updated", "\\input{other}"].map((text, block) => ({
+    point: { block, field: 0, caret: 0 },
+    text,
+  }));
+  expect(f.paper.replaceFields!(0, changes)).toBe(false);
+  expect(f.writes).toHaveLength(0);
+  expect(f.current().source).toBe(f.initial);
+  expect(f.paper.canUndo).toBe(false);
+});
+
+it("keeps contents and reference text equal to a fresh compile through renumbering and history", () => {
+  const f = open(
+    "\\tableofcontents\r\n\r\nBefore\r\n\r\n\\section{Background}\\label{sec:b}\r\n\r\nSee \\ref{sec:b}.",
+  );
+  const p = f.paper;
+  function check() {
+    const fresh = createScientexSession(f.current().source).paper;
+    expect(p.length).toBe(fresh.length);
+    for (let j = 0; j < p.length; j++) {
+      expect(p.block(j).contents).toEqual(fresh.block(j).contents);
+      expect(p.block(j).heading).toEqual(fresh.block(j).heading);
+      expect(p.block(j).tree).toEqual(fresh.block(j).tree);
+    }
+  }
+  check();
+  expect(p.replace(0, { block: 2, field: 0, caret: 3 }, "New title")).toBe(true);
+  check();
+  expect(p.transform!(p.revision, { block: 1, field: 0, caret: 0 }, 0, "heading1")).toBe(true);
+  check();
+  for (const redo of [false, false, true, true]) {
+    expect(p.history(redo)).toBe(true);
+    check();
+  }
+});
+
+it("recomputes dependent figure references after deletion and undo", () => {
+  const figure = (key: string) =>
+    "\\begin{figure}\\includegraphics{plot.png}\\caption{Plot}\\label{" + key + "}\\end{figure}";
+  const f = open(["Lead.", figure("a"), figure("b"), "See \\ref{b}."].join("\r\n\r\n"));
+  const p = f.paper;
+  const was = p.block(3).tree;
+  expect(p.command!(0, { block: 1, field: 0, caret: 0 }, 0, { kind: "deleteBlock" })).toBe(true);
+  expect(p.block(2).tree).not.toEqual(was);
+  expect(p.block(2).tree).toEqual(createScientexSession(f.current().source).paper.block(2).tree);
+  expect(p.history(false)).toBe(true);
+  expect(p.block(3).tree).toEqual(was);
+});
+
+it("does not erase a heading, a hidden comment, or protected material on rich paste", () => {
+  const payload = { markup: "First\r\n\r\nLast", plain: "First\n\nLast" };
+  const f = open("\\section{Heading}\r\n\r\nBody");
+  const point = { block: 0, field: 0, caret: 3 };
+  expect(f.paper.paste!(0, point, point, payload)).toBe(false);
+  expect(f.current().source).toBe(f.initial);
+  expect(f.paper.paste!(0, point, point, { plain: " X ", markup: " X " })).toBe(true);
+  expect(f.current().source).toBe(f.initial.replace("Heading", "Hea X ding"));
+  expect(f.paper.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+  for (const middle of ["% preserve", "\\begin{unknown}\r\nKeep\r\n\\end{unknown}"]) {
+    const g = open("Alpha\r\n\r\n" + middle + "\r\n\r\nOmega");
+    const end = { ...point, block: g.paper.length - 1 };
+    expect(g.paper.paste!(0, point, end, payload)).toBe(false);
+    expect(g.paper.replaceSelection!(0, point, end, "Oops")).toBe(false);
+    expect(g.current().source).toBe(g.initial);
+  }
+});
+
+it("preserves spaces, internal gaps and the caret when pasting rich text at a cursor", () => {
+  const f = open("Before after");
+  const point = { block: 0, field: 0, caret: 7 };
+  const markup = "A\r\n\r\n\r\nB";
+  let caret;
+  const unsubscribe = f.paper.subscribe((p) => {
+    caret = p;
+  });
+  expect(f.paper.paste!(0, point, point, { markup, plain: "A\n\nB" })).toBe(true);
+  expect(f.current().source).toBe(
+    f.initial.replace("Before after", "Before \r\n\r\n" + markup + "\r\n\r\nafter"),
+  );
+  expect(caret).toEqual({ block: 2, field: 0, caret: 1 });
+  expect(f.paper.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+  expect(f.paper.paste!(f.paper.revision, point, point, { markup: " two ", plain: " two " })).toBe(
+    true,
+  );
+  expect(f.current().source).toBe(f.initial.replace("Before after", "Before  two after"));
+  unsubscribe();
+});
+
+it("keeps symbols and literals between fields in plain text and HTML clipboard data", () => {
+  const f = open("Paid \\$2 for $x+\\alpha y$ today.");
+  const fields = f.paper.block(0).fields;
+  const payload = f.paper.clipboard!(
+    0,
+    { block: 0, field: 0, caret: 0 },
+    { block: 0, field: fields.length - 1, caret: fields.at(-1)!.text.length },
+  );
+  expect(payload?.plain).toBe("Paid $2 for x+\u03b1 y today.");
+  expect(payload?.html).toContain("Paid $2 for x+\u03b1 y today.");
+  expect(payload?.markup).toBe("Paid \\$2 for $x+\\alpha y$ today.");
+});
+
+it("copies table boundaries and edits a symbol-only cell without consuming its neighbor", () => {
+  const f = open("\\begin{tabular}{ll}A & $\\alpha$\\\\B & C\\\\\\end{tabular}");
+  const p = f.paper;
+  const start = { block: 0, field: 0, caret: 0 },
+    end = { ...start, field: 3, caret: 1 };
+  expect(p.clipboard!(0, start, end)?.plain).toBe("A\t\u03b1\nB\tC");
+  expect(p.clipboard!(0, start, end)?.markup).toBeUndefined();
+  expect(p.replaceSelection!(0, start, end, "")).toBe(false);
+  expect(p.actions!({ ...start, field: 0 })).toContain("inlineMath");
+  expect(p.replace(0, { ...start, field: 1, caret: 1 }, "x")).toBe(true);
+  expect(f.current().source).toBe(f.initial.replace("\\alpha", "\\alpha{x}"));
+  expect(p.history(false)).toBe(true);
+  expect(f.current().source).toBe(f.initial);
+});
+
+it("anchors longtable rules to visible rows even with repeated headings and a caption", () => {
+  const f = open(
+    "\\begin{longtable}{ll}\r\n\\caption{Values}\\\\\r\n\\toprule A&B\\\\\\midrule\\endfirsthead\r\n\\toprule C&D\\\\\\midrule\\endhead\r\n\\bottomrule\\endlastfoot\r\nE&F\\\\\r\nG&H\\\\\r\n\\end{longtable}",
+  );
+  const table = f.paper.block(0).table!;
+  expect(table.cells).toHaveLength(3);
+  expect(table.rules).toEqual(["thick", "thin", "none", "thick"]);
+});
+
+it("completes math commands inside a table's text macro without breaking the surrounding formula", () => {
+  const raw =
+    "\\documentclass{article}\n\\newcommand{\\station}[1]{\\textsf{\\textcolor{blue}{#1}}}\n\\begin{document}\n\\begin{tabular}{cc}$X=\\station{A}$&$X=\\station{B}$\\\\\\end{tabular}\n\\end{document}";
+  const s = createScientexSession(raw);
+  const p = s.paper;
+  const field = p.block(0).fields.findIndex((f) => f.text === "B");
+  expect(field).toBeGreaterThan(0);
+  expect(p.typeMath!(0, { block: 0, field, caret: 10 }, "B\\epsilon ")).toBe(true);
+  expect(s.source()).toBe(raw.replace("{B}", "{B\\ensuremath{\\epsilon} }"));
+  expect(p.history(false)).toBe(true);
+  expect(s.source()).toBe(raw);
+});
+
+it("retains source coordinates for declared alphabets, unbraced fractions and spaced scripts", () => {
+  const body =
+    "\\begin{equation}\\mathcal C_{\\rm LQG}(p) = \\frac1n + \\frac1\\varepsilon + x _{i} ^2 \\not\\equiv 0\\label{eq:cap}\\end{equation}";
+  const f = open(body);
+  const block = f.paper.block(0);
+  expect(block.protectedBlock).toBeUndefined();
+  expect(block.equationNumber).toBe("(1)");
+  expect(JSON.stringify(block.tree)).toContain("≢");
+  const field = block.fields.findIndex((item) => item.text === "LQG");
+  expect(field).toBeGreaterThanOrEqual(0);
+  expect(f.paper.replace(0, { block: 0, field, caret: 3 }, "LQR")).toBe(true);
+  expect(f.current().source).toBe(f.initial.replace("LQG", "LQR"));
+});
+
+it("preserves paragraph headings and appendix numbering", () => {
+  const f = open(
+    "\\section{Main}\n\n\\paragraph{Timing.}\n\nStep one.\n\n\\appendix\n\n\\section{Proofs}\n\n\\subsection{First}",
+  );
+  expect(f.paper.block(1).heading?.level).toBe(4);
+  expect(f.paper.block(3).protectedBlock).toBeUndefined();
+  expect(f.paper.block(4).heading?.number).toBe("A");
+  expect(f.paper.block(5).heading?.number).toBe("A.1");
+});
+
+it("keeps algorithm step offsets across a local paragraph spacing reset", () => {
+  const f = open(
+    "\\begin{algorithm}[H]\n\\caption{Steps}\n\\small\n\\setlength{\\parskip}{0pt}\n\\begin{algorithmic}[1]\n\\State Start\n\\end{algorithmic}\n\\end{algorithm}",
+  );
+  const block = f.paper.block(0);
+  expect(block.algorithm).toBeDefined();
+  const field = block.fields.findIndex((item) => item.text === "Start");
+  expect(f.paper.replace(0, { block: 0, field, caret: 3 }, "End")).toBe(true);
+  expect(f.current().source).toBe(f.initial.replace("Start", "End"));
+});
+
+it("propagates standalone counter changes into sections, nested displays and subsequent equations", () => {
+  const initial = [
+    "\\documentclass{article}",
+    "\\usepackage{amsmath,amsthm}",
+    "\\newtheorem{theorem}{Theorem}",
+    "\\begin{document}",
+    "\\setcounter{section}{2}",
+    "\\setcounter{equation}{9}",
+    "\\section{Results}",
+    "\\begin{equation}\\label{a}x=1\\end{equation}",
+    "\\begin{theorem}",
+    "We have",
+    "\\begin{equation}\\begin{aligned}[c]y&=2\\\\z&=3\\end{aligned}\\end{equation}",
+    "\\end{theorem}",
+    "\\begin{equation}\\label{b}z=4\\end{equation}",
+    "See \\eqref{a} and \\eqref{b}.",
+    "\\end{document}",
+  ].join("\n");
+  const s = createScientexSession(initial);
+  const blocks = Array.from({ length: s.paper.length }, (_, index) => s.paper.block(index));
+  expect(blocks.find((b) => b.heading)?.heading?.number).toBe("3");
+  expect(blocks.some((b) => b.protectedBlock)).toBe(false);
+  expect(blocks.filter((b) => b.equationNumber).map((b) => b.equationNumber)).toEqual([
+    "(10)",
+    "(12)",
+  ]);
+  const theorem = blocks.findIndex((b) => b.statement);
+  expect(JSON.stringify(blocks[theorem]!.tree)).toContain('"equationNumber":"(11)"');
+  const field = blocks[theorem]!.fields.findIndex((f) => f.text.includes("y"));
+  expect(s.paper.replace(0, { block: theorem, field, caret: 1 }, "w")).toBe(true);
+  expect(s.source()).toBe(initial.replace("y&=", "w&="));
+  expect(s.paper.history(false)).toBe(true);
+  expect(s.source()).toBe(initial);
 });

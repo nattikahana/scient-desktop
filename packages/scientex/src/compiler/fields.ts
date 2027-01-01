@@ -62,6 +62,12 @@ function trimFieldComments(source: string, from: number, to: number): [number, n
   return [from, to];
 }
 
+// An entire table cell with paired empty delimiters can be edited in
+// place. Do not extend this interpretation to display openers in prose.
+export function emptyTableMath(source: string) {
+  return source === "$$" || source === "\\(\\)";
+}
+
 export function editableTableCell(
   source: string,
   offset: number,
@@ -91,6 +97,8 @@ export function editableTableCell(
   }
 
   const core = source.slice(from, to);
+  if (allowMath && emptyTableMath(core))
+    return { display: core, from: offset + from, to: offset + to };
   // Literal code keeps its exact bytes: it is shown, never edited as text.
   if (latexTableHasLiteral(core)) return null;
   const display = allowMath

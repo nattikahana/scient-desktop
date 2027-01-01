@@ -1,3 +1,4 @@
+import { drawingSketch } from "./drawingSketch";
 import { useState } from "react";
 import { DrawingCanvas, type PaintDrawing } from "../LatexTikzView";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -179,5 +180,11 @@ export function LatexTikzArtwork(props: {
   const inputs = [environmentId, cwd, relativePath, preamble, source, algorithmNumber];
   const [job, setJob] = useState({ inputs, paint });
   if (inputs.some((value, index) => value !== job.inputs[index])) setJob({ inputs, paint });
-  return <DrawingCanvas label={props.label} schematic={props.schematic} paint={job.paint} />;
+  return (
+    <DrawingCanvas
+      label={props.label}
+      schematic={props.schematic ?? drawingSketch(source, preamble)}
+      paint={job.paint}
+    />
+  );
 }

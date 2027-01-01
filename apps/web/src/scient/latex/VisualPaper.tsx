@@ -129,8 +129,6 @@ export function VisualPaper({
             ref={attach}
           />
         </div>
-        {/* Keep the stage stable when the selection moves into an equation. */}
-        <div className="scient-latex-selection-host" aria-hidden="true" />
       </div>
     </div>
   );

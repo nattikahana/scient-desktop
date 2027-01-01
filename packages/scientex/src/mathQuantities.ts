@@ -76,28 +76,3 @@ export function unsupportedQuantity(
     )
   );
 }
-
-// MathLive parses an exponent marker as a variable. Use the printed notation
-// for editing and recover the marker from that same structure on write.
-export function quantityInput(tex: string, macros?: Readonly<Record<string, unknown>>) {
-  if (!macros || !/\\(?:SI|qty)\b/u.test(tex)) return tex;
-  for (const { name, to } of latexSourceCommands(tex).toReversed()) {
-    if (!(macros[name] as DocumentMathMacro | undefined)?.quantity) continue;
-    const arg = readQuantity(tex, to, macros);
-    if (!arg || !arg.value.includes("e")) continue;
-    const [factor, power] = arg.value.split("e");
-    const shown = (factor ? factor + "\\times" : "") + "10^{" + power + "}";
-    tex = tex.slice(0, arg.from) + shown + tex.slice(arg.to);
-  }
-  return tex;
-}
-
-export function quantitySource(command: string, body: string) {
-  const pair = body.split("\\,");
-  if (pair.length !== 2) return null;
-  const value = pair[0]!.replace(
-    /^(?:(.+)\\times\s*)?10\^(?:\{([+-]?\d+)\}|(\d))$/u,
-    (_, factor, power, digit) => (factor ?? "") + "e" + (power ?? digit),
-  );
-  return number.test(value) && pair[1] ? command + "{" + value + "}{" + pair[1] + "}" : null;
-}

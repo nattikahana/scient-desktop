@@ -12,6 +12,9 @@ export interface LatexOwnedSourcePatch extends DocumentSourcePatch {
 export interface LatexSourceEdit {
   readonly source: string;
   readonly patches: readonly LatexOwnedSourcePatch[];
+  /** One explicit, untrimmed selection. Insert at its leading physical byte and
+   * delete the remaining selected bytes without deleting include directives. */
+  readonly projectSelection?: true;
   readonly root?: {
     readonly source: string;
     readonly patches: readonly DocumentSourcePatch[];

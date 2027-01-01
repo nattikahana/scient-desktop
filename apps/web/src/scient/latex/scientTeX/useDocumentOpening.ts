@@ -45,24 +45,37 @@ export function useDocumentOpening(props: LatexVisualEditorProps) {
     identity: string;
     offer: JournalOffer | undefined;
   } | null>(null);
-  const [recoveryFailure, setRecoveryFailure] = useState(false);
   // A new document, or Retry, starts recovery preparation again from a clean state.
   const recoveryRequest = JSON.stringify([identity, props.draftKey, retry]);
-  const [startedRecoveryRequest, setStartedRecoveryRequest] = useState(recoveryRequest);
-  if (startedRecoveryRequest !== recoveryRequest) {
-    setStartedRecoveryRequest(recoveryRequest);
-    if (recoveryPrepared?.identity !== identity) setRecoveryFailure(false);
-  }
+  const [recoveryFailedRequest, setRecoveryFailedRequest] = useState<string | null>(null);
+  const recoveryFailure =
+    recoveryFailedRequest === recoveryRequest && recoveryPrepared?.identity !== identity;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Retain the equation checkpoint database for the mounted surface.
   useEffect(retainEquationDatabase, []);
   // Either job can finish last. Keep the input listener through a slow
   // projection, without restarting recovery or polling the worker.
   const resumeOpeningRef = useRef<(() => void) | null>(null);
-  const awaitingProjection = useEffectEvent(() => prepared?.key !== identity && !failure);
+  const cachedProjection =
+    prepared?.key === identity || failure ? null : visualProjectionCache.get(source, setupSource);
+  const syncFallback =
+    prepared?.key === identity || failure || cachedProjection || typeof Worker !== "undefined"
+      ? undefined
+      : projectWithoutWorker(source, setupSource);
+  const effectivePrepared =
+    prepared?.key === identity
+      ? prepared
+      : cachedProjection
+        ? { key: identity, projection: cachedProjection }
+        : syncFallback
+          ? { key: identity, projection: syncFallback }
+          : null;
+  const effectiveFailure = failure || syncFallback === null;
+  const ready = effectivePrepared !== null;
+  const awaitingProjection = useEffectEvent(() => !ready && !effectiveFailure);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Resume the opening listener when preparation completes or fails.
   useEffect(() => {
-    if (prepared?.key === identity || failure) resumeOpeningRef.current?.();
-  }, [prepared?.key, identity, failure]);
+    if (ready || effectiveFailure) resumeOpeningRef.current?.();
+  }, [ready, effectiveFailure]);
   const reportRecoveryFailure = useEffectEvent(() => props.onProtectionChange?.("memory"));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prepares typing recovery storage asynchronously, ignoring replies after unmount
   useEffect(() => {
@@ -75,8 +88,8 @@ export function useDocumentOpening(props: LatexVisualEditorProps) {
     const noticeInput = () => {
       quietAt = performance.now() + 180;
     };
-    // The first Tiptap mount is synchronous. A neighbouring composer can be
-    // typing before any of the editor's input-priority listeners exist.
+    // The initial Ink mount can coincide with adjacent chat typing before
+    // the editor's own listeners attach.
     const protectInput = props.stableOpening;
     if (protectInput) {
       for (const event of ["keydown", "beforeinput", "compositionupdate"])
@@ -86,8 +99,7 @@ export function useDocumentOpening(props: LatexVisualEditorProps) {
       .then(() => prepareVisualTypingRecovery(props.draftKey))
       .then((offer) => {
         if (!active) return;
-        // A full nested editor mount cannot yield halfway through. Wait for a
-        // short pause in adjacent typing, with a bound for continuous input.
+        // Wait for a short pause in adjacent typing, with a bound for continuous input.
         const admit = () => {
           resumeOpeningRef.current = null;
           const limit = performance.now() + 3000;
@@ -117,7 +129,7 @@ export function useDocumentOpening(props: LatexVisualEditorProps) {
       .catch(() => {
         if (active) {
           reportRecoveryFailure();
-          setRecoveryFailure(true);
+          setRecoveryFailedRequest(recoveryRequest);
         }
       });
     return () => {
@@ -128,25 +140,13 @@ export function useDocumentOpening(props: LatexVisualEditorProps) {
     };
   }, [
     identity,
+    recoveryRequest,
     props.draftKey,
     recoveryPrepared,
     recoveryFailure,
     props.stableOpening,
     props.documentPersistence,
   ]);
-  // Parsing depends only on the source and declarations. While chapters
-  // acquire owners the edit snapshot can change without changing either.
-  // The mounted editor still binds every edit to the latest owner snapshot.
-  const ready = prepared?.key === identity;
-  if (!ready && !failure) {
-    const cached = visualProjectionCache.get(source, setupSource);
-    if (cached) setPrepared({ key: identity, projection: cached });
-    else if (typeof Worker === "undefined") {
-      const projection = projectWithoutWorker(source, setupSource);
-      if (projection) setPrepared({ key: identity, projection });
-      else setFailed({ identity, source, setupSource });
-    }
-  }
   const accept = useEffectEvent(
     (key: string, text: string, setup: string, projection: LatexVisualDocument | null) => {
       if (identity !== key || text !== source || setup !== setupSource) return;
@@ -161,19 +161,19 @@ export function useDocumentOpening(props: LatexVisualEditorProps) {
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prepares the projection for a new editor, cancelling obsolete reads
   useEffect(() => {
-    if (ready || failure || typeof Worker === "undefined") return;
+    if (ready || effectiveFailure || typeof Worker === "undefined") return;
     return processVisualDocument({ kind: "project", source, setupSource }, (result) => {
       const projection = result?.kind === "project" ? result.projection : null;
       if (result?.kind === "project")
         visualProjectionCache.put(source, setupSource, result.projection, result.projectionBytes);
       accept(identity, source, setupSource, projection);
     });
-  }, [ready, failure, identity, source, setupSource]);
+  }, [ready, effectiveFailure, identity, source, setupSource]);
   const reportOpenFailure = useEffectEvent((reason: "recovery" | "projection") => {
     props.onOpenResult?.({ outcome: "open-error", reason });
   });
   const observingOpen = props.onOpenResult !== undefined;
-  const projectionFailed = !ready && failure && recoveryPrepared?.identity === identity;
+  const projectionFailed = !ready && effectiveFailure && recoveryPrepared?.identity === identity;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports the terminal preparation error for the visible opening
   useEffect(() => {
     if (observingOpen && (recoveryFailure || projectionFailed))
@@ -184,11 +184,11 @@ export function useDocumentOpening(props: LatexVisualEditorProps) {
     recoveryFailure,
     setRetry,
     ready,
-    failure,
+    failure: effectiveFailure,
     recoveryPrepared,
     identity,
     setFailed,
-    prepared,
+    prepared: effectivePrepared,
     setRecoveryPrepared,
   };
 }

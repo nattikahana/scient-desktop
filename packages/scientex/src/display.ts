@@ -1,4 +1,35 @@
 // Ink addresses are local display positions. Adjacent fields have a one-unit gap.
+/** Visible fragments only. The compiler retains the Library targets. */
+export interface InkCitation {
+  readonly local?: readonly ({ block: number; key: string } | undefined)[];
+  readonly prefix: string;
+  readonly labels: readonly string[];
+  readonly suffix: string;
+}
+
+export interface InkReferenceEntry {
+  readonly authorYear?: { author: string; year: string };
+  readonly key: string;
+  readonly label: string;
+  readonly body: string;
+  readonly emphasis?: string;
+  readonly tail?: string;
+}
+
+export interface InkCodeStyle {
+  color: string;
+  bold: boolean | null;
+  italic: boolean | null;
+}
+export interface InkCodeTheme {
+  language: string;
+  basic: InkCodeStyle;
+  keyword: InkCodeStyle;
+  string: InkCodeStyle;
+  comment: InkCodeStyle;
+  number: InkCodeStyle;
+}
+
 export type InkStyle = "bold" | "italic" | "underline" | "code" | "strike";
 
 export type InkRowPresentation =
@@ -12,6 +43,8 @@ export type InkRowPresentation =
   | "sans"
   | "serif"
   | "note"
+  | "proofTitle"
+  | "procedureName"
   | "vector"
   | "blackboard"
   | "calligraphic"
@@ -38,6 +71,11 @@ export type InkNode =
   | {
       kind: "run";
       upright?: boolean;
+      /** A caret stop just past a closing brace, with no printable width. */
+      exit?: boolean;
+      /** An insertion point in the cell row, outside a nested structure. */
+      cellBoundary?: true;
+      delimiterSize?: number;
       style?: InkStyle;
       text: string;
       from: number;
@@ -46,10 +84,19 @@ export type InkNode =
     }
   | {
       kind: "symbol";
+      /** A generated operator immediately preceding an editable argument. */
+      operatorPrefix?: true;
       prose?: boolean;
       reference?: boolean;
+      destination?: number;
+      equationTarget?: string;
+      pageReference?: boolean;
+      citation?: InkCitation;
       chip?: boolean;
       footnote?: boolean;
+      /** Fixed delimiter height in em. Automatic pairs are sized by their row. */
+      delimiterSize?: number;
+      space?: { width: number; unit: "em" | "ex" | "pt" };
       text: string;
       from: number;
       to: number;
@@ -57,6 +104,11 @@ export type InkNode =
   | {
       kind: "row";
       presentation?: InkRowPresentation;
+      /** Delimiters paired by the author for automatic sizing. */
+      stretchFences?: true;
+      mathStyle?: "display" | "text" | "script" | "scriptscript";
+      equationNumber?: string;
+      mathGroup?: "roman" | "sans" | "mono" | "italic" | "bold" | "argument";
       color?: string;
       scale?: number;
       level?: number;
@@ -80,9 +132,22 @@ export type InkNode =
       gaps?: number[];
       rows: InkNode[][];
     }
-  | { kind: "frac"; top: InkNode; bottom: InkNode; binom?: boolean }
+  | {
+      kind: "frac";
+      top: InkNode;
+      bottom: InkNode;
+      binom?: boolean;
+      compact?: boolean;
+      displayStyle?: boolean;
+    }
   | { kind: "root"; body: InkNode; index?: InkNode }
-  | { kind: "script"; base: InkNode; sup?: InkNode; sub?: InkNode }
+  | {
+      kind: "script";
+      base: InkNode;
+      sup?: InkNode;
+      sub?: InkNode;
+      placement?: "stacked" | "side" | "auto";
+    }
   | { kind: "block"; block: InkEmbeddedBlock };
 
 export type InkAction =
@@ -149,6 +214,10 @@ export type InkCommand =
       readonly left: string;
       readonly right: string;
       readonly size: string;
+    }
+  | {
+      readonly kind: "insertStatement";
+      readonly environment: string;
     }
   | {
       readonly kind: "insertBlock";
@@ -220,6 +289,10 @@ export type InkCommand =
     };
 
 export interface InkCell {
+  /** Read-only text of a quarter-turned label in a protected cell. */
+  readonly verticalLabel?: { text: string; upward: boolean; dotColor?: string };
+  readonly omitted?: boolean;
+  readonly edges?: Readonly<Record<"top" | "bottom" | "left" | "right", boolean>>;
   readonly column: number;
   readonly colSpan: number;
   readonly rowSpan: number;
@@ -227,6 +300,7 @@ export interface InkCell {
   readonly locked: boolean;
 }
 export interface InkFigurePanel {
+  readonly framedRules?: { width: number; height: number; ink: number };
   readonly id: string;
   readonly width?: string;
   readonly caption?: InkNode;
@@ -277,6 +351,14 @@ export interface InkSlideBlock {
   readonly items: readonly InkNode[];
 }
 export interface InkSlide {
+  readonly design?: {
+    readonly style?: "split" | "minimal" | "faded";
+    readonly serif?: boolean;
+    readonly background?: string;
+    readonly foreground?: string;
+    readonly sections?: readonly string[];
+    readonly footer?: readonly [string, string];
+  };
   readonly number?: number;
   readonly aspect?: string;
   readonly align?: "t" | "c" | "b";
@@ -287,12 +369,46 @@ export interface InkSlide {
   readonly items: readonly InkNode[];
 }
 export interface InkBlock {
-  readonly listing?: { first?: number; step: number; tabSize: number; framed: boolean };
+  /** Inspect this group through its originating invocation. */
+  readonly generatedInvocation?: boolean;
+  readonly listing?: {
+    first?: number;
+    step: number;
+    tabSize: number;
+    theme?: InkCodeTheme;
+    scale?: number;
+    framed: boolean;
+    background?: string;
+    border?: string;
+  };
   readonly spacing?: number;
   readonly statement?: { label: string; italic: boolean; end: boolean; environment?: string };
   readonly title?: readonly string[];
-  readonly heading?: { level: number; number: string; numbered?: boolean };
+  readonly slideTitleRoles?: readonly ("title" | "subtitle" | "author" | "institute" | "date")[];
+  readonly slideTitleArtwork?: string;
+  readonly slideScale?: number;
+  readonly titleNoteCount?: number;
+  readonly titleArtworks?: readonly {
+    readonly id: string;
+    readonly line: number;
+    readonly offset: number;
+    readonly gapInches: number;
+  }[];
+  readonly titleBand?: { readonly label: string; readonly authors: boolean };
+  readonly noteStart?: number;
+  readonly noIndent?: boolean;
+  readonly heading?: {
+    level: number;
+    number: string;
+    numbered?: boolean;
+    startsPage?: boolean;
+    nextLevel?: number;
+  };
   readonly list?: "ordered" | "bullet";
+  readonly listMarkers?: {
+    readonly labels: readonly string[];
+    readonly style: "bold" | "italic" | "small-caps" | "normal";
+  };
   readonly description?: {
     readonly items: readonly InkDescriptionItem[];
     readonly style?: "standard" | "nextline";
@@ -311,6 +427,9 @@ export interface InkBlock {
     readonly heading?: string;
     readonly caption?: InkNode;
     readonly floating: boolean;
+    /** Local type switch applies to the listing, independently of its caption. */
+    readonly fontSize?: string;
+    readonly fontScale?: number;
     readonly lines: readonly InkAlgorithmLine[];
   };
   readonly colorBox?: InkColorBox;
@@ -326,11 +445,14 @@ export interface InkBlock {
   readonly placeholder?: string;
   readonly figure?: boolean;
   readonly figureWidth?: number;
+  readonly figurePrefix?: string;
   readonly figureLayout?: {
     readonly panels: readonly InkFigurePanel[];
+    readonly prefix?: string;
     readonly caption?: InkNode;
   };
   readonly equationNumber?: string;
+  readonly equationRows?: readonly string[];
   readonly alignment?: "left" | "center" | "right";
   readonly callout?: {
     readonly kind: "quote" | "quotation" | "verse" | "callout" | "note";
@@ -352,15 +474,38 @@ export interface InkBlock {
       readonly label: string;
     }[];
   };
-  readonly referenceList?: { readonly heading: string; readonly detail: string };
+  readonly referenceList?: {
+    readonly heading: string;
+    readonly detail: string;
+    readonly entries?: readonly InkReferenceEntry[];
+  };
   readonly table?: {
     readonly cells: InkCell[][];
+    readonly presentation?: {
+      readonly columnWidths: readonly (number | null)[];
+      readonly naturalColumns?: readonly boolean[];
+      readonly tabColSep: string;
+      readonly arrayStretch: number;
+      readonly extraRowHeight: string;
+      readonly captionAfter: boolean;
+      readonly trimLeft: boolean;
+      readonly trimRight: boolean;
+      readonly width?: string | undefined;
+      readonly fontScale: number;
+    };
     readonly caption?: InkNode;
+    readonly prefix?: string;
     readonly header: boolean;
+    readonly spacing?: readonly {
+      readonly gap?: boolean;
+      readonly partial?: readonly { first: number; last: number; left: boolean; right: boolean }[];
+    }[];
     readonly rules?: readonly ("none" | "thin" | "thick")[];
     readonly borderless?: boolean;
   };
   readonly paragraph?: boolean;
+  /** Blank line separating this prose from the next paragraph. */
+  readonly paragraphBreak?: true;
 
   readonly tree: InkNode | null;
   readonly display: boolean;
@@ -369,6 +514,7 @@ export interface InkBlock {
     from: number;
     text: string;
     math: boolean;
+    cellBoundary?: true;
     part?: "numerator" | "denominator";
     cell?: { row: number; column: number };
     styles?: readonly InkStyle[];
@@ -379,29 +525,117 @@ export interface InkPoint {
   readonly field: number;
   readonly caret: number;
 }
+export interface InkSelection {
+  /** Identical endpoints may select a literal, a nested expression or its whole block. */
+  unit?: "field" | "block" | "grid" | number;
+  matrix?: "cell" | "grid";
+  from: InkPoint;
+  to: InkPoint;
+  cells?: { top: number; bottom: number; left: number; right: number };
+}
 export interface InkClipboardPayload {
+  /** Keep this exact payload for in-process paste. Its structure cannot be serialized. */
+  readonly localOnly?: true;
+  /** A complete structural selection, including a leading style command. */
+  readonly block?: true;
+  readonly tableMarkup?: string;
   readonly plain: string;
   readonly markup?: string;
   readonly html?: string;
 }
+export interface InkChoice {
+  readonly label: string;
+  readonly insert: string;
+  readonly from: number;
+  readonly to: number;
+}
+
+export interface InkPageLabel {
+  text: string;
+  sans: boolean;
+  bold?: boolean;
+  color?: string;
+  scale: number;
+}
+export interface InkRunningPage {
+  head: InkPageLabel[];
+  foot: InkPageLabel[];
+  headRule: number;
+  footRule: number;
+  headGap: number;
+  footGap: number;
+}
 export interface InkDocument {
+  runningPage?(page: number, firstBlock?: number): InkRunningPage;
+  /** Paragraph dimensions in body em, resolved against the live block boundaries. */
+  paragraphLayout?(index: number): { indent: number; gap: number; justify?: boolean } | undefined;
   readonly page?: { width: number; height: number; size: number };
   readonly length: number;
   readonly revision: number;
   readonly canUndo?: boolean;
   readonly canRedo?: boolean;
   block(index: number): InkBlock;
+  /** A pending input is displayed at the caret until the compiler can commit it. */
+  typeText?(
+    revision: number,
+    point: InkPoint,
+    text: string,
+    selectionEnd?: number,
+  ): "inserted" | "converted" | "advance" | false;
+  eraseSymbol?(revision: number, point: InkPoint, backward: boolean): boolean;
+  typeMath?(
+    revision: number,
+    point: InkPoint,
+    text: string,
+  ): { preview: string; choices?: readonly InkChoice[] } | boolean;
   replace(revision: number, point: InkPoint, text: string): boolean;
+  /** One atomic change, with one update per field in document order. */
+  replaceFields?(revision: number, updates: readonly { point: InkPoint; text: string }[]): boolean;
+  selectionSteps?(point: InkPoint): readonly InkSelection[];
+  selectionBounds?(from: InkPoint, to: InkPoint): InkSelection;
   selection?(version: number, from: InkPoint, to: InkPoint): string | null;
-  replaceSelection?(version: number, from: InkPoint, to: InkPoint, value: string): boolean;
-  clipboard?(version: number, from: InkPoint, to: InkPoint): InkClipboardPayload | null;
-  paste?(version: number, from: InkPoint, to: InkPoint, payload: InkClipboardPayload): boolean;
+  replaceCells?(
+    version: number,
+    from: InkPoint,
+    to: InkPoint,
+    text: string,
+    markup?: string,
+  ): boolean;
+  replaceSelection?(
+    version: number,
+    from: InkPoint,
+    to: InkPoint,
+    value: string,
+    unit?: InkSelection["unit"],
+  ): boolean;
+  /** Resolve an original private copy only for a direct same-origin transfer. */
+  localClipboardSource?(payload: InkClipboardPayload): string | undefined;
+  clipboard?(
+    version: number,
+    from: InkPoint,
+    to: InkPoint,
+    unit?: InkSelection["unit"],
+  ): InkClipboardPayload | null;
+  paste?(
+    version: number,
+    from: InkPoint,
+    to: InkPoint,
+    payload: InkClipboardPayload,
+    unit?: InkSelection["unit"],
+  ): boolean;
   actions?(point: InkPoint): readonly InkAction[];
   transform?(revision: number, point: InkPoint, end: number, action: InkAction): boolean;
   command?(revision: number, point: InkPoint, end: number, command: InkCommand): boolean;
   history(redo: boolean): boolean;
   subscribe(
-    listener: (point: InkPoint, changedAt?: number, changedCount?: number) => void,
+    // When supplied, dirty lists the exact changed rows in a same-length
+    // document. The range remains a conservative fallback for older views.
+    listener: (
+      point: InkPoint,
+      changedAt?: number,
+      changedCount?: number,
+      dirty?: readonly number[],
+    ) => void,
   ): () => void;
   reveal(block: number): void;
 }

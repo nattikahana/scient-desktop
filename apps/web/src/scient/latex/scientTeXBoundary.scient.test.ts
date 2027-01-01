@@ -109,7 +109,10 @@ it("keeps Ink strictly LaTeX-free and dependent only on @scientfactory/scientex/
         else expect(spec.startsWith("."), name + " exports " + spec).toBe(true);
       }
     }
-    expect(text, name).not.toMatch(
+    // A lint rule name (such as "require-post-message-target-origin")
+    // is not an API reference. Keep checking the full implementation.
+    const implementation = text.replace(/^[ \t]*\/\/[ \t]*oxlint-disable-next-line[^\r\n]*/gmu, "");
+    expect(implementation, name).not.toMatch(
       /\b(?:fetch|XMLHttpRequest|WebSocket|Worker|FileReader|showOpenFilePicker|indexedDB|localStorage|sessionStorage|desktopBridge|nativeApi|require)\b/u,
     );
   }

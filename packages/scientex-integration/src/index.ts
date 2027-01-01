@@ -15,6 +15,7 @@ export function bindScientex<
     project: Project,
     range: Parameters<ProjectSnapshot["map"]>[0],
   ) => ReturnType<ProjectSnapshot["map"]>,
+  files?: (project: Project) => ProjectSnapshot["files"],
 ) {
   return (
     document: LatexVisualDocument,
@@ -30,6 +31,7 @@ export function bindScientex<
             return (
               project && {
                 editorSnapshot: project.editorSnapshot,
+                files: files?.(project),
                 map: (range) => map(project, range),
               }
             );

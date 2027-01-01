@@ -107,8 +107,9 @@ export function latexVisualTablePresentation(
   source: string,
   rootSource = "",
   types = latexTableColumnTypes(rootSource.slice(0, latexPreambleEnd(rootSource))),
+  fallback?: Pick<TabularBody, "openingFrom" | "endingTo" | "columnSpec" | "to" | "width">,
 ) {
-  const body = tabularBody(source, types);
+  const body = tabularBody(source, types) ?? fallback ?? null;
   const prefix = body ? source.slice(0, body.openingFrom) : "";
   const declarations = latexWithoutComments(
     rootSource.slice(0, latexPreambleEnd(rootSource)) + "\n" + prefix,
@@ -130,9 +131,13 @@ export function latexVisualTablePresentation(
     if (inches !== null && inches >= 0 && inches <= 1) return inches + "in";
     return /^(?:\d+(?:\.\d*)?|\.\d+)\s*(?:em|ex)$/u.test(value.trim()) ? value.trim() : fallback;
   };
-  const declaredSize = [
-    ...prefix.matchAll(/\\(?:begin\{)?(tiny|scriptsize|footnotesize|small|normalsize)\b/gu),
-  ].at(-1)?.[1];
+  const lastSize = [
+    ...latexWithoutComments(prefix).matchAll(
+      /\\(?:begin\{)?(tiny|scriptsize|footnotesize|small|normalsize)\b|\\fontsize\s*\{\s*([\d.]+)(?:pt)?\s*\}\s*\{[^{}]+\}\s*\\selectfont\b/gu,
+    ),
+  ].at(-1);
+  const declaredSize = lastSize?.[1];
+  const points = Number(lastSize?.[2]);
   const size = declaredSize ?? "normalsize";
   const spec = body?.columnSpec ?? "";
   const columns = latexTableColumns(spec, types) ?? [];
@@ -150,12 +155,14 @@ export function latexVisualTablePresentation(
   const absoluteWidth = body?.width ? latexLengthInches(body.width) : null;
   return {
     size,
-    explicitSize: declaredSize !== undefined,
+    explicitSize: declaredSize !== undefined || points > 0,
+    ...(points > 0 && points <= 72 ? { points } : {}),
     arrayStretch:
       Number.isFinite(arrayStretch) && arrayStretch > 0 && arrayStretch <= 10 ? arrayStretch : 1,
     tabColSep: dimension("tabcolsep", "6pt"),
     extraRowHeight: dimension("extrarowheight", "0pt"),
     columnWidths,
+    columnEdges: columns.map(({ left, right }) => ({ left, right })),
     columnAlignments: columns.map((column) => column.alignment),
     columnKinds,
     columnJustified: columns.map((column) => column.justified),
@@ -190,6 +197,49 @@ function splitTable(source: string, delimiter: "row" | "cell"): TableSourceSlice
     ...slice,
     source: source.slice(slice.from, slice.to),
   }));
+}
+
+/** Resolve full-width rules at their actual row, including a trailing rule. */
+export function tableRowRules(
+  source: string,
+  rowCount: number,
+  types?: LatexVisualSetup["tableColumnTypes"],
+) {
+  const body = tabularBody(source, types);
+  const spacing: {
+    gap?: boolean;
+    partial?: { first: number; last: number; left: boolean; right: boolean }[];
+  }[] = [];
+  if (!body) return { rules: [], spacing };
+  // Match the exact rows compiled into cells. Repeated headers, captions and
+  // footers in a longtable are not body rows.
+  const parts = body.long ? longTableSections(source, body.from, body.to) : null;
+  const visible = parts ? longTableVisibleBody(source, body.from, body.to, parts) : body.source;
+  if (visible === null) return { rules: [], spacing };
+  const fullRule = (row: string) =>
+    latexTableRowPrefix(row, 0)?.rules.find((rule) => rule.kind === "full")?.rule;
+  const rules = splitTable(visible, "row").map(({ source }, index) => {
+    const prefix = latexTableRowPrefix(source, 0);
+    if (!prefix) return;
+    const raw = latexWithoutComments(source.slice(0, prefix.end));
+    const gap = /\\addlinespace\b/u.test(raw);
+    const partial = Array.from(
+      raw.matchAll(
+        /\\(?:cmidrule|cline)\s*(?:\[[^\]]*\]\s*)?(?:\(([lr]*)\)\s*)?\{\s*(\d+)\s*-\s*(\d+)\s*\}/gu,
+      ),
+      (m) => ({
+        first: Number(m[2]) - 1,
+        last: Number(m[3]) - 1,
+        left: !!m[1]?.includes("l"),
+        right: !!m[1]?.includes("r"),
+      }),
+    );
+    if (gap || partial.length) spacing[index] = { gap, partial };
+    return prefix.rules.find((rule) => rule.kind === "full")?.rule;
+  });
+  const foot = parts?.sections.get("lastfoot") ?? parts?.sections.get("foot");
+  if (foot) rules[rowCount] ??= fullRule(source.slice(foot.from, foot.to));
+  return { rules, spacing };
 }
 
 export interface LatexTableCellLayout {
@@ -674,7 +724,8 @@ export function parseDeluxeTable(source: string, setup: LatexVisualSetup): JSONC
     endingTo: source.length,
   });
   const attrs = table?.attrs;
-  if (!attrs?.editable || !attrs.sourceMeta || attrs.rows.length < 2) return null;
+  if (!attrs?.editable || !attrs.sourceMeta || !Array.isArray(attrs.rows) || attrs.rows.length < 2)
+    return null;
   attrs.hasHeader = true;
   attrs.caption = caption.display;
   attrs.sourceMeta = {
@@ -886,47 +937,4 @@ export function safeLatexArgument(value: unknown): string | null {
 export function safeLatexLabel(value: unknown): string | null {
   const argument = safeLatexArgument(value);
   return argument !== null && !/[\s\\]/u.test(argument) ? argument : null;
-}
-
-/** Header rules describe structure. Only explicit cell commands determine text styling. */
-export function compileCellFormatting(cells: string[][]) {
-  return cells.map((row) =>
-    row.map((raw) => {
-      const format = {
-        bold: false,
-        italic: false,
-        monospace: false,
-        smallCaps: false,
-        underline: false,
-      };
-      for (let depth = 0; depth < 8; depth++) {
-        const command =
-          /^\s*\\(textbf|textit|emph|texttt|textsc|underline|mbox|multicolumn|multirow)\b/u.exec(
-            raw,
-          );
-        if (!command) break;
-        let value = requiredArgument(raw, command[0].length);
-        if (command[1] === "multicolumn") {
-          value = value && requiredArgument(raw, value.next);
-          value = value && requiredArgument(raw, value.next);
-        } else if (command[1] === "multirow") {
-          const span = latexTableMultirow(raw, command[0].length - "\\multirow".length);
-          value = span && {
-            source: raw.slice(span.from, span.to),
-            from: span.from,
-            to: span.to,
-            next: span.end,
-          };
-        }
-        if (!value || raw.slice(value.next).trim()) break;
-        if (command[1] === "textbf") format.bold = true;
-        if (command[1] === "textit" || command[1] === "emph") format.italic = true;
-        if (command[1] === "texttt") format.monospace = true;
-        if (command[1] === "textsc") format.smallCaps = true;
-        if (command[1] === "underline") format.underline = true;
-        raw = value.source;
-      }
-      return format;
-    }),
-  );
 }

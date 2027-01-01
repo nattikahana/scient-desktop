@@ -422,7 +422,13 @@ export function patchedDisplayMathBody(
     return undefined;
   const { numberingSource } = node.attrs ?? {};
   if (typeof numberingSource === "string" && !previous.node.attrs?.numberingSource) {
-    const attrs = { ...node.attrs, tex: node.attrs!.tex, numbering: null, numberingSource: null };
+    if (typeof node.attrs?.tex !== "string") return null;
+    const attrs = {
+      ...node.attrs,
+      tex: node.attrs.tex,
+      numbering: null,
+      numberingSource: null,
+    };
     const label = singleMathReferenceLabel(numberingSource);
     // Only the Label field's own writing; an equation put in place of this one is kept as it is.
     if (
@@ -470,7 +476,7 @@ export function patchedDisplayMathBody(
 
 export function parseDisplayMath(source: string): JSONContent | null {
   const attributes = parseLatexVisualDisplayMath(source);
-  return attributes === null ? null : { type: "latexDisplayMath", attrs: attributes };
+  return attributes === null ? null : { type: "latexDisplayMath", attrs: { ...attributes } };
 }
 
 export function parseStructuredMathEnvironment(source: string): string | null {

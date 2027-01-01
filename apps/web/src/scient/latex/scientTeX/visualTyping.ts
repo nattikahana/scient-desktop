@@ -5,7 +5,6 @@ import type { LatexBlockOrigins } from "@scientfactory/scientex/latexBlockOrigin
 import {
   applyLatexVisualDocumentChange,
   latexVisualNodeSignature,
-  latexVisualPrintsAlike,
   projectLatexVisualDocument,
   type LatexVisualDocument,
 } from "../latexVisualDocument";
@@ -59,64 +58,40 @@ function matchesItemFragments(original: JSONContent, fragments: readonly JSONCon
   return previous.slice(at).every((node) => node.type === "text" && /^\s*$/u.test(node.text ?? ""));
 }
 
-/**
- * Live edits keep their item origin; recovered splits must prove their correspondence.
- * -1 marks a live item new to this list: moved in from another list or created.
- */
-function listItemOrigins(
-  content: JSONContent,
-  before: JSONContent,
-  live: boolean,
-): number[] | null {
+/** A recovered split must identify each original list item unambiguously. */
+function listItemOrigins(content: JSONContent, before: JSONContent): number[] | null {
   const proposed = content.content ?? [];
   const original = before.content ?? [];
-  // A live item is its offset and its authored bytes: offsets count from each
-  // list's own start, so an item from another list can share one, not both.
-  const identity = (item: JSONContent) =>
-    live
-      ? `${visualNodeOrigin(item)}\u0000${String(item.attrs?.sourceMeta?.source ?? "")}`
-      : visualNodeOrigin(item);
-  const groups = new Map<unknown, { items: JSONContent[]; indexes: number[] }>();
+  const groups = new Map<number, { items: JSONContent[]; indexes: number[] }>();
   const result: number[] = [];
   for (const [index, item] of proposed.entries()) {
     const hint = visualNodeOrigin(item);
-    if (typeof hint !== "number" || !Number.isSafeInteger(hint)) {
-      if (!live) return null;
-      result[index] = -1;
-      continue;
-    }
-    let group = groups.get(identity(item));
+    if (typeof hint !== "number" || !Number.isSafeInteger(hint)) return null;
+    let group = groups.get(hint);
     if (!group) {
       group = { items: [], indexes: [] };
-      groups.set(identity(item), group);
+      groups.set(hint, group);
     }
     group.items.push(item);
     group.indexes.push(index);
   }
   const used = new Set<number>();
   for (const [hint, group] of groups) {
-    // A live transaction already identifies its item, even when text repeats.
-    // Only recovered input needs to rediscover ownership from its semantics.
-    let owner = live ? original.findIndex((item) => identity(item) === hint) : -1;
+    let owner = -1;
     // A draft stores no item markers: an item moved whole is its origin's when its
     // content still reads the same.
-    if (!live && group.items.length === 1) {
+    if (group.items.length === 1) {
       const body = (item: JSONContent) =>
         latexVisualNodeSignature({ type: item.type!, content: item.content ?? [] });
       const hinted = original.findIndex((item) => visualNodeOrigin(item) === hint);
       if (hinted >= 0 && body(original[hinted]!) === body(group.items[0]!)) owner = hinted;
     }
-    if (!live && owner === -1)
+    if (owner === -1)
       for (const [index, item] of original.entries()) {
         if (!matchesItemFragments(item, group.items)) continue;
         if (owner !== -1) return null;
         owner = index;
       }
-    // An item moved in whole keeps its own origin; a split of one cannot tell its parts apart.
-    if (live && owner === -1 && group.items.length === 1) {
-      result[group.indexes[0]!] = -1;
-      continue;
-    }
     if (owner === -1 || used.has(owner)) return null;
     used.add(owner);
     for (const index of group.indexes) result[index] = owner;
@@ -124,7 +99,7 @@ function listItemOrigins(
   return result;
 }
 
-function detachedTableSourceMeta(node: JSONContent): unknown {
+function detachedTableSourceMeta(node: JSONContent) {
   if (
     node.type !== "latexRichPreview" ||
     node.attrs?.kind !== "table" ||
@@ -271,7 +246,7 @@ export function recoveredTypingSource(
 ): { readonly content: JSONContent; readonly source: string } | null {
   const align = (last: boolean) => {
     const alignment: DraftAlignment = { last, empties: new Map(), origins: new Map(), unpaired: 0 };
-    const rebound = reboundContent(content, projection.content, undefined, alignment);
+    const rebound = reboundContent(content, projection.content, alignment);
     return rebound && { rebound, alignment };
   };
   const early = align(false);
@@ -297,103 +272,34 @@ export function recoveredTypingSource(
     : null;
 }
 
-/**
- * A typing draft to put back into an editor that shows `projection`, as its schema reads it
- * (`read`), or null to park it. Its first write after that is typing's: blocks bound by position
- * and none by an edit's origin. Put back only a draft that write turns into its recovered source.
- */
-export function reinstalledTypingContent(
-  content: JSONContent,
-  projection: LatexVisualDocument,
-  read: (content: JSONContent) => JSONContent,
-): JSONContent | null {
-  const recovered = recoveredTypingSource(content, projection.source, projection);
-  if (!recovered) return null;
-  const installed = read(recovered.content);
-  const typed = reboundContent(installed, projection.content);
-  const unknown = (typed?.content ?? []).map(() => null);
-  const written =
-    typed &&
-    applyLatexVisualDocumentChange(projection.source, projection, typed, {
-      origins: { at: unknown, place: unknown, inner: unknown },
-    })?.source;
-  return written === recovered.source ? installed : null;
-}
-
-/**
- * Rebind syntax trivia to the current projection without changing authored
- * content. Split origins must agree with surviving semantic evidence; return
- * null on ambiguous recovery so the caller retains the authored input visibly.
- */
-export function rebindVisualTypingContent(
-  content: JSONContent,
-  baseline: JSONContent,
-  before?: JSONContent,
-): JSONContent | null {
-  return reboundContent(content, baseline, before);
-}
-
 function reboundContent(
   content: JSONContent,
   baseline: JSONContent,
-  before?: JSONContent,
-  /** A retained draft's recovery: pair its blocks by content, not position. */
-  draft?: DraftAlignment,
+  draft: DraftAlignment,
 ): JSONContent | null {
   if (content === baseline) return content;
-  // A live insertion has no earlier/native counterpart to rebind. Its detached
-  // parser facts describe the newly authored raw block, not an existing owner.
-  // Keep those in memory so table/description serializers can admit the edit;
-  // recovery persistence still removes sourceMeta through authoredAttributes.
-  if (
-    before &&
-    !before.type &&
-    !baseline.type &&
-    content.attrs?.sourceId == null &&
-    content.attrs?.sourceMeta != null
-  )
-    return content;
   const list = content.type === "bulletList" || content.type === "orderedList";
   const baselineList = baseline.type === "bulletList" || baseline.type === "orderedList";
-  const originalItems = before ?? baseline;
-  // A live edit binds items by origin, so a reorder or a move between lists
-  // keeps each item's own source; recovered input binds by position unless split or moved.
+  // Recovered items bind by position unless split or moved.
   const moved = content.content?.some((item, index) => {
     const origin = visualNodeOrigin(item);
     return (
       typeof origin === "number" &&
-      origin !== visualNodeOrigin(originalItems.content?.[index] ?? {}) &&
-      (originalItems.content ?? []).some((original) => visualNodeOrigin(original) === origin)
+      origin !== visualNodeOrigin(baseline.content?.[index] ?? {}) &&
+      (baseline.content ?? []).some((original) => visualNodeOrigin(original) === origin)
     );
   });
   const splitOrigins =
-    list &&
-    baselineList &&
-    (before !== undefined || moved || content.content?.length !== originalItems.content?.length)
-      ? listItemOrigins(content, originalItems, before !== undefined)
+    list && baselineList && (moved || content.content?.length !== baseline.content?.length)
+      ? listItemOrigins(content, baseline)
       : undefined;
-  if (
-    splitOrigins === null ||
-    (splitOrigins && originalItems.content?.length !== baseline.content?.length)
-  )
-    return null;
-  if (
-    splitOrigins?.some(
-      (index) =>
-        index >= 0 &&
-        latexVisualNodeSignature(originalItems.content![index]!) !==
-          latexVisualNodeSignature(baseline.content![index]!),
-    )
-  )
-    return null;
+  if (splitOrigins === null) return null;
   const detachedTable =
     content.type === "latexRichPreview" &&
     content.attrs?.kind === "table" &&
     content.attrs.sourceId == null;
   const sameOwner =
-    (content.type === baseline.type ||
-      (list && baselineList) ||
-      (before?.type !== undefined && before.type === baseline.type)) &&
+    (content.type === baseline.type || (list && baselineList)) &&
     (!detachedTable ||
       (baseline.attrs?.kind === "table" && baseline.attrs.raw === content.attrs?.raw));
   const sourceId = sameOwner ? baseline.attrs?.sourceId : undefined;
@@ -422,54 +328,15 @@ function reboundContent(
     if (sourceMeta !== undefined) attrs.sourceMeta = sourceMeta;
   }
   let children: JSONContent[] | undefined;
-  let origins: Map<string | number, number> | undefined;
   const paired =
-    draft && sameOwner && !splitOrigins
+    sameOwner && !splitOrigins
       ? draftPairs(content.content ?? [], baseline.content ?? [], draft)
       : undefined;
   for (const [index, node] of (content.content ?? []).entries()) {
     let originalIndex = splitOrigins?.[index] ?? paired?.[index] ?? index;
-    if (before && !list && (node.type === "listItem" || (node.attrs && "sourceId" in node.attrs))) {
-      const key = visualNodeOrigin(node);
-      if (key === null) originalIndex = -1;
-      else if (visualNodeOrigin(before.content?.[index] ?? {}) !== key) {
-        if (!origins) {
-          origins = new Map();
-          before.content?.forEach((item, at) => {
-            const owner = visualNodeOrigin(item);
-            if (owner !== null && !origins!.has(owner)) origins!.set(owner, at);
-          });
-        }
-        originalIndex = origins.get(key) ?? -1;
-        // A list item's blocks number their ids from zero too: a paragraph lifted out of
-        // the list is not the document block of another kind that shares its id.
-        if (before.content?.[originalIndex]?.type !== node.type) originalIndex = -1;
-      }
-      // Ids count within each level: a lifted item's paragraph can share its list's id.
-      const owner = before.content?.[originalIndex];
-      if (owner && blockLevel(owner.type) !== blockLevel(node.type)) originalIndex = -1;
-    }
     if (originalIndex < 0 && sameOwner) originalIndex = baseline.content?.indexOf(node) ?? -1;
-    let owner = sameOwner ? (baseline.content?.[originalIndex] ?? {}) : {};
-    // Only a second live fragment of the very same range is a new plain item.
-    // A draft omits all labels, including the first fragment's.
-    if (
-      before &&
-      splitOrigins &&
-      originalIndex >= 0 &&
-      splitOrigins.indexOf(originalIndex) < index &&
-      owner.attrs?.sourceMeta?.itemSource !== undefined &&
-      node.attrs?.sourceMeta?.itemSource === undefined
-    ) {
-      const { itemSource: _source, itemLabel: _label, ...meta } = owner.attrs.sourceMeta;
-      owner = { ...owner, attrs: { ...owner.attrs, sourceMeta: meta } };
-    }
-    const rebound = reboundContent(
-      node,
-      owner,
-      before ? (before.content?.[originalIndex] ?? {}) : undefined,
-      draft,
-    );
+    const owner = sameOwner ? (baseline.content?.[originalIndex] ?? {}) : {};
+    const rebound = reboundContent(node, owner, draft);
     if (!rebound) return null;
     if (rebound === node) continue;
     children ??= content.content!.slice();
@@ -486,7 +353,6 @@ function reboundContent(
   // A container's blocks' origins, as a live edit gives them: `at` a block unchanged, `place` the
   // one it stands for. A split list item has none: its parts share one. Nor has an unaligned run.
   if (
-    draft &&
     sameOwner &&
     !splitOrigins &&
     paired !== null &&
@@ -506,89 +372,6 @@ function reboundContent(
     draft.origins.set(result, { at, place, inner });
   }
   return result;
-}
-
-/** `attrs` with each one still as `stale` had it taken from `fresh`. */
-function repairedAttrs(
-  attrs: Record<string, unknown> | undefined,
-  stale: Record<string, unknown> | undefined,
-  fresh: Record<string, unknown> | undefined,
-): Record<string, unknown> {
-  const result = { ...attrs };
-  for (const key of new Set([...Object.keys(stale ?? {}), ...Object.keys(fresh ?? {})])) {
-    if (JSON.stringify(result[key]) !== JSON.stringify(stale?.[key])) continue;
-    if (fresh && key in fresh) result[key] = fresh[key];
-    else delete result[key];
-  }
-  return result;
-}
-
-/**
- * Carry only changes authored after the canvas baseline into a canonical
- * native projection. Repeated appearances may have changed behind untouched
- * canvas blocks; those are not requests to revert the native source. With `lagging`, the canvas
- * is known to be behind `native` by an accepted repair not yet applied to it.
- */
-export function reconcileVisualPendingContent(
-  content: JSONContent,
-  before: JSONContent,
-  native: JSONContent,
-  lagging = false,
-): JSONContent | null {
-  const original = before.content ?? [];
-  const current = native.content ?? [];
-  if (original.length !== current.length) return null;
-  let owners: Map<string, number> | undefined;
-  let children: JSONContent[] | undefined;
-  const proposed = content.content ?? [];
-  for (let index = 0; index < proposed.length; index++) {
-    const node = proposed[index]!;
-    const id = node.attrs?.sourceId;
-    let at = index;
-    if (node !== original[at] && typeof id === "string" && original[at]?.attrs?.sourceId !== id) {
-      if (!owners) {
-        owners = new Map();
-        original.forEach((item, position) => {
-          const owner = item.attrs?.sourceId;
-          if (typeof owner === "string") owners!.set(owner, position);
-        });
-      }
-      at = owners.get(id) ?? -1;
-    } else if (
-      node !== original[at] &&
-      typeof id !== "string" &&
-      original.length !== proposed.length
-    ) {
-      at = original.indexOf(node);
-    }
-    const previous = original[at];
-    if (!previous) continue;
-    const canonical = current[at]!;
-    const unchanged =
-      node === previous || latexVisualNodeSignature(node) === latexVisualNodeSignature(previous);
-    if (!unchanged) {
-      // Live spacing the source prints alike (a second space typed) is still the canvas's.
-      if (latexVisualPrintsAlike(previous, canonical)) continue;
-      // A canvas behind its accepted projection differs from it only by that projection's attrs:
-      // the edited block takes them where the edit left them as they were.
-      if (
-        !lagging ||
-        latexVisualNodeSignature({ ...previous, attrs: canonical.attrs }) !==
-          latexVisualNodeSignature(canonical)
-      )
-        return null;
-      children ??= proposed.slice();
-      children[index] = {
-        ...node,
-        attrs: repairedAttrs(node.attrs, previous.attrs, canonical.attrs),
-      };
-      continue;
-    }
-    if (node === canonical) continue;
-    children ??= proposed.slice();
-    children[index] = canonical;
-  }
-  return children ? { ...content, content: children } : content;
 }
 
 interface TypingDraft {

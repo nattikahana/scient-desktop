@@ -83,6 +83,8 @@ import { useScientSplit } from "~/scient/layout/useScientSplit";
 import { documentWasSaved } from "~/scient/markdownEditor/persistence/documentPublication";
 import {
   markdownPersistenceRegistry,
+  applyDocumentEditBatch,
+  type DocumentLeaseEdit,
   type MarkdownPersistenceLease,
 } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { registerRenameParticipant } from "~/scient/markdownEditor/persistence/renameOpenDocument";
@@ -119,13 +121,7 @@ import { loadProjectVisual } from "../../fileSurfaces/latexSurfaceImports";
 import { initialPreviewMode, initialSplitPreview } from "../latexPreviewMode";
 import { LatexToolchainSetupCard } from "../LatexToolchainSetupCard";
 import { isActiveLatexInstall } from "../latexToolchainSetupModel";
-import {
-  readLatexBuildStatus,
-  requestLatexForwardSync,
-  requestLatexInverseSync,
-  requestLatexPageAnchors,
-} from "../client";
-import type { LatexBuildPageAnchors } from "../latexPageAnchors";
+import { readLatexBuildStatus, requestLatexForwardSync, requestLatexInverseSync } from "../client";
 import { useLatexDocumentResolution } from "../useLatexDocumentResolution";
 import { LatexDocumentPreparation } from "../latexOpeningPresentation";
 import {
@@ -1152,7 +1148,10 @@ function LatexSurface(
   // Visual and Source edit one working source, the session's. An edit made on
   // any other text is refused.
 
-  const handleVisualEdit = (request: LatexVisualEditRequest): LatexVisualEditOutcome => {
+  const handleVisualEdit = (
+    request: LatexVisualEditRequest,
+    companions?: readonly DocumentLeaseEdit[],
+  ): LatexVisualEditOutcome => {
     const refuse = (reason: string): LatexVisualEditOutcome => ({ accepted: false, reason });
     if (persistence === null) return refuse(gt`The source session is unavailable.`);
     const bound = sourceBinding.current;
@@ -1169,7 +1168,14 @@ function LatexSurface(
       bound.snapshot.source !== current.draftSource
     )
       return refuse(gt`The source changed while this edit was being prepared.`);
-    const outcome = applyVisualFileEdit(persistence, bound.editVersion, request);
+    const outcome = applyVisualFileEdit(
+      persistence,
+      bound.editVersion,
+      request,
+      companions
+        ? (edit) => applyDocumentEditBatch([{ lease: persistence, edit }, ...companions])
+        : undefined,
+    );
     if (!outcome.accepted || outcome.snapshot === request.snapshot) return outcome;
     const nextBinding = {
       documentId: persistence.documentId,
@@ -1248,38 +1254,6 @@ function LatexSurface(
   const diagnosticRows = latexDiagnosticRows(diagnostics);
   const descriptor = build.snapshot?.descriptor ?? null;
   const descriptorRevision = descriptor?._tag === "generated-pdf" ? descriptor.revisionId : null;
-  // Visual's page markers: where the pages of the last build begin, by file
-  // and line. Visual places them only in files holding exactly the revision
-  // that build compiled, then keeps them through edits as hints.
-  const [pageAnchors, setPageAnchors] = useState<LatexBuildPageAnchors | null>(null);
-  const buildRoot = build.snapshot?.rootRelativePath ?? null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests page anchors over the environment connection, aborted when the build descriptor changes
-  useEffect(() => {
-    if (!pdfMatchesBuffer || descriptor?._tag !== "generated-pdf" || buildRoot === null) return;
-    const key = `${descriptor.artifactId}:${descriptor.revisionId}`;
-    const request = new AbortController();
-    void requestLatexPageAnchors(
-      props.environmentId,
-      {
-        workspaceRoot: props.cwd,
-        rootRelativePath: buildRoot,
-        artifactId: descriptor.artifactId,
-        revisionId: descriptor.revisionId,
-      },
-      request.signal,
-    )
-      .then((result) => {
-        if (request.signal.aborted || result._tag !== "found") return;
-        setPageAnchors({
-          key,
-          pageCount: result.pageCount,
-          anchors: result.anchors,
-          sourceRevisions: result.sourceRevisions,
-        });
-      })
-      .catch(() => {});
-    return () => request.abort();
-  }, [pdfMatchesBuffer, descriptor, buildRoot, props.cwd, props.environmentId]);
   const [previousDescriptorRevision, setPreviousDescriptorRevision] = useState(descriptorRevision);
   if (previousDescriptorRevision !== descriptorRevision) {
     setPreviousDescriptorRevision(descriptorRevision);
@@ -1622,7 +1596,10 @@ function LatexSurface(
   const historyState = useSyncExternalStore(sharedSource?.subscribeHistory ?? noSubscription, () =>
     sharedSource?.historyState(),
   );
-  const nativeHistoryGeneration = historyState?.generation ?? 0;
+  const sourcePath = linkedSourceReveal?.path ?? props.relativePath;
+  const nativeHistoryGeneration = sharedSource?.nativeGeneration(sourcePath) ?? 0;
+  const paneHistory =
+    historyState?.shared && sharedSource?.includesPath(sourcePath) ? sharedSource : undefined;
 
   const onSourceEditorChange = (editor: FileEditor | null) => {
     const previous = sourceEditor.current;
@@ -1635,8 +1612,73 @@ function LatexSurface(
   };
   const registerHistory: SourceSessionHistory["registerHistory"] = (route) => {
     const editor = sourceEditor.current;
-    sourceSession?.registerHistory(route, !!editor && (editor.canUndo || editor.canRedo));
+    sourceSession?.registerHistory(
+      route,
+      sourceSession.includesPath(sourcePath) && !!editor && (editor.canUndo || editor.canRedo),
+    );
   };
+
+  const replaySource = useStableCallback(
+    (
+      event: Pick<Event, "defaultPrevented" | "preventDefault" | "stopPropagation">,
+      redo: boolean,
+    ) => {
+      const pane = primaryPaneRef.current;
+      const focus = pane?.ownerDocument.activeElement;
+      if (
+        !pane ||
+        !focus ||
+        (focus !== pane && focus.tagName !== "DIFFS-CONTAINER") ||
+        !pane.contains(focus) ||
+        event.defaultPrevented ||
+        !persistence ||
+        !paneHistory?.ownsHistory ||
+        !paneHistory.includesPath(sourcePath)
+      )
+        return false;
+      // Consume a refused replay too. A stale native branch must never run
+      // just because the shared history is empty or busy.
+      event.preventDefault();
+      event.stopPropagation();
+      const status = persistence.getSnapshot();
+      const binding = sourceBinding.current;
+      if (
+        !sourceRecovery.blocked &&
+        !localVisualDraftRef.current &&
+        !sourceEditor.current?.isComposing &&
+        !persistence.getPendingInput() &&
+        !status.editingBlocked &&
+        binding &&
+        binding.documentId === persistence.documentId &&
+        binding.editVersion === status.editVersion &&
+        binding.snapshot.source === status.draftSource &&
+        paneHistory.replay(redo)
+      )
+        setSyncNotice(null);
+      else
+        setSyncNotice({
+          label: gt`History unavailable`,
+          message: gt`No matching edit can be replayed in this document version. Check for pending changes or a linked file.`,
+        });
+      return true;
+    },
+  );
+  // Edit menu and browser Undo can send a native beforeinput without keydown.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture native history events before the source editor handles them
+  useLayoutEffect(() => {
+    const pane = primaryPaneRef.current;
+    if (!showEditor || !pane || !paneHistory) return;
+    const beforeInput = (event: InputEvent) => {
+      if (
+        event.isComposing ||
+        (event.inputType !== "historyUndo" && event.inputType !== "historyRedo")
+      )
+        return;
+      replaySource(event, event.inputType === "historyRedo");
+    };
+    pane.addEventListener("beforeinput", beforeInput, true);
+    return () => pane.removeEventListener("beforeinput", beforeInput, true);
+  }, [primaryPaneRef, showEditor, paneHistory, replaySource]);
 
   const saveVisualProject = useRef<(() => Promise<boolean>) | null>(null);
   const registerSaveVisualProject = useStableCallback((save: (() => Promise<boolean>) | null) => {
@@ -2473,7 +2515,6 @@ function LatexSurface(
     documentActions: <VisualBarItem name="documentActions" />,
     onHosted: onReaderHosted,
   };
-  const citationSource = props.threadRef ? { ...props.threadRef, cwd: props.cwd } : undefined;
   // Late completions must remain bound to the opening and target that
   // requested them. Only user commands read the latest committed handlers.
   const reportVisualOpen = (result: LatexVisualOpenResult) => {
@@ -2929,44 +2970,13 @@ function LatexSurface(
               const redoWithY =
                 shortcut === "y" && event.ctrlKey && !event.metaKey && !event.shiftKey;
               if (
-                sharedSource?.ownsHistory &&
-                persistence &&
                 !event.nativeEvent.isComposing &&
-                !event.defaultPrevented &&
                 !event.altKey &&
                 (event.ctrlKey || event.metaKey) &&
                 (shortcut === "z" || redoWithY) &&
-                (document.activeElement === event.currentTarget ||
-                  document.activeElement?.tagName === "DIFFS-CONTAINER") &&
-                event.currentTarget.contains(document.activeElement)
-              ) {
-                // While PM owns this session, never let an empty branch or a
-                // refused inverse fall through to Pierre's retained history.
-                event.preventDefault();
-                event.stopPropagation();
-                const status = persistence.getSnapshot();
-                const binding = sourceBinding.current;
-                if (
-                  !sourceRecovery.blocked &&
-                  !localVisualDraftRef.current &&
-                  !persistence.getPendingInput() &&
-                  !status.editingBlocked &&
-                  // A failing save holds nothing back: the writer's own edits still undo.
-                  binding &&
-                  binding.documentId === persistence.documentId &&
-                  binding.editVersion === status.editVersion &&
-                  binding.snapshot.source === status.draftSource &&
-                  sharedSource.replay(event.shiftKey || redoWithY)
-                ) {
-                  setSyncNotice(null);
-                } else {
-                  setSyncNotice({
-                    label: gt`History unavailable`,
-                    message: gt`No matching edit can be replayed in this document version. Check for pending changes or a linked file.`,
-                  });
-                }
+                replaySource(event, event.shiftKey || redoWithY)
+              )
                 return;
-              }
               syncRequestRef.current += 1;
               containerRef.current?.dispatchEvent(
                 new CustomEvent("scient-latex-source-interaction"),
@@ -2990,8 +3000,8 @@ function LatexSurface(
                 returnToSource={() => focusSourceCaret(sourceEditor.current)}
                 onEditorChange={onSourceEditorChange}
                 nativeHistoryGeneration={nativeHistoryGeneration}
-                onSessionEdit={historyState?.shared ? sharedSource?.accepted : undefined}
-                isReplaying={sharedSource?.isReplaying}
+                onSessionEdit={paneHistory?.accepted}
+                isReplaying={paneHistory?.isReplaying}
                 citationOpener={citationOpener}
                 onOpenFile={
                   linkedSourceReveal && linkedSourceReveal.path !== props.relativePath
@@ -3040,8 +3050,8 @@ function LatexSurface(
                 persistence={persistence}
                 onEditorChange={onSourceEditorChange}
                 nativeHistoryGeneration={nativeHistoryGeneration}
-                onSessionEdit={historyState?.shared ? sharedSource?.accepted : undefined}
-                isReplaying={sharedSource?.isReplaying}
+                onSessionEdit={paneHistory?.accepted}
+                isReplaying={paneHistory?.isReplaying}
                 environmentId={props.environmentId}
                 cwd={props.cwd}
                 relativePath={props.relativePath}
@@ -3087,11 +3097,22 @@ function LatexSurface(
                         }
                       >
                         <LatexProjectVisualEditor
+                          bibliographyBuildTime={build.snapshot?.finishedAtEpochMs}
+                          compiledBibliography={
+                            build.snapshot?.state === "succeeded" &&
+                            build.snapshot.rootRelativePath ===
+                              (openRootRelativePath ?? props.relativePath) &&
+                            !build.snapshot.pendingRerun &&
+                            !status.stale &&
+                            !sourcePending &&
+                            pdfMatchesBuffer
+                              ? build.snapshot.compiledBibliography
+                              : undefined
+                          }
+                          citationOpener={citationOpener}
                           stableOpening
                           onOpenResult={openingKey === null ? undefined : reportVisualOpen}
                           sourceNavigation={showVisual ? visualNavigation : null}
-                          citationSource={citationSource}
-                          onCite={props.onCite}
                           onRevealSource={
                             mode === "split" && splitPreview === "visual"
                               ? revealVisualSource
@@ -3113,20 +3134,12 @@ function LatexSurface(
                           }
                           onRetryRootResolution={resolution.error ? resolution.retry : undefined}
                           rootResolutionPending={resolution.pending}
-                          compiledBibliography={
-                            build.snapshot?.rootRelativePath === resolvedRootRelativePath &&
-                            build.snapshot.state === "succeeded" &&
-                            !build.snapshot.pendingRerun
-                              ? (build.snapshot.compiledBibliography ?? null)
-                              : null
-                          }
                           // The open document, not its path: an in-place rename keeps
                           // this editor, while its drafts move with `draftKey`.
                           key={documentId ?? visualDraftKey}
                           {...(documentId === null ? {} : { editorInstanceKey: documentId })}
                           source={workingSource}
                           sourceSnapshot={editorSourceSnapshot}
-                          buildPageAnchors={pageAnchors}
                           onLocalDraftChange={reportLocalVisualDraft}
                           onProtectionChange={setVisualProtection}
                           draftKey={visualDraftKey}
@@ -3143,6 +3156,7 @@ function LatexSurface(
                             sourceRecovery.blocked
                           }
                           onEdit={handleVisualEdit}
+                          onProjectEdit={handleVisualEdit}
                           flushReferenceEdits={persistence?.flushNow}
                           documentPersistence={visualPersistence}
                           onEditingChange={ignoreVisualEditing}

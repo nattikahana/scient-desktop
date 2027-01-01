@@ -1,8 +1,10 @@
-import { latexBibliographyPath } from "../latexManuscript";
 import { useAtomValue } from "@effect/atom-react";
 import { sameLatexProjectContext } from "../latexProjectContextMatch";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { DocumentSourceEditOutcome } from "@scientfactory/scient-document";
+import {
+  applyDocumentSourcePatches,
+  type DocumentSourceEditOutcome,
+} from "@scientfactory/scient-document";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -19,12 +21,11 @@ import {
   type LatexVisualEditorProps,
   type LatexVisualOpenResult,
 } from "./LatexVisualEditor";
-import type { LatexBuildPageAnchors } from "../latexPageAnchors";
 import { ProjectOpening } from "../ProjectOpening";
 import { projectSelectionRange } from "../latexProjectRanges";
 import {
-  placeBuildPageAnchors,
   planVisualProjectEdit,
+  sameVisualIncludes,
   selectedVisualFileEdit,
   type VisualProjectFile,
   type PhysicalLatexSourceEdit,
@@ -38,6 +39,8 @@ import {
 } from "../latexProjectContext";
 import {
   markdownPersistenceRegistry,
+  applyDocumentEditBatch,
+  type DocumentLeaseEdit,
   type MarkdownPersistenceLease,
 } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { latexReadFoundNothing } from "../prepareLatexDocument";
@@ -55,7 +58,7 @@ import { toastManager } from "~/components/ui/toast";
 import { beginScientUiOperation } from "~/scient/analytics/client";
 import { createVisualEditAnalytics } from "../visualEditAnalytics";
 import { msg, useGT } from "gt-react";
-import { traceLive } from "../scientTeXSchedule";
+import { traceLive } from "@scientfactory/scientex/trace";
 import { publishParagraph } from "../scientTeXPublication";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 
@@ -74,10 +77,13 @@ interface FileState {
   flush: () => Promise<boolean>;
   persistence?: MarkdownPersistenceLease | undefined;
 }
-interface Props extends Omit<LatexVisualEditorProps, "pageAnchors"> {
+interface Props extends LatexVisualEditorProps {
+  /** Bind an edit of the selected file and its companions in one transaction. */
+  onProjectEdit?: (
+    request: Parameters<LatexVisualEditorProps["onEdit"]>[0],
+    companions: readonly DocumentLeaseEdit[],
+  ) => LatexVisualEditOutcome;
   sourceNavigation?: LatexSourceNavigation | null | undefined;
-  /** Where the pages of the last build begin, by file and line. */
-  buildPageAnchors?: LatexBuildPageAnchors | null;
   registerSaveProject?: (save: (() => Promise<boolean>) | null) => void;
   environmentId: EnvironmentId;
   cwd: string;
@@ -121,13 +127,6 @@ function projectRevision(paths: readonly string[], files: ReadonlyMap<string, Vi
 
 const notLive = () => null;
 const nothingUnsaved = () => false;
-let cachedBibliographyProbe: { source: string; present: boolean } | null = null;
-function hasBibliographyCommandIn(source: string): boolean {
-  if (cachedBibliographyProbe?.source === source) return cachedBibliographyProbe.present;
-  const present = /\\bibliography\b/u.test(source);
-  cachedBibliographyProbe = { source, present };
-  return present;
-}
 const refuseEdit = (): DocumentSourceEditOutcome => ({ accepted: false, reason: "unavailable" });
 function applyOwnedEdit(
   lease: MarkdownPersistenceLease | null,
@@ -351,7 +350,17 @@ function ProjectFileSession(props: {
   // is not there, such as one of the TeX distribution's own, keeps its include in place; other
   // read failures stay errors, for an include and for a package alike.
   const absent = gone;
-  if (ownsSession && released !== gone) setReleased(gone);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release a clean deleted file's persistence session asynchronously outside render
+  useEffect(() => {
+    if (!ownsSession || released === gone) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) setReleased(gone);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ownsSession, released, gone]);
   const { pending, failure, reported, update } = props;
   const isPending = snapshot?.pending ?? false;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports this file pending state into the parent registry until unmount
@@ -591,21 +600,6 @@ export function LatexProjectVisualEditor(props: Props) {
   const declarationPaths =
     context === null ? [] : [...context.paths, ...context.missing, ...context.absent];
   const declarationsPending = context !== null && context.missing.length > 0;
-  // A document compiled outside this environment still has its last printed
-  // bibliography. Read that generated file as presentation, never as a session.
-  const bibSource = document?.source ?? props.source;
-  const hasBibliographyCommand = hasBibliographyCommandIn(bibSource);
-  const bibliography = useProjectFileQuery(
-    props.environmentId,
-    props.cwd,
-    latexBibliographyPath(root ?? props.relativePath),
-    root !== null && props.compiledBibliography == null && hasBibliographyCommand,
-  );
-  const compiledBibliography =
-    props.compiledBibliography ??
-    (bibliography.authoritativeData?.truncated
-      ? null
-      : (bibliography.authoritativeData?.contents ?? null));
   const paths = document?.paths ?? [];
   const primary = root === props.relativePath ? files.get(root) : undefined;
   // Never infer file history from equal rendered text or a linked appearance.
@@ -744,18 +738,41 @@ export function LatexProjectVisualEditor(props: Props) {
           root ? files.get(root)?.contents : undefined,
           setupSource ?? document?.source ?? props.source,
         );
-  if (!keepsSnapshot || !keepsSetup || editorProjection.fragment !== fragment)
-    setEditorProjection({
-      root,
-      fragment,
-      document,
-      files,
-      source: props.source,
-      editorSnapshot,
-      context,
-      absent,
-      unreadable,
+  const needsProjectionSync =
+    !keepsSnapshot || !keepsSetup || editorProjection.fragment !== fragment;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cache the current project snapshot after commit to preserve referential identity across renders
+  useLayoutEffect(() => {
+    if (!needsProjectionSync) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled)
+        setEditorProjection({
+          root,
+          fragment,
+          document,
+          files,
+          source: props.source,
+          editorSnapshot,
+          context,
+          absent,
+          unreadable,
+        });
     });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    needsProjectionSync,
+    root,
+    fragment,
+    document,
+    files,
+    props.source,
+    editorSnapshot,
+    context,
+    absent,
+    unreadable,
+  ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a snapshot ref of the projection for echo suppression across commits
   useLayoutEffect(() => {
     const previous = snapshot.current;
@@ -993,18 +1010,78 @@ export function LatexProjectVisualEditor(props: Props) {
     const nextStates = new Map(current.states);
     const inverses: NonNullable<typeof request.edit.physical>[number][] = [];
     let selectedSnapshot = current.selectedSnapshot;
+    const batch = plan.edits.size > 1;
+    if (batch || request.edit.projectSelection) {
+      // An explicit selection can leave one of its owners unchanged. Check
+      // the resulting include tree even if only one file needs a write.
+      const companions: DocumentLeaseEdit[] = [];
+      const predicted = new Map(current.files);
+      for (const [path, edit] of plan.edits) {
+        const lease = current.states.get(path)?.editLease;
+        const file = current.files.get(path);
+        if (
+          !file ||
+          !lease ||
+          lease.target.relativePath !== path ||
+          lease.documentId !== edit.documentId ||
+          lease.getSnapshot().editVersion !== edit.basedOnVersion
+        )
+          return refuse(m(msg("The source changed while this edit was being prepared.")));
+        predicted.set(path, {
+          ...file,
+          contents: applyDocumentSourcePatches(file.contents, edit.patches),
+        });
+        if (path !== props.relativePath) companions.push({ lease, edit });
+      }
+      // Undo must still be able to reach every edited file afterwards.
+      const after = assembleLatexProject(root, predicted, {
+        absent: absentPaths(current.states),
+        unreadable: unreadablePaths(current.states),
+        fragment,
+      }).document;
+      if (
+        after.errors.length ||
+        after.missing.length ||
+        after.incomplete ||
+        (request.edit.projectSelection && !sameVisualIncludes(current.document, after)) ||
+        [...plan.edits.keys()].some((path) => !after.paths.includes(path))
+      )
+        return refuse(m(msg("The edit would make an included file unavailable for undo.")));
+      const selected = plan.edits.get(props.relativePath);
+      if (batch && selected) {
+        if (!props.onProjectEdit)
+          return refuse(m(msg("These files cannot be edited together right now.")));
+        const outcome = props.onProjectEdit(
+          {
+            snapshot: current.selectedSnapshot,
+            edit: selectedVisualFileEdit(
+              props.relativePath,
+              current.files.get(props.relativePath)!.contents,
+              selected,
+            ),
+          },
+          companions,
+        );
+        if (!outcome.accepted) return refuse(outcome.reason);
+        selectedSnapshot = outcome.snapshot;
+      } else if (batch) {
+        const outcome = applyDocumentEditBatch(companions);
+        if (!outcome.accepted)
+          return refuse(m(msg("These files cannot be edited together right now.")));
+      }
+    }
     for (const [path, edit] of plan.edits) {
       const file = current.files.get(path)!;
       const state = current.states.get(path);
       if (!state) return refuse(m(msg`The source session for ${{ path }} is unavailable.`));
-      if (path === props.relativePath) {
+      if (!batch && path === props.relativePath) {
         const outcome = props.onEdit({
           snapshot: current.selectedSnapshot,
           edit: selectedVisualFileEdit(path, file.contents, edit),
         });
         if (!outcome.accepted) return refuse(outcome.reason);
         selectedSnapshot = outcome.snapshot;
-      } else {
+      } else if (!batch) {
         const outcome = applyOwnedEdit(state.editLease, edit);
         if (!outcome.accepted)
           return refuse(m(msg`The source edit was refused (${{ reason: outcome.reason }}).`));
@@ -1036,14 +1113,20 @@ export function LatexProjectVisualEditor(props: Props) {
     const nextAbsent = absentPaths(nextStates);
     const nextUnreadable = unreadablePaths(nextStates);
     if (request.expectedTarget) traceLive("range-assemble", []);
+    const targetPath = request.expectedTarget?.path;
     const local =
       request.paragraph &&
-      request.expectedTarget?.path === root &&
+      targetPath &&
       plan.edits.size === 1 &&
-      plan.edits.has(root) &&
+      plan.edits.has(targetPath) &&
       project?.document === current.document &&
       sameAssembly(editorProjection, root, fragment, current.files, nextAbsent, nextUnreadable)
-        ? publishParagraph(project, request, current.files.get(root), nextFiles.get(root))
+        ? publishParagraph(
+            project,
+            request,
+            current.files.get(targetPath),
+            nextFiles.get(targetPath),
+          )
         : null;
     const next =
       local ??
@@ -1053,12 +1136,6 @@ export function LatexProjectVisualEditor(props: Props) {
         fragment,
       });
     const { document: nextDocument, context: nextContext } = next;
-    if (local && cachedBibliographyProbe?.source === current.document.source) {
-      cachedBibliographyProbe = {
-        source: nextDocument.source,
-        present: cachedBibliographyProbe.present,
-      };
-    }
     if (request.expectedTarget) traceLive("range-assembled", [!!local]);
     const nextSnapshot = createLatexEditorSourceSnapshot(
       nextDocument.source,
@@ -1236,14 +1313,7 @@ export function LatexProjectVisualEditor(props: Props) {
         <LatexVisualEditor
           {...props}
           sourceNavigationTarget={visualNavigation}
-          pageAnchors={
-            props.buildPageAnchors
-              ? placeBuildPageAnchors(props.buildPageAnchors, document, files)
-              : null
-          }
-          compiledBibliography={compiledBibliography}
           projectIncomplete={document.incomplete}
-          missingPreambleInput={document.missingPreambleInput}
           key={props.editorInstanceKey ?? files.get(root!)?.owner?.documentId ?? root}
           source={document.source}
           readLiveProject={() => {

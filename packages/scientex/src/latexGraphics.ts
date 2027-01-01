@@ -8,6 +8,7 @@ import {
 /** Literal graphicx options only. Unknown operations retain the source fallback. */
 export function latexGraphicsOptions(source: string) {
   const result = {
+    scale: undefined as number | undefined,
     width: "",
     height: "",
     keepAspectRatio: false,
@@ -15,6 +16,15 @@ export function latexGraphicsOptions(source: string) {
     trim: null as readonly number[] | null,
     clip: false,
   };
+  // Scale is relative to intrinsic dimensions. Mixing it with width,
+  // rotation or clipping is order-dependent and needs the source fallback.
+  const scale = /^\s*scale\s*=\s*(\d+(?:\.\d*)?|\.\d+)\s*$/u.exec(source);
+  if (scale) {
+    const value = Number(scale[1]);
+    if (!(value > 0 && value <= 10)) return null;
+    result.scale = value;
+    return result;
+  }
   for (const token of source.split(",")) {
     const option = token.trim();
     if (!option) continue;

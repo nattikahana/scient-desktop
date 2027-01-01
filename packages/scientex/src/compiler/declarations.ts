@@ -83,7 +83,7 @@ export function quietOriginal(original: string, names: LatexDocumentNames): bool
 
 // A line that starts a run of body definitions or counter changes.
 export const BODY_STATEMENT_LINE =
-  /(?:^|\n)([\t ]*)(?=(?:\\(?:long|protected)\s*)*\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|def|gdef|edef|let|setcounter|addtocounter|stepcounter|refstepcounter|makeatletter)(?![A-Za-z@]))/gu;
+  /(?:^|\n)([\t ]*)(?=(?:\\(?:long|protected)\s*)*\\(?:newenvironment|newcommand|renewcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|def|gdef|edef|let|setcounter|addtocounter|stepcounter|refstepcounter|makeatletter)(?![A-Za-z@]))/gu;
 
 /** The meaning `\let` gives a name: a copy of a body definition, nothing, or the command. */
 export function copiedDefinition(

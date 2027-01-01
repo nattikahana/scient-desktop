@@ -102,19 +102,6 @@ export interface LatexFieldChange {
   readonly content: readonly JSONContent[];
 }
 
-/** `node` carrying the changes its inline fields published, each by its attribute path. */
-export function withLatexFieldEdits(
-  node: JSONContent,
-  changes: readonly (readonly [readonly (string | number)[], LatexFieldChange])[],
-): JSONContent {
-  return {
-    ...node,
-    latexFieldEdits: Object.fromEntries(
-      changes.map(([field, change]) => [JSON.stringify(field), change]),
-    ),
-  };
-}
-
 /** The change the inline field of `node` at the attribute path `field` published, if any. */
 export function latexFieldChange(
   node: JSONContent,

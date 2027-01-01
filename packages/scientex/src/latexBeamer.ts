@@ -1,6 +1,7 @@
 import type { JSONContent } from "./nodes";
 import {
   latexSourceArgument,
+  latexSourceCommands,
   latexSpacesEnd as skipSpaces,
   maskLatexSource,
 } from "./latexSourceSyntax";
@@ -59,6 +60,7 @@ export const TITLE_FIELDS = ["title", "subtitle", "author", "institute", "date"]
 export type LatexBeamerTitlePage = Readonly<Record<(typeof TITLE_FIELDS)[number], string>>;
 
 export interface LatexBeamerSetup {
+  readonly appearance?: ReturnType<typeof slideAppearance>;
   /** The class is beamer (or the source uses frames): blocks, notes and set-up pieces open too. */
   readonly enabled: boolean;
   /** CSS aspect ratio of a slide card. */
@@ -72,6 +74,12 @@ export interface LatexBeamerSetup {
   readonly frames: ReadonlyMap<string, LatexFrameWrapper | null>;
   /** Null when Visual cannot tell what the title page prints. */
   readonly titlePage: LatexBeamerTitlePage | null;
+  readonly titleGraphic?: string;
+  /** Text only, for custom pages delegating to named Beamer title components. */
+  readonly titlePreview?: {
+    readonly order: readonly (keyof LatexBeamerTitlePage)[];
+    readonly values: LatexBeamerTitlePage;
+  };
   /** Statement environments the class already defines. */
   readonly statements: ReadonlySet<string>;
   /** Beamer commands and environments the preamble defines again: they keep their own meaning. */
@@ -168,6 +176,38 @@ const WRAPPER_COMMANDS = new Set([
 
 /** Beamer's own names Visual reads; a preamble that defines one again changes its meaning. */
 const BEAMER_NAMES = new Set([
+  "slide",
+  "verse",
+  "overlay",
+  "centerslidestrue",
+  "centerslidesfalse",
+  "stepwise",
+  "parstepwise",
+  "step",
+  "restep",
+  "rebstep",
+  "steponce",
+  "switch",
+  "reswitch",
+  "liststepwise",
+  "phantom",
+  "vphantom",
+  "hphantom",
+  "lefteqn",
+  "tikzpicture",
+  "figure",
+  "minipage",
+  "center",
+  "selectlanguage",
+  "scalebox",
+  "algorithm",
+  "algorithmic",
+  "bstep",
+  "thebibliography",
+  "bibitem",
+  "newblock",
+  "beamertemplatebookbibitems",
+  "beamertemplatearticlebibitems",
   "frame",
   "frametitle",
   "framesubtitle",
@@ -245,17 +285,36 @@ function declarationValue(
   return value;
 }
 
-/** Title page fields set in the document body change what a later title page prints. */
-const TITLE_DECLARATION = /\\(?:title|subtitle|author|institute|date)(?![A-Za-z@])/u;
-
-/** Whether `raw`, document source outside the preamble, sets a title page field. */
-export function latexTitlePageDeclared(raw: string): boolean {
-  return TITLE_DECLARATION.test(maskLatexSource(raw));
-}
-
 /** A preamble whose title page Visual cannot draw: its own template, or Beamer's fields defined again. */
 const TITLE_PAGE_TEMPLATE =
   /\\(?:(?:set|def|add)beamertemplate\*?\s*\{\s*title page\s*\}|(?:(?:re)?newcommand|providecommand|let|[egx]?def)\*?\s*\{?\s*\\insert(?:short)?(?:title|subtitle|author|institute|date)(?![A-Za-z@]))/u;
+
+function titleTemplateOrder(masked: string, depths: Int32Array) {
+  const [definition, other] = masked.matchAll(new RegExp(TITLE_PAGE_TEMPLATE, "gu"));
+  if (
+    !definition ||
+    other ||
+    depths[definition.index] !== 0 ||
+    !definition[0].startsWith("\\setbeamertemplate")
+  )
+    return;
+  const body = latexSourceArgument(masked, definition.index + definition[0].length)?.value;
+  if (
+    !body ||
+    /\\(?:[egx]?def|let|(?:re)?newcommand|(?:set|add|def)beamertemplate|only|alt|if(?:false|true))\b/u.test(
+      body,
+    )
+  )
+    return;
+  const order: (keyof LatexBeamerTitlePage)[] = [];
+  for (const match of body.matchAll(/\\usebeamertemplate\*{0,3}\s*\{\s*(\w+)\s*\}/gu)) {
+    const name = TITLE_FIELDS.find((field) => field === match[1]);
+    if (!name) continue;
+    if (order.includes(name)) return;
+    order.push(name);
+  }
+  return order.includes("title") ? order : undefined;
+}
 
 function skipBlanks(source: string, at: number, to = source.length): number {
   while (at < to && /[\t ]/u.test(source[at]!)) at++;
@@ -435,6 +494,67 @@ function frameWrapper(declarations: string, at: number): LatexFrameWrapper | nul
   };
 }
 
+// Only literal preamble settings describe the whole deck. Never pick up
+// commands hidden in arbitrary definitions or a different output mode.
+function slideAppearance(masked: string) {
+  let theme = "",
+    serif = false,
+    background = "",
+    foreground = "",
+    author = "",
+    title = "";
+  function read(text: string, presentation: boolean) {
+    for (const cmd of latexSourceCommands(text)) {
+      if (cmd.depth !== 0) continue;
+      if (cmd.name === "mode" && !presentation) {
+        const mode = latexSourceArgument(text, cmd.to, "<", ">");
+        if (mode?.value === "presentation" || mode?.value === "beamer") {
+          const body = latexSourceArgument(text, mode.end);
+          if (body) read(body.value, true);
+        }
+        continue;
+      }
+      if (
+        !["usetheme", "usepackage", "usefonttheme", "setbeamercolor", "author", "title"].includes(
+          cmd.name,
+        )
+      )
+        continue;
+      const short = latexSourceArgument(text, cmd.to, "[", "]");
+      const arg = latexSourceArgument(text, short?.end ?? cmd.to);
+      if (!arg) continue;
+      const value = arg.value.trim();
+      if (cmd.name === "usetheme") theme = value;
+      if (cmd.name === "usepackage" && value.startsWith("beamertheme"))
+        theme = value.slice("beamertheme".length);
+      if (cmd.name === "usefonttheme" && value === "serif") serif = true;
+      if (cmd.name === "author") author = short?.value ?? value;
+      if (cmd.name === "title") title = short?.value ?? value;
+      if (cmd.name === "setbeamercolor") {
+        const options = latexSourceArgument(text, arg.end)?.value;
+        if (!options) continue;
+        for (const option of options.split(",")) {
+          const [key, color] = option.split("=").map((s) => s.trim());
+          if (color) {
+            if (value === "background canvas" && key === "bg") background = color;
+            if (value === "normal text" && key === "fg") foreground = color;
+          }
+        }
+      }
+    }
+  }
+  read(masked, false);
+  const style =
+    theme === "Warsaw" || theme === "shadow"
+      ? "split"
+      : theme === "metropolis"
+        ? "minimal"
+        : theme === "classic"
+          ? "faded"
+          : undefined;
+  return { style, serif, background, foreground, author, title } as const;
+}
+
 /** Beamer facts from a preamble (or a fragment's complete source). */
 export function latexBeamerSetup(
   preamble: string,
@@ -468,15 +588,21 @@ export function latexBeamerSetup(
   const fields = TITLE_FIELDS.map(
     (field) => [field, declarationValue(preamble, masked, field, depths)] as const,
   );
-  const titlePage =
-    TITLE_PAGE_TEMPLATE.test(masked) || fields.some(([, value]) => value === null)
-      ? null
-      : (Object.fromEntries(fields) as unknown as LatexBeamerTitlePage);
+  const values = fields.some(([, value]) => value === null)
+    ? null
+    : (Object.fromEntries(fields) as unknown as LatexBeamerTitlePage);
+  const customTitle = TITLE_PAGE_TEMPLATE.test(masked);
+  const order = enabled && customTitle ? titleTemplateOrder(masked, depths) : undefined;
+  const titleGraphic =
+    beamerClass && (!customTitle || /\\inserttitlegraphic\b/u.test(masked))
+      ? declarationValue(preamble, masked, "titlegraphic", depths)
+      : undefined;
   return {
     enabled,
     aspect,
     poster: poster !== null,
-    top: classOptions.includes("t"),
+    top: classOptions.includes("t") || classOptions.includes("slidestop"),
+    ...(enabled && beamerClass ? { appearance: slideAppearance(masked) } : {}),
     mode: !beamerClass
       ? "article"
       : classOptions.includes("handout")
@@ -485,7 +611,9 @@ export function latexBeamerSetup(
           ? "trans"
           : "beamer",
     frames,
-    titlePage,
+    titlePage: customTitle ? null : values,
+    ...(titleGraphic ? { titleGraphic } : {}),
+    ...(order && values ? { titlePreview: { order, values } } : {}),
     // `noamsthm` leaves out amsthm, so theorems and proof; `notheorems` only the theorems.
     statements: new Set(
       !beamerClass || classOptions.includes("noamsthm")
@@ -494,12 +622,6 @@ export function latexBeamerSetup(
     ),
     redefined: redefinedNames(masked),
   };
-}
-
-/** Whether `name` opens a frame: `frame` or a plain wrapper known to this setup. */
-export function isLatexFrameEnvironment(name: string, beamer: LatexBeamerSetup | undefined) {
-  if (!beamer) return name === "frame";
-  return beamer.enabled && beamer.frames.has(name) && !beamer.redefined.has(name);
 }
 
 // The deck being read. Inline overlay syntax is shared with every reader of inline text, which
@@ -696,6 +818,25 @@ function frameTitles(source: string, header: readonly TitleSlot[], from: number,
     titles: FRAME_ROLES.flatMap((role) => titles.get(role) ?? []),
     bodyFrom,
   };
+}
+
+// A legacy seminar slide can wrap the complete frame body. Only lift its
+// title if there is a single wrapper and no competing outer title. All
+// ranges remain relative to the original frame, including its commands.
+export function seminarFrameSlots(source: string, slots: readonly Slot[]): readonly Slot[] {
+  const body = slots[0];
+  if (slots.length !== 1 || body?.type !== "body") return slots;
+  const start = skipTrivia(source, body.from, body.to);
+  const opening = /^\\begin\{(slide\*?)\}/u.exec(source.slice(start, body.to));
+  if (!opening) return slots;
+  const end = environmentEnd(source, start, opening[1]!, body.to);
+  if (end === null || skipTrivia(source, end, body.to) !== body.to) return slots;
+  const close = end - ("\\end{" + opening[1] + "}").length;
+  let at = skipTrivia(source, start + opening[0].length, close);
+  const centering = /^\\centerslides(?:true|false)(?![A-Za-z@])/u.exec(source.slice(at, close));
+  if (centering) at += centering[0].length;
+  const { titles, bodyFrom } = frameTitles(source, [], at, close);
+  return titles.length ? [...titles, { type: "body", from: bodyFrom, to: close }] : slots;
 }
 
 function frameLayout(options: readonly string[], form: string, beamer: LatexBeamerSetup) {
@@ -1065,48 +1206,6 @@ function beamerPiece(source: string, depth: number, beamer: LatexBeamerSetup): J
   return lockedPiece(source, names.every((name) => name === "pause") ? "pause" : "setup");
 }
 
-/** A top-level block of the deck, as the contents list reads it. */
-export interface LatexContentsBlock {
-  type: string;
-  attrs: Record<string, unknown>;
-  text: string;
-  at: number;
-}
-
-const CONTENTS_OPTIONS = new Set(["hideallsubsections", "pausesections", "pausesubsections"]);
-const CONTENTS_SOURCE =
-  /\\(?:part|appendix|lecture|section|subsection|subsubsection|addcontentsline|addtocontents)(?![A-Za-z@])/u;
-
-/**
- * The entries `\tableofcontents` prints in the deck, or null when Visual cannot tell: options it
- * does not read, parts and the appendix, or sections it keeps as source.
- */
-export function latexBeamerContents(
-  raw: string,
-  blocks: readonly LatexContentsBlock[],
-): { at: number; level: number; text: string }[] | null {
-  const commands = [...raw.matchAll(/\\tableofcontents(?![A-Za-z@])/gu)];
-  if (commands.length !== 1) return null;
-  const end = commands[0]!.index + commands[0]![0].length;
-  const next = skipSpaces(raw, end);
-  const names =
-    raw[next] === "[" ? optionNames(latexSourceArgument(raw, next, "[", "]")?.value ?? "") : [];
-  if (names.some((name) => !CONTENTS_OPTIONS.has(name))) return null;
-  const deepest = names.includes("hideallsubsections") ? 1 : 3;
-  const entries: { at: number; level: number; text: string }[] = [];
-  for (const block of blocks) {
-    if (block.type === "heading") {
-      const level = Number(block.attrs.level);
-      if (level >= 1 && level <= deepest && block.attrs.unnumbered !== true)
-        entries.push({ at: block.at, level, text: block.text });
-      continue;
-    }
-    if (block.attrs.kind === "part") return null;
-    if (typeof block.attrs.raw === "string" && CONTENTS_SOURCE.test(block.attrs.raw)) return null;
-  }
-  return entries;
-}
-
 /** Locked pieces must survive an edit around them, as raw source blocks do. */
 function protectedKind(node: JSONContent) {
   if (node.type === "latexRichPreview" && node.attrs?.kind === "beamer") return "piece";
@@ -1134,7 +1233,7 @@ function scientific(
 type BeamerReader = Pick<LatexBeamerHooks, "project" | "parseInline">;
 
 function project(source: string, shape: Container, hooks: BeamerReader): JSONContent {
-  const content = shape.slots.flatMap((slot): JSONContent | JSONContent[] => {
+  const content = shape.slots.flatMap<JSONContent>((slot): JSONContent | JSONContent[] => {
     const value = slot.type === "inherited" ? slot.value : source.slice(slot.from, slot.to);
     if (slot.type === "body") return hooks.project(value);
     if (slot.type === "fixed") return lockedPiece(value, "setup");
@@ -1617,8 +1716,8 @@ const wrapperKind = (type: string, attrs: object) => {
 
 /**
  * A color wrapper or a Beamer wrapper at `at`. Its `run` is how many equal wrappers with text
- * its block read before it (none: no `run`): ProseMirror joins text with equal marks, so two
- * equal commands would become one wherever what stood between them is deleted.
+ * its block read before it. Keep identical commands distinct when deleting
+ * the text between them would otherwise join runs with equal marks.
  */
 function printedTitleWrapper(source: string, at: number) {
   const prefix = "\\texorpdfstring{";
@@ -1667,25 +1766,6 @@ export function latexEmptyWrapperNode(
     // From the outside in, as the reader nests them: two overlays stay in their order.
     marks: [...outer.filter((mark) => mark !== inner), inner],
   };
-}
-
-/**
- * Of wrappers emptied together, the one a writer puts innermost. Their nesting in the source
- * is not in the marks; the source's own piece replaces this one once the edit is read again.
- */
-export function latexInnermostWrapper<Mark extends { readonly type: string }>(
-  marks: readonly Mark[],
-): Mark | null {
-  const order = [LATEX_BEAMER_MARK, "latexColor", "latexBackground"];
-  let inner: Mark | null = null;
-  // Of equal kinds, the later mark is the inner one: marks are read from the outside in.
-  for (const mark of marks)
-    if (
-      WRAPPER_MARKS.has(mark.type) &&
-      (!inner || order.indexOf(mark.type) >= order.indexOf(inner.type))
-    )
-      inner = mark;
-  return inner;
 }
 
 /** Whether `node` is a wrapper's empty piece. */

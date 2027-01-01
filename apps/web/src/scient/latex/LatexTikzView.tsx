@@ -44,9 +44,7 @@ export function DrawingCanvas(props: {
       : gt`Rendering drawing…`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the containing panel DOM node width until unmount
   useLayoutEffect(() => {
-    const panel = root.current?.closest<HTMLElement>(
-      ".scient-latex-figure-panel, .scient-latex-compiled-algorithm",
-    );
+    const panel = root.current?.closest<HTMLElement>("[data-ink-artwork]");
     if (!panel) return;
     return observeLatexWidth(panel, (width) => {
       setWidthInches(Math.max(0.1, Math.min(30, width / 96)));

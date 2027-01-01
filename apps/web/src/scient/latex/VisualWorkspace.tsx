@@ -16,7 +16,7 @@ export function VisualWorkspace({ service: props }: { service: ScientTeXWorkspac
     const workspace = root.current!;
     const events = new AbortController();
     const { signal } = events;
-    workspace.addEventListener("dblclick", reveal, { capture: true, signal });
+    if (reveal) workspace.addEventListener("dblclick", reveal, { capture: true, signal });
     workspace.addEventListener("focusin", () => editing(true), { capture: true, signal });
     workspace.addEventListener(
       "focusout",
@@ -74,12 +74,6 @@ export function VisualWorkspace({ service: props }: { service: ScientTeXWorkspac
           <VisualPaper {...props.paper} connect={surfaces.document} />
           <div style={{ display: "contents" }} ref={surfaces.references} />
         </div>
-        <div
-          className="scient-latex-workspace-dock"
-          hidden={!props.dockVisible}
-          style={props.colors}
-          ref={props.dock}
-        />
         <div style={{ display: "contents" }} ref={surfaces.status} />
       </div>
     </div>

@@ -139,7 +139,7 @@ const scientificMathCommands = new Set([
   "mathclose",
   "mathpunct",
   "mathinner",
-  // Scoped legacy notation is adapted at the MathLive boundary; source stays intact.
+  // Preserve scoped legacy notation when projecting the math.
   "rm",
   "bf",
   "it",

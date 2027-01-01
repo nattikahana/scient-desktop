@@ -6,6 +6,7 @@ export type Stop = {
   size: number;
   offset: number;
   math: boolean;
+  vacantWidth?: number;
   above?: Stop[];
   below?: Stop[];
 };
@@ -20,6 +21,42 @@ type Glyph = {
 };
 type Stroke = { points: number[]; width: number };
 type Box = { width: number; up: number; down: number; draw(x: number, y: number): void };
+type ParagraphSpacing = { indent: number; gap: number; justify?: boolean };
+
+// Choose breaks for a plain paragraph using cumulative interword badness.
+// Each candidate stops at an actual space. A line may shrink by a third of
+// its spaces or stretch up to twice their natural width. Bound the search
+// by limiting the optimization to ordinary paragraphs and sheet widths.
+function proseBreaks(words: Box[], space: number, limit: number, indent: number) {
+  const count = words.length;
+  const costs = new Float64Array(count + 1);
+  const next = new Uint32Array(count);
+  for (let start = count - 1; start >= 0; start--) {
+    const available = start ? limit : limit - indent;
+    let best = Infinity;
+    next[start] = start + 1;
+    let width = 0;
+    for (let j = start; j < count; j++) {
+      const gaps = j - start;
+      width += words[j]!.width + (gaps ? space : 0);
+      const extra = available - width;
+      if (gaps && extra < (-gaps * space) / 3) break;
+      const last = j + 1 === count;
+      const capacity = Math.max(gaps, 1) * space;
+      const adjustment = extra < 0 ? (-3 * extra) / capacity : extra / capacity;
+      const badness = last && extra >= 0 ? 0 : adjustment ** 3;
+      // Discourage one-word final lines when the previous line can absorb
+      // a looser break. A single overwide word remains unbroken.
+      const cost = costs[j + 1]! + badness + (last && !gaps && start ? 1 : 0);
+      if (cost < best) {
+        best = cost;
+        next[start] = j + 1;
+      }
+    }
+    costs[start] = best;
+  }
+  return next;
+}
 export type Paragraph = {
   stops: Stop[];
   glyphs: Glyph[];
@@ -28,22 +65,32 @@ export type Paragraph = {
   width: number;
 };
 
-const fontFor = (size: number, italic: boolean) =>
-  (italic ? "italic " : "") + size + 'px "Cambria Math", "Times New Roman", serif';
 const smaller = (size: number) => Math.max(10, Math.round(size * 0.76));
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 // The cache stores font metrics only. Each occurrence owns its display positions.
-export function createLayout(ctx: CanvasRenderingContext2D) {
-  const metrics = new Map<string, number>();
+export function createLayout(ctx: CanvasRenderingContext2D, family?: string, lineHeight = 1.26) {
+  const font = family || '"KaTeX_Main", "Cambria", "Times New Roman", serif';
+  const fontFor = (size: number, italic: boolean) =>
+    (italic ? "italic " : "") + size + "px " + (italic ? "KaTeX_Math," + font : font);
+  // Reuse the font map within a run. Constructing a font+character key for
+  // each glyph needlessly copies the whole font stack on every cache hit.
+  const metrics = new Map<string, Map<string, number>>();
+  let metricCount = 0;
   function advance(font: string, text: string) {
-    const key = font + "|" + text;
-    let width = metrics.get(key);
+    let widths = metrics.get(font);
+    let width = widths?.get(text);
     if (width === undefined) {
       ctx.font = font;
       width = ctx.measureText(text).width;
-      if (metrics.size >= 4096) metrics.clear();
-      metrics.set(key, width);
+      if (metricCount >= 4096) {
+        metrics.clear();
+        metricCount = 0;
+        widths = undefined;
+      }
+      if (!widths) metrics.set(font, (widths = new Map()));
+      widths.set(text, width);
+      metricCount++;
     }
     return width;
   }
@@ -55,6 +102,7 @@ export function createLayout(ctx: CanvasRenderingContext2D) {
     size: number,
     measureOnly: boolean,
     display: boolean,
+    paragraph?: ParagraphSpacing,
   ): Paragraph {
     const glyphs: Glyph[] = [];
     const strokes: Stroke[] = [];
@@ -67,11 +115,20 @@ export function createLayout(ctx: CanvasRenderingContext2D) {
       em: number,
       end = from + text.length,
     ): Box {
-      const cells: { text: string; at: number; font: string; dx: number; pad: number }[] = [];
+      const cells: {
+        text: string;
+        at: number;
+        font: string;
+        dx: number;
+        pad: number;
+        width: number;
+      }[] = [];
+      const upright = fontFor(em, false);
+      const slanted = math ? fontFor(em, true) : upright;
       let width = 0;
       const add = (char: string, at: number) => {
         const italic = math && /^[a-zA-Zα-ω]$/u.test(char);
-        const font = fontFor(em, italic);
+        const font = italic ? slanted : upright;
         const pad = !math
           ? 0
           : /^[=≤≥≠≈∈→↔]$/.test(char)
@@ -80,16 +137,20 @@ export function createLayout(ctx: CanvasRenderingContext2D) {
               ? em * 0.13
               : 0;
         const ink = math && char === "-" ? "−" : char;
-        if (!measureOnly) cells.push({ text: ink, at, font, dx: width, pad });
-        width += advance(font, ink) + 2 * pad;
+        const glyphWidth = advance(font, ink);
+        if (!measureOnly) cells.push({ text: ink, at, font, dx: width, pad, width: glyphWidth });
+        width += glyphWidth + 2 * pad;
       };
       if (/^[\x20-\x7e]*$/.test(text)) {
         for (let i = 0; i < text.length; i++) add(text.charAt(i), i);
       } else {
         for (const { segment, index } of segmenter.segment(text)) add(segment, index);
       }
+      // An empty math field occupies a normal letter's advance. Use the
+      // same width for wrapping, the caret center and both guide states.
+      const vacantWidth = !text && math ? advance(fontFor(em, true), "H") : 0;
       return {
-        width: width || em * 0.45,
+        width: width || vacantWidth || em * 0.45,
         up: em * 0.8,
         down: em * 0.25,
         draw(x, y) {
@@ -98,15 +159,21 @@ export function createLayout(ctx: CanvasRenderingContext2D) {
             glyphs.push({
               offset: from + cell.at,
               end: end === from + text.length ? from + cell.at + cell.text.length : end,
-              width: advance(cell.font, cell.text),
+              width: cell.width,
               x: x + cell.dx + cell.pad,
               y,
               font: cell.font,
               text: cell.text,
             });
           }
-          if (!cells.length && math) line(1, x, y + 1, x + em * 0.4, y + 1);
-          stops.push({ x: x + width, y, size: em, offset: end, math });
+          stops.push({
+            x: x + width + vacantWidth / 2,
+            y,
+            size: em,
+            offset: end,
+            math,
+            ...(vacantWidth ? { vacantWidth } : {}),
+          });
         },
       };
     }
@@ -131,10 +198,22 @@ export function createLayout(ctx: CanvasRenderingContext2D) {
         },
       };
     }
-    function box(node: InkNode, em: number): Box {
+    function box(node: InkNode, em: number, displayStyle = false): Box {
       const gap = em * 0.13;
       switch (node.kind) {
         case "run":
+          // Match the zero-width MathML anchor used for insertion stops.
+          // A vacant argument still reserves the advance of a letter.
+          if (node.cellBoundary || node.exit) {
+            return {
+              width: 0,
+              up: 0,
+              down: 0,
+              draw(x, y) {
+                stops.push({ x, y, size: em, offset: node.from, math: node.math });
+              },
+            };
+          }
           return run(node.text, node.from, node.math, em);
         case "symbol":
           return run(
@@ -260,12 +339,15 @@ export function createLayout(ctx: CanvasRenderingContext2D) {
         }
         case "row":
           return row(
-            node.items.map((n) => box(n, em)),
+            node.items.map((n) => box(n, em, displayStyle)),
             em,
           );
         case "frac": {
-          const a = box(node.top, smaller(em)),
-            b = box(node.bottom, smaller(em));
+          // A display fraction uses text-size children. Only nested or
+          // explicitly compact fractions step down to script size.
+          const childSize = node.displayStyle || (displayStyle && !node.compact) ? em : smaller(em);
+          const a = box(node.top, childSize),
+            b = box(node.bottom, childSize);
           const width = Math.max(a.width, b.width) + gap * 2;
           const axis = em * 0.26;
           return {
@@ -287,7 +369,7 @@ export function createLayout(ctx: CanvasRenderingContext2D) {
           };
         }
         case "root": {
-          const b = box(node.body, em),
+          const b = box(node.body, em, displayStyle),
             start = em * 0.68,
             up = b.up + gap;
           const width = start + b.width + gap;
@@ -314,7 +396,7 @@ export function createLayout(ctx: CanvasRenderingContext2D) {
           };
         }
         case "script": {
-          const b = box(node.base, em);
+          const b = box(node.base, em, displayStyle);
           const a = node.sup && box(node.sup, smaller(em));
           const d = node.sub && box(node.sub, smaller(em));
           const raise = Math.max(b.up * 0.65, (a?.down ?? 0) + gap);
@@ -348,39 +430,104 @@ export function createLayout(ctx: CanvasRenderingContext2D) {
           return { width: 0, up: em * 0.8, down: em * 0.2, draw() {} };
       }
     }
+    // Apply the first-line offset before choosing the break, so the
+    // measured width, painted glyphs and editable stops agree.
+    let indent = (paragraph?.indent ?? 0) * size;
     let parts: Box[] = [],
-      x = 0,
+      x = indent,
       y = 0,
       width = limit;
     function flush() {
       const b = row(parts, size);
-      if (!measureOnly) b.draw(display ? Math.max(5, (limit - b.width) / 2) : 5, y + 4 + b.up);
-      y += Math.ceil(b.up + b.down + 9);
-      width = Math.max(width, Math.ceil(b.width + 10));
+      const leading = size * (display ? 1.15 : Math.max(0, lineHeight - 1.05));
+      if (!measureOnly)
+        b.draw(display ? Math.max(0, (limit - b.width) / 2) : indent, y + leading / 2 + b.up);
+      y += Math.ceil(b.up + b.down + leading);
+      width = Math.max(width, Math.ceil(indent + b.width));
+      indent = 0;
       parts = [];
       x = 0;
     }
     function place(b: Box) {
-      if (!display && parts.length && x + b.width > limit - 10) flush();
+      if (!display && parts.length && x + b.width > limit) flush();
       parts.push(b);
       x += b.width;
     }
-    for (const node of tree.kind === "row" ? tree.items : [tree]) {
-      if (node.kind === "run" && !node.math && node.text) {
-        for (const m of node.text.matchAll(/\S+\s*|\s+/gu))
-          place(run(m[0], node.from + m.index, false, size));
-      } else {
-        const b = box(node, size);
-        place(b);
+    const nodes = tree.kind === "row" ? tree.items : [tree];
+    const plain = nodes.length === 1 ? nodes[0] : undefined;
+    // Native paragraphs already use language-aware shaping. Keep mixed
+    // math, authored spacing and very large inputs on the linear path.
+    if (
+      paragraph?.justify &&
+      !display &&
+      limit >= 28 * size &&
+      limit <= 100 * size &&
+      plain?.kind === "run" &&
+      !plain.math &&
+      plain.text.length <= 4096 &&
+      plain.text.includes(" ") &&
+      /^\S+(?: \S+)+$/u.test(plain.text)
+    ) {
+      const words: Box[] = [];
+      const offsets: number[] = [];
+      for (const match of plain.text.matchAll(/\S+/gu)) {
+        offsets.push(plain.from + match.index);
+        words.push(run(match[0], plain.from + match.index, false, size));
       }
-    }
+      const font = fontFor(size, false);
+      const space = advance(font, " ") || size / 3;
+      const breaks = proseBreaks(words, space, limit, indent);
+      for (let start = 0; start < words.length;) {
+        const end = breaks[start]!;
+        const gaps = end - start - 1;
+        let remaining = limit - indent;
+        for (let j = start; j < end; j++) remaining -= words[j]!.width;
+        const glue = gaps
+          ? Math.min(end === words.length ? space : 2 * space, remaining / gaps)
+          : 0;
+        for (let j = start; j < end; j++) {
+          if (j > start) {
+            const offset = offsets[j]! - 1;
+            parts.push({
+              up: 0,
+              down: 0,
+              width: glue,
+              draw(x, y) {
+                glyphs.push({ x, y, width: glue, text: " ", font, offset, end: offset + 1 });
+              },
+            });
+          }
+          parts.push(words[j]!);
+        }
+        if (end < words.length) flush();
+        start = end;
+      }
+    } else
+      for (const node of nodes) {
+        if (node.kind === "run" && !node.math && node.text) {
+          for (const m of node.text.matchAll(/\S+\s*|\s+/gu))
+            place(run(m[0], node.from + m.index, false, size));
+        } else {
+          const b = box(node, size, display);
+          place(b);
+        }
+      }
     if (!parts.length) place(run("", 0, false, size));
     flush();
+    y += Math.round((paragraph?.gap ?? 0) * size);
     if (measureOnly) return { height: y, width, stops, glyphs, strokes };
     // Superscripts and subscripts can occur in either order in the source.
     stops.sort((a, b) => a.offset - b.offset);
+    // A shared offset after the trailing space belongs to the beginning
+    // of the next word. Keep math's original script/argument ownership.
+    const unique: Stop[] = [];
+    for (const stop of stops) {
+      const prior = unique.at(-1);
+      if (prior?.offset !== stop.offset) unique.push(stop);
+      else if (!prior.math && !stop.math && stop.y > prior.y) unique[unique.length - 1] = stop;
+    }
     return {
-      stops: stops.filter((s, i) => s.offset !== stops[i - 1]?.offset),
+      stops: unique,
       glyphs,
       strokes,
       height: y,
@@ -388,10 +535,21 @@ export function createLayout(ctx: CanvasRenderingContext2D) {
     };
   }
   return {
-    layout: (tree: InkNode, limit: number, size = 21, display = false) =>
-      compose(tree, limit, size, false, display),
-    measureHeight: (tree: InkNode, limit: number, size = 21, display = false) =>
-      compose(tree, limit, size, true, display).height,
+    headingWidth: (text: string, size: number) => advance("bold " + size + "px " + font, text),
+    layout: (
+      tree: InkNode,
+      limit: number,
+      size = 21,
+      display = false,
+      paragraph?: ParagraphSpacing,
+    ) => compose(tree, limit, size, false, display, paragraph),
+    measureHeight: (
+      tree: InkNode,
+      limit: number,
+      size = 21,
+      display = false,
+      paragraph?: ParagraphSpacing,
+    ) => compose(tree, limit, size, true, display, paragraph).height,
   };
 }
 
@@ -412,7 +570,7 @@ export function closestStop(p: Paragraph, x: number, y: number, vertical = 0, or
 }
 
 export function drawParagraph(ctx: CanvasRenderingContext2D, p: Paragraph) {
-  ctx.fillStyle = ctx.strokeStyle = "#142233";
+  ctx.fillStyle = ctx.strokeStyle = "#171717";
   let font = "";
   ctx.fontKerning = "none";
   for (let i = 0; i < p.glyphs.length; i++) {

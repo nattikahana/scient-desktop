@@ -8,7 +8,11 @@ self.addEventListener("message", (event: MessageEvent<VisualProcessingRequest>) 
   try {
     if (input.kind === "project") {
       const projection = compileScientTeX(input.source, 0, input.setupSource);
-      reply.output = { kind: "project", projection };
+      reply.output = {
+        kind: "project",
+        projection,
+        projectionBytes: 2 * JSON.stringify(projection).length,
+      };
     } else if (input.kind === "references") {
       reply.output = { kind: "references", choices: documentReferenceChoices(input.source) };
     } else if (input.kind === "bibliography") {

@@ -1,10 +1,10 @@
 /* oxlint-disable t3code/no-wall-clock-in-tests -- record timings for diagnosis only, never use elapsed time for assertions */
-import { randomUUID } from "~/lib/utils";
+import { isMacPlatform, randomUUID } from "~/lib/utils";
 import { getClientSettings, updateClientSettings } from "~/hooks/useSettings";
 import "../../index.css";
 import "./scient-latex.css";
 import { useEffect, useRef, useState } from "react";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
 import {
   ComposerPromptEditorTiptap,
@@ -33,7 +33,7 @@ import {
   TEX_POINTS_PER_INCH,
 } from "./latexVisualLayout";
 
-function Chat() {
+function Chat({ send }: { send: (text: string, elapsed: number) => void }) {
   const editorRef = useRef<ComposerPromptEditorHandle>(null);
   const [draft, setDraft] = useState({ value: "", cursor: 0 });
   return (
@@ -44,6 +44,13 @@ function Chat() {
       contextRecords={new Map()}
       disabled={false}
       placeholder="Message"
+      onCommandKeyDown={(key, event) => {
+        if (key !== "Enter") return false;
+        const text = editorRef.current!.readSnapshot().value;
+        send(text, performance.now() - event.timeStamp);
+        setDraft({ value: "", cursor: 0 });
+        return true;
+      }}
       onChange={(value, cursor) => setDraft({ value, cursor })}
       onPaste={() => {}}
     />
@@ -67,11 +74,17 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
     );
     let finish: FinishLatexEditing | null = null;
     const save = () => finish?.("save");
+    const sent: string[] = [];
     function Harness() {
       const [current, setCurrent] = useState(f.read());
       return (
         <>
-          <Chat />
+          <Chat
+            send={(text, elapsed) => {
+              sent.push(text);
+              console.info("Chat Enter to local handler (ms)", elapsed);
+            }}
+          />
           <div style={{ height: 500 }}>
             <LatexVisualEditor
               draftKey={key}
@@ -119,14 +132,17 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
       (profile.paperWidthIn - profile.marginLeftIn - profile.marginRightIn) * CSS_PIXELS_PER_INCH,
     );
     const fontSize = Math.round((profile.fontSizePt * CSS_PIXELS_PER_INCH) / TEX_POINTS_PER_INCH);
-    const display = createInkSession(f.doc, f.read().editorSnapshot, {
+    const paper = createInkSession(f.doc, f.read().editorSnapshot, {
       write: f.write,
       reveal: () => {},
-    }).paper.block(target);
+    }).paper;
+    const display = paper.block(target);
     const plan = createLayout(document.createElement("canvas").getContext("2d")!).layout(
       display.tree!,
       contentWidth,
       fontSize,
+      display.display,
+      paper.paragraphLayout?.(target),
     );
     const stop = plan.stops.find((s) => s.offset === display.fields[5]!.from + 1)!;
 
@@ -159,6 +175,13 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
     expect(input.value).toBe("2");
     expect(input.selectionStart).toBe(1);
     const click = performance.now() - start;
+    const mathTools = () => root.querySelector('[role="toolbar"][aria-label="Math tools"]');
+    await expect.poll(mathTools).toBeTruthy();
+    expect(mathTools()?.textContent).toBe("");
+    expect(mathTools()?.querySelector('button[aria-label="Insert matrix"] svg')).toBeTruthy();
+    expect(
+      mathTools()?.querySelector('button[aria-label="Symbols & structures"] svg'),
+    ).toBeTruthy();
     const times: number[] = [];
     input.addEventListener("beforeinput", () => times.push(performance.now()));
     input.addEventListener("input", () => {
@@ -194,6 +217,9 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
     await userEvent.keyboard("helloworld");
     expect(chat.textContent).toBe("helloworld");
     expect(jumps).toBe(10);
+    await userEvent.keyboard("{Enter}");
+    expect(sent).toEqual(["helloworld"]);
+    await expect.poll(() => chat.textContent).toBe("");
     expect(scroll.querySelectorAll("canvas").length).toBeLessThan(40);
     expect(input.value).toBe("271234567890");
     console.info("Ink synchronous click and input handlers (ms)", click, times);
@@ -276,6 +302,11 @@ it("connects Visual toolbar, shortcuts, outline, search, zoom and table tools to
     input.focus();
     await userEvent.keyboard("{Tab}");
     expect(input.value).toBe("Hello world");
+    await expect.poll(() => root.querySelector(".scient-latex-context-toolbar")).toBeNull();
+    expect(root.querySelector(".scient-document-footer-position")).toBeNull();
+    expect(
+      root.querySelector('.scient-latex-reader-footer [aria-label="Edit LaTeX"] svg'),
+    ).toBeTruthy();
     input.setSelectionRange(0, 5);
     await userEvent.keyboard("{Control>}b{/Control}");
     expect(f.read().document.source).toContain("\\textbf{Hello} world");
@@ -307,12 +338,22 @@ it("connects Visual toolbar, shortcuts, outline, search, zoom and table tools to
     // Clicking the outline heading focuses that heading in Ink.
     root.querySelector<HTMLButtonElement>('[data-document-outline=""] button')!.click();
     expect(input.value).toBe("Introduction");
+    const headingTool = () => root.querySelector('[aria-label="Heading tools"] button');
+    await expect.poll(() => headingTool()?.getAttribute("aria-pressed")).toBe("true");
+    expect(headingTool()?.textContent).toBe("");
+    expect(headingTool()?.querySelector("svg")).toBeTruthy();
 
     // Navigate into the table and verify Visual's footer table context tools appear.
     input.focus();
     await userEvent.keyboard("{Tab}{Tab}");
     expect(input.value).toBe("A");
     await expect.poll(() => root.querySelector('[aria-label="Table tools"]')).toBeTruthy();
+    const tableTools = root.querySelector('[aria-label="Table tools"]')!;
+    expect(tableTools.textContent).toBe("");
+    expect(root.querySelector('[aria-label="Heading tools"]')).toBeNull();
+    for (const label of ["Rows & columns", "Cells", "Appearance"]) {
+      expect(tableTools.querySelector('button[aria-label="' + label + '"] svg')).toBeTruthy();
+    }
 
     // Zoom control updates Visual's paper stage scale.
     const zoomInBtn = root.querySelector<HTMLButtonElement>('button[aria-label^="Zoom in"]')!;
@@ -323,6 +364,23 @@ it("connects Visual toolbar, shortcuts, outline, search, zoom and table tools to
     await expect
       .poll(() => root.querySelector<HTMLElement>(".scient-latex-page-stage")!.style.transform)
       .not.toBe(beforeTransform);
+
+    // Fit the same physical sheet after a pane resize. A minimum type
+    // size must not silently substitute a narrower page and margins.
+    const stage = root.querySelector<HTMLElement>(".scient-latex-page-stage")!;
+    const viewport = root.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
+    const width = stage.offsetWidth;
+    const margin = stage.style.getPropertyValue("--scient-latex-margin-left");
+    root.querySelector<HTMLButtonElement>(".scient-pdf-zoom-label")!.click();
+    container.style.width = "480px";
+    await expect.poll(() => viewport.clientWidth).toBeLessThan(500);
+    await expect
+      .poll(() => Math.abs(stage.getBoundingClientRect().width - viewport.clientWidth))
+      .toBeLessThan(1);
+    expect(stage.offsetWidth).toBe(width);
+    expect(stage.style.getPropertyValue("--scient-latex-margin-left")).toBe(margin);
+    container.style.width = "960px";
+    await expect.poll(() => viewport.clientWidth).toBeGreaterThan(500);
 
     // Header search finds "Hello" across Ink blocks.
     const searchInput = root.querySelector<HTMLInputElement>(
@@ -694,12 +752,36 @@ it("renders and edits complex manuscripts (equations, multicols, nested lists, c
     expect(root.querySelector("[data-ink-artwork]")).toBeTruthy();
     expect(root.textContent).toContain("(1)");
     expect(root.textContent).toContain("Panel A.");
+    expect(root.querySelector("figcaption")?.textContent).toContain("Figure 1: Combined figure a.");
     expect(root.textContent).toContain("Left text.");
     expect(root.textContent).toContain("Nested bullet.");
 
     // Edit text inside the subfigure caption via keyboard and undo cleanly.
     const input = root.querySelector<HTMLTextAreaElement>("[data-scient-ink] textarea")!;
     input.focus();
+    await expect
+      .poll(
+        () => root.querySelector<HTMLButtonElement>('button[aria-label="Edit LaTeX"]')?.disabled,
+      )
+      .toBe(false);
+    root.querySelector<HTMLButtonElement>('button[aria-label="Edit LaTeX"]')!.click();
+    await expect
+      .poll(
+        () =>
+          root.querySelector<HTMLTextAreaElement>("[data-scient-source-drawer] textarea")?.value,
+      )
+      .toContain("\\begin{equation}");
+    await expect.poll(() => root.querySelector('[aria-label="Local preview"] math')).toBeTruthy();
+    await userEvent.keyboard("{Escape}");
+    expect(document.activeElement).toBe(input);
+    const sketch = root.querySelector<SVGElement>("[data-ink-sketch]")!;
+    expect(sketch).toBeTruthy();
+    sketch.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    await expect
+      .poll(() => root.querySelector("[data-scient-source-drawer]")?.textContent)
+      .toContain("Run this drawing preview");
+    await userEvent.keyboard("{Escape}");
+    expect(f.read().document.source).toBe(f.initial);
     // Tab until we reach "Panel A."
     for (let step = 0; step < 12 && input.value !== "Panel A."; step++) {
       await userEvent.keyboard("{Tab}");
@@ -868,6 +950,35 @@ it("renders unsupported blocks as in-place protected cards in Ink, handles read-
     expect(root.querySelector(".ProseMirror")).toBeNull();
     setDisabledState!(false);
     await expect.poll(() => input.readOnly).toBe(false);
+
+    // Fail only this worker request, leaving other browser integrations untouched.
+    const large = f.initial.replace(
+      "Plain paragraph",
+      "Fresh paragraph" + "\r\n\r\nAnother paragraph.".repeat(300),
+    );
+    const post = Worker.prototype.postMessage;
+    const retry = () =>
+      Array.from(root.querySelectorAll("button")).find(
+        (btn) => btn.textContent?.trim() === "Retry Visual",
+      );
+    try {
+      Worker.prototype.postMessage = new Proxy(post, {
+        apply(target, owner, args) {
+          if (args[0]?.input?.source === large) throw new Error("simulated projection failure");
+          return Reflect.apply(target, owner, args);
+        },
+      });
+      setExternal!(large);
+      await expect.poll(retry, { timeout: 15000 }).toBeTruthy();
+      expect(input.readOnly).toBe(true);
+      expect(input.value).toBe("Plain paragraph");
+    } finally {
+      Worker.prototype.postMessage = post;
+    }
+    retry()!.click();
+    await expect.poll(() => input.value, { timeout: 15000 }).toBe("Fresh paragraph");
+    expect(input.readOnly).toBe(false);
+    expect(retry()).toBeUndefined();
 
     // 3. External structural Source edit rebinds Ink in place without falling back
     const updatedSource =
@@ -1175,6 +1286,7 @@ it("renders Beamer slides, algorithms, color boxes, description lists, and exam 
 });
 
 it("renders % Guide: placeholders, opens and applies the in-place Protected Source Drawer, and wires figure/listing context tools and paper drop", async () => {
+  const key = randomUUID();
   const container = document.createElement("div");
   container.style.cssText = "height:640px;width:900px";
   document.body.append(container);
@@ -1214,12 +1326,17 @@ it("renders % Guide: placeholders, opens and applies the in-place Protected Sour
       };
     };
     let live = assemble(initialTex);
+    let finish: FinishLatexEditing | null = null;
+    const save = () => finish?.("save");
     function Harness() {
       const [current, setCurrent] = useState(live);
       return (
         <div style={{ height: 600 }}>
           <LatexVisualEditor
-            draftKey={randomUUID()}
+            draftKey={key}
+            registerFinishEditing={(fn) => {
+              finish = fn;
+            }}
             fileRevision="r"
             disabled={false}
             source={current.document.source}
@@ -1275,14 +1392,28 @@ it("renders % Guide: placeholders, opens and applies the in-place Protected Sour
     expect(textarea.value).toContain("opaque block");
     await userEvent.clear(textarea);
     await userEvent.type(textarea, "Replaced in drawer.");
+    expect(save()).toBe(false);
+    expect(readStoredRecovery(key)?.text).toBe("Replaced in drawer.");
     const applyBtn = Array.from(
       root.querySelectorAll<HTMLButtonElement>("[data-scient-source-drawer] button"),
-    ).find((b) => b.textContent?.includes("Apply"));
+    ).find((b) => b.getAttribute("aria-label") === "Apply");
     expect(applyBtn).toBeTruthy();
+    // A newer physical file can arrive before React receives the updated props.
+    const original = live;
+    live = assemble(initialTex.replace("opaque block", "short"));
+    applyBtn!.click();
+    expect(editVersion).toBe(0);
+    expect(live.document.source).toContain("short");
+    expect(textarea.value).toBe("Replaced in drawer.");
+    expect(textarea.isConnected).toBe(true);
+    expect(readStoredRecovery(key)?.text).toBe("Replaced in drawer.");
+    live = original;
     applyBtn!.click();
     await expect
       .poll(() => root.querySelector("[data-scient-source-drawer]"), { timeout: 10000 })
       .toBeNull();
+    expect(readStoredRecovery(key)).toBeNull();
+    expect(save()).toBe(true);
     expect(live.document.source).toContain("Replaced in drawer.");
     expect(live.document.source).not.toContain("opaque block");
     await expect
@@ -1301,6 +1432,8 @@ it("renders % Guide: placeholders, opens and applies the in-place Protected Sour
       .toContain("Choose a root document before inserting a figure.");
   } finally {
     container.remove();
+    const saved = readStoredRecovery(key);
+    if (saved) removeRecovery(key, saved);
   }
 });
 
@@ -1433,6 +1566,67 @@ it("supports cross-block Ctrl+A rich clipboard copy/paste and Visual-to-Source d
     expect(dt.getData("text/plain")).toContain("Alpha target omega.");
     expect(dt.getData("text/html")).toContain("<strong>target</strong>");
     expect(dt.getData("application/x-scientex")).toContain("\\textbf{target}");
+  } finally {
+    container.remove();
+  }
+});
+
+it("opens only the clicked Library source without moving the editing caret", async () => {
+  const f = rangeFixture(
+    "Before \u201cA quote\u201d \\cite[p.~4]{one}, then \\citep[see][p.~8]{one,two}.\r\n\r\n\\begin{thebibliography}{9}\r\n\\bibitem{one} First.\r\n\\bibitem{two} Second.\r\n\\end{thebibliography}",
+  );
+  const container = document.createElement("div");
+  container.style.cssText = "width:820px;height:620px";
+  document.body.append(container);
+  const open = vi.fn();
+  const key = randomUUID();
+  const current = f.read();
+  try {
+    await using screen = await render(
+      <div style={{ height: 500 }}>
+        <LatexVisualEditor
+          draftKey={key}
+          fileRevision="r"
+          disabled={false}
+          source={current.document.source}
+          sourceSnapshot={current.editorSnapshot}
+          readLiveProject={f.read}
+          onEditingChange={() => {}}
+          onOpenSource={() => {}}
+          onEdit={f.write}
+          citationOpener={{ opens: (items) => items.length > 0, open }}
+        />
+      </div>,
+      { container, router: false },
+    );
+    const root = screen.container;
+    await expect
+      .poll(() => root.querySelectorAll('[data-ink-citation][role="link"]').length)
+      .toBe(3);
+    const [first, , second] = root.querySelectorAll<HTMLElement>(
+      '[data-ink-citation][role="link"]',
+    );
+    const input = root.querySelector<HTMLTextAreaElement>("[data-scient-ink] textarea")!;
+    input.focus();
+    input.setSelectionRange(2, 2);
+    const modified = {
+      modifiers: [isMacPlatform(navigator.platform) ? ("Meta" as const) : ("Control" as const)],
+    };
+    await userEvent.click(first!, modified);
+    expect(open).toHaveBeenCalledWith(
+      [{ key: "one", locator: "p.~4" }],
+      "A quote",
+      expect.anything(),
+    );
+    expect(input.selectionStart).toBe(2);
+    await userEvent.click(second!, modified);
+    expect(open).toHaveBeenLastCalledWith([{ key: "two", locator: null }], null, expect.anything());
+    await userEvent.click(second!);
+    expect(open).toHaveBeenCalledTimes(2);
+    second!.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(open).toHaveBeenCalledTimes(3);
+    expect(f.read().document.source).toBe(current.document.source);
   } finally {
     container.remove();
   }

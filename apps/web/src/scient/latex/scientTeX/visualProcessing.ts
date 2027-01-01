@@ -70,10 +70,6 @@ function receive({ id, output }: VisualProcessingReply) {
   finish(output);
 }
 
-export function visualProcessingReady() {
-  return ready;
-}
-
 export function warmVisualProcessing() {
   if (!worker && typeof Worker !== "undefined") pump(true);
 }

@@ -96,7 +96,7 @@ function latexFontFamilyMark(engine: LatexFontEngine, family: string): string {
 
 type LatexMarkNode = { type: string; attrs?: Record<string, number | string> };
 
-/** The ProseMirror mark a string mark stands for. */
+/** Decode a formatting key into a projection mark. */
 export function latexMarkNode(key: string): LatexMarkNode {
   const size = new RegExp(`^${FONT_SIZE_MARK}:([\\d.]+)/([\\d.]+)$`, "u").exec(key);
   if (size)
@@ -107,7 +107,7 @@ export function latexMarkNode(key: string): LatexMarkNode {
     : { type: key };
 }
 
-/** The string mark key of a ProseMirror mark: the inverse of `latexMarkNode`. */
+/** Encode a projection mark as a key, the inverse of `latexMarkNode`. */
 export function latexMarkKey(mark: { type: string; attrs?: Record<string, unknown> }): string {
   if (mark.type === FONT_FAMILY_MARK)
     return latexFontFamilyMark(
@@ -194,7 +194,7 @@ function declarationGroup(declaration: string, text: string): string {
   return `{${declaration}${/^\s/u.test(text) ? "{}" : " "}${text}}`;
 }
 
-/** Source of the group a size or font-family ProseMirror mark stands for. */
+/** Source of the group represented by a size or font-family mark. */
 export function latexFontGroupSource(
   mark: { type: string; attrs?: Record<string, unknown> },
   text: string,
@@ -210,20 +210,6 @@ export function latexFontGroupSource(
   );
 }
 
-export const LATEX_CANVAS_TEXT_MARKS = [
-  { name: "latexUline", style: "uline" },
-  { name: "latexStrike", style: "strike" },
-  { name: "latexSubscript", style: "subscript" },
-  { name: "latexSuperscript", style: "superscript" },
-  { name: "latexSmallCaps", style: "small-caps" },
-  { name: "latexRoman", style: "roman" },
-  { name: "latexSans", style: "sans" },
-  { name: "latexSlanted", style: "slanted" },
-  { name: "latexUpright", style: "upright" },
-  { name: "latexMedium", style: "medium" },
-  ...LATEX_TEXT_SIZES.map((size) => ({ name: `latexSize_${size}`, style: size })),
-];
-
 function markGroup(mark: string): string {
   if (latexDirectionMark(mark)) return "direction";
   if (mark.startsWith("latexSize_") || mark.startsWith(`${FONT_SIZE_MARK}:`)) return "size";
@@ -236,15 +222,6 @@ function markGroup(mark: string): string {
   return mark;
 }
 
-/**
- * Subscript and superscript exclude each other when applied, but are no reading group: inside a
- * group the writer nests the new command in the old one, which TeX would print nested.
- */
-const EXCLUSIVE_TEXT_MARKS: Readonly<Record<string, string>> = {
-  latexSubscript: "latexSuperscript",
-  latexSuperscript: "latexSubscript",
-};
-
 /** The other inline marks applying a mark removes: its group (weight, shape, family, underline), or its exclusive partner. */
 /** Legacy switches are read but never written: a rewrite of their text would modernize them. */
 export function containsLatexLegacyFontSwitch(source: string): boolean {
@@ -252,18 +229,6 @@ export function containsLatexLegacyFontSwitch(source: string): boolean {
     if (latexTextDeclarationAt(source.slice(at, at + 16))?.mark.startsWith(LEGACY_FONT_SWITCH))
       return true;
   return false;
-}
-
-export function latexConflictingTextMarks(mark: string): readonly string[] {
-  const known = new Set([
-    ...Object.values(LATEX_INLINE_MARKS),
-    ...LATEX_CANVAS_TEXT_MARKS.map(({ name }) => name),
-  ]);
-  const group = [...known].filter(
-    (other) => other !== mark && markGroup(other) === markGroup(mark),
-  );
-  const partner = EXCLUSIVE_TEXT_MARKS[mark];
-  return partner === undefined ? group : [...group, partner];
 }
 
 export function withLatexTextMark(marks: readonly string[], mark: string): readonly string[] {

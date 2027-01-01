@@ -1,5 +1,4 @@
-import { isFixedMathGrid, latexDisplayMathKind } from "./latexDisplayMathKinds";
-import { matrixAt } from "./matrix";
+import { isFixedMathGrid } from "./latexDisplayMathKinds";
 
 interface NumberingCommand {
   from: number;
@@ -131,32 +130,6 @@ export function projectMathNumbering(body: string): {
   };
 }
 
-/** MathLive pads a one-cell prose row to the width of the alignment.
- * Drop only empty cells after the exact same prose in both field readings. */
-export function unpadMathProse(authored: string, baseline: string, next: string) {
-  const rows = mathRows(authored);
-  const before = mathRows(baseline);
-  const after = mathRows(next);
-  if (!rows || !before || !after || rows.length !== before.length || rows.length !== after.length)
-    return null;
-  let changed = false;
-  for (const [i, row] of rows.entries()) {
-    const text = row.source.trim();
-    if (!text.startsWith("\\text{") || argumentEnd(text, 5) !== text.length) continue;
-    const old = before[i]!.source.trim();
-    if (
-      old !== after[i]!.source.trim() ||
-      !old.startsWith(text) ||
-      !/^(?:\s*&)+$/u.test(old.slice(text.length))
-    )
-      continue;
-    before[i]!.source = after[i]!.source = text;
-    changed = true;
-  }
-  const join = (list: MathRow[]) => list.map((row) => row.source + row.separator).join("");
-  return changed ? { baseline: join(before), next: join(after) } : null;
-}
-
 /** Keep the parent label and all surrounding whitespace outside the editable alignment. */
 export function subequationAlignment(source: string) {
   const head = /^\\begin\{subequations\}\s*(?:\\label\{([^{}\\%\s]+)\}\s*)?/u.exec(source);
@@ -174,75 +147,6 @@ export function fixedMathGrid(source: string) {
   if (opening[1] === "eqnarray") return { head: opening[0], columns: 3 };
   const count = /^\s*(?:\{\s*([1-9]\d?)\s*\}|([1-9])(?!\d))/u.exec(source.slice(opening[0].length));
   return count && { head: opening[0] + count[0], columns: 2 * Number(count[1] ?? count[2]) };
-}
-
-/** Reveal an authored equation row using the same boundaries as numbering edits. */
-export function mathRowSourceRange(
-  source: string,
-  row: number,
-  rowCount: number,
-  environment: string,
-  cell?: { column: number; columns: number },
-): { from: number; to: number } | null {
-  let from = source.length - source.trimStart().length;
-  let to = source.trimEnd().length;
-  for (let depth = 0; depth < 8; depth++) {
-    const raw = source.slice(from, to);
-    const group = subequationAlignment(raw);
-    if (group) {
-      from += group.from;
-      to = from + group.inner.length;
-      continue;
-    }
-    const named = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(raw);
-    const opening =
-      named && (/^(?:aligned|gathered|split)$/u.test(named[1]!) || latexDisplayMathKind(named[1]))
-        ? named
-        : null;
-    const head =
-      opening?.[0] ?? (raw.startsWith("\\[") ? "\\[" : raw.startsWith("$$") ? "$$" : null);
-    const tail = opening ? `\\end{${opening[1]}}` : head === "\\[" ? "\\]" : "$$";
-    if (!head || !raw.endsWith(tail)) return null;
-    const grid = fixedMathGrid(raw);
-    if (opening && isFixedMathGrid(opening[1]!) && !grid) return null;
-    from += grid?.head.length ?? head.length;
-    to -= tail.length;
-    const displayed = latexDisplayMathKind(opening?.[1])?.field?.name ?? opening?.[1];
-    if (displayed === environment) {
-      const rows = mathRows(source.slice(from, to));
-      if (!rows || rows.length !== rowCount || !rows[row]) return null;
-      const start =
-        from +
-        rows
-          .slice(0, row)
-          .reduce((at, entry) => at + entry.source.length + entry.separator.length, 0);
-      const selected = rows[row]!;
-      const entry = selected.source;
-      if (cell) {
-        const prefix = "\\begin{aligned}";
-        const grid = matrixAt(prefix + selected.visible + "\\end{aligned}", prefix.length);
-        const cells = grid?.rows[0];
-        const owned = cells?.[cell.column];
-        if (!owned || cells?.length !== cell.columns) return null;
-        const value = selected.visible.slice(owned.from - prefix.length, owned.to - prefix.length);
-        const lo = owned.from - prefix.length + value.length - value.trimStart().length;
-        const hi = owned.to - prefix.length - (value.length - value.trimEnd().length);
-        const first = selected.positions[lo];
-        const last = selected.positions[hi - 1];
-        return first !== undefined && last !== undefined
-          ? { from: start + first, to: start + last + 1 }
-          : null;
-      }
-      return {
-        from: start + entry.length - entry.trimStart().length,
-        to: start + entry.trimEnd().length,
-      };
-    }
-    const body = source.slice(from, to);
-    from += body.length - body.trimStart().length;
-    to = from + body.trim().length;
-  }
-  return null;
 }
 
 function patchRow(row: MathRow, value: string): string | null {

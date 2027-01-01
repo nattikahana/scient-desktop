@@ -121,9 +121,11 @@ it("keeps both fraction spellings and nested slots in original UTF-16 coordinate
       run("😀 ", 0, false),
       {
         kind: "frac",
+        displayStyle: true,
         top: run("𝑥", source.indexOf("𝑥")),
         bottom: {
           kind: "frac",
+          compact: true,
           top: run("2", source.indexOf("2")),
           bottom: run("2", source.lastIndexOf("2")),
         },
@@ -151,6 +153,7 @@ it.each(["equation", "equation*"])(
       row(
         row(symbol("∂", p, p + 8), symbol("×", p + 8, p + 14), {
           kind: "frac",
+          compact: true,
           top: run("1", p + 21),
           bottom: run("2", p + 24),
         }),

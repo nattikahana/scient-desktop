@@ -98,11 +98,6 @@ export function latexCounterStepStyle(change: LatexCounterChange, cssCounter: st
     : `counter-increment: ${cssCounter} ${1 + change.add}`;
 }
 
-/** The item's counter step, rendered as its inline style. */
-export function latexCounterStepAttributes(value: unknown): Record<string, string> {
-  return typeof value === "string" && value ? { style: value } : {};
-}
-
 /** What is read again from the source after an edit: the derived attributes, and an exam list's
  * kind and an item's opening, whose printed parts are read from it. */
 const LIST_PRESENTATION: Readonly<Record<string, readonly string[]>> = {
@@ -127,11 +122,4 @@ export function latexListPresentation(
       (changed ??= {})[key] = next;
   }
   return changed;
-}
-
-/** Whether `source` runs a counter command (`\setcounter`, `\addtocounter`, `\stepcounter`). */
-export function latexHasCounterCommand(source: string): boolean {
-  return /\\(?:setcounter|addtocounter|stepcounter|refstepcounter)(?![A-Za-z@])/u.test(
-    maskLatexSource(source),
-  );
 }
